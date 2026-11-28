@@ -5,10 +5,11 @@
 DONE. `gofmt -l internal/mcp` prints nothing. From `api/`:
 `go vet ./internal/mcp/... ./cmd/...`, `go test -count=1 ./internal/mcp/...`
 (also `-race`), `go build ./...` and `go test -count=1 ./cmd/...` pass. The
-database tests RAN (Docker up): 29 top-level tests, 147 subtests, none skipped.
+database tests RAN (Docker up): 29 top-level tests, 148 subtests, none skipped.
 
-Left for the coordinator: wire `Options.Suggestions` (the adapter is below);
-until then a site admin is offered six tools, not seven.
+`list_suggested_props` is wired: `mcp.SuggestionsFrom(d.Ops)` over
+`ops.Service.ListSuggestedProps`, tested against the real operation for an
+admin and a non-admin.
 
 ## Files (`api/internal/mcp/`)
 
@@ -22,14 +23,14 @@ until then a site admin is offered six tools, not seven.
 | `zod.go` | One schema description gives both the JSON Schema the old SDK listed and Zod's validation issues |
 | `tools.go`, `names.go` | Tool bodies over `ops`; name resolution |
 | `results.go` | Output shapes, status collapse, ISO dates, JSON.stringify-compatible text |
-| `suggestions.go` | `SuggestionLister`, `Suggestion`, `SuggestionRow`, `NewSuggestion`, `list_suggested_props` |
+| `suggestions.go` | `SuggestionLister`, `SuggestionsFrom` (the adapter over ops), `Suggestion`, `SuggestionRow`, `NewSuggestion`, `list_suggested_props` |
 | `testdata/tools.golden.json` | The old tools/list for a site admin, captured from the old SDK running the old Zod definitions, reviewed against them |
 | `testdata/zod_vectors.jsonl` | 132 argument vectors with the old SDK's validation text for each |
 | `testdata/oldsdk/` | The two Node scripts that produced them. They use only the repository's installed `node_modules`: no network, no database |
 
 Outside the directory:
 - `cmd/haruspex/routes.go`: the import and the line
-  `mcp.Register(mux, mcp.Options{Config: d.Config, Ops: d.Ops, Auth: d.Auth})`.
+  `mcp.Register(mux, mcp.Options{Config: d.Config, Ops: d.Ops, Auth: d.Auth, Suggestions: mcp.SuggestionsFrom(d.Ops)})`.
   No `Deps` change.
 - `cmd/haruspex/server_test.go`: one token. `TestServer` used `/mcp` as its
   example of an unknown API path, which stopped being true once `/mcp` was
@@ -57,6 +58,8 @@ func New(o Options) *Handler                     // /mcp only
 func (h *Handler) ServeHTTP(w, r)
 func Metadata(cfg config.Config) http.Handler   // the metadata document only
 type SuggestionLister func(ctx context.Context, caller *ops.Caller) ([]Suggestion, error)
+type SuggestedPropsSource interface { ListSuggestedProps(ctx, *ops.Caller) ([]ops.VSuggestedProp, error) }
+func SuggestionsFrom(src SuggestedPropsSource) SuggestionLister // the server's lister
 type Suggestion struct { ID; Text; Notes *string; SuggestedBy SuggestedBy; SuggestedAt string;
     Status string; DecidedAt *string; DecidedBy *string }   // the tool's JSON names
 type SuggestedBy struct { ID int64; Name, Email string }
@@ -65,38 +68,24 @@ type SuggestionRow struct { ID; PropText; Notes *string; CreatedAt time.Time; Us
 func NewSuggestion(r SuggestionRow) Suggestion   // the old mapping: null status = "undecided", ISO dates
 ```
 
-## The `list_suggested_props` adapter
+## `list_suggested_props`
 
-`ops.Service.ListSuggestedProps` landed while this was built. Production
-wiring is the coordinator's: add this to `cmd/haruspex/routes.go` and pass
-`Suggestions: mcpSuggestions(d.Ops)` in the `mcp.Register` line. The same
-code is `opsSuggestions` in `tools_test.go`, where it runs against the real
-operation (including its non-admin refusal), so it is known to work.
+`Options.Suggestions` is a `SuggestionLister` (a function, so tests can pass
+a fake). The server passes `SuggestionsFrom(d.Ops)`: it calls
+`ops.Service.ListSuggestedProps`, which makes the site-admin check itself,
+and maps each `ops.VSuggestedProp` through `NewSuggestion` (null status is
+"undecided", dates toISOString, `decided_by` is the decider's name). The
+operation's refusal ("Only admins can view suggested props") and failure
+("Failed to retrieve suggested props") pass through as the tool's text.
+Besides that check, the tool is registered only for site admins, so other
+callers get "Tool list_suggested_props not found". With `Suggestions` nil
+(tests only) nobody is offered the tool.
 
-```go
-func mcpSuggestions(svc *ops.Service) mcp.SuggestionLister {
-	return func(ctx context.Context, caller *ops.Caller) ([]mcp.Suggestion, error) {
-		rows, err := svc.ListSuggestedProps(ctx, caller)
-		if err != nil {
-			return nil, err // *ops.Error; the tool shows its Message
-		}
-		out := make([]mcp.Suggestion, 0, len(rows))
-		for _, r := range rows {
-			var status *string
-			if r.Status != nil {
-				s := string(*r.Status)
-				status = &s
-			}
-			out = append(out, mcp.NewSuggestion(mcp.SuggestionRow{
-				ID: r.ID, PropText: r.PropText, Notes: r.Notes, CreatedAt: r.CreatedAt,
-				UserID: r.UserID, UserName: r.UserName, UserEmail: r.UserEmail,
-				Status: status, DecidedAt: r.DecidedAt, DecidedByName: r.DecidedByName,
-			}))
-		}
-		return out, nil
-	}
-}
-```
+Tests against the real operation (`tools_test.go`,
+`TestListSuggestedPropsEndToEnd`, over HTTP with the same wiring as
+`routes.go`): the admin's default queue, `status: "all"` with who decided,
+order and limit with the total, every column of a real row, the tool unknown
+to a non-admin, and the operation's non-admin refusal shown as the tool error.
 
 ## How the old behaviour is kept
 
@@ -239,7 +228,7 @@ stood in for one, in both protocol eras. After deploy, against staging:
    gives the five-member JSON, and `curl -i -X POST .../mcp` the 401 with the
    `WWW-Authenticate` above.
 2. Claude Code connects (sign-in starts from the 401), lists six tools (seven
-   for a site admin once `Suggestions` is wired), and each tool works; a
-   read-only grant prompts for more scope on `create_prop`.
+   for a site admin), and each tool works; a read-only grant prompts for more
+   scope on `create_prop`.
 3. claude.ai connects too (it may speak 2026-07-28).
 4. Sentry and logs show no token, and no Info noise per request.

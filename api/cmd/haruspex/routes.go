@@ -85,8 +85,6 @@ func Routes(mux *http.ServeMux, d Deps) {
 
 	api.Register(mux, d.Ops)
 
-	// /mcp and /.well-known/oauth-protected-resource/mcp. Until Suggestions
-	// is set (the adapter is in docs/rewrite/notes/mcp.md), the admin-only
-	// list_suggested_props is offered to nobody.
-	mcp.Register(mux, mcp.Options{Config: d.Config, Ops: d.Ops, Auth: d.Auth})
+	// /mcp and /.well-known/oauth-protected-resource/mcp.
+	mcp.Register(mux, mcp.Options{Config: d.Config, Ops: d.Ops, Auth: d.Auth, Suggestions: mcp.SuggestionsFrom(d.Ops)})
 }
