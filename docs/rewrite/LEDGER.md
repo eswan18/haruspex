@@ -108,3 +108,13 @@ over memory. Agents do not commit; the coordinator commits after each report.
      Build, preview config, a `db/` home for the migration runner.
   6. Smoke suite against the new binary. 7. CI workflows; factory guard,
      sensitive rule, prompts and README for the new layout. 8. Review pass.
+- 2026-11-28 afternoon: the owner restarted OrbStack. `go test -count=1 ./...`
+  PASSES IN FULL with zero skips, first run: `db.WithRLS`, `testdb` (RLS
+  enforced via app_user, not via owner), the schema check, `TestServer`,
+  `auth`'s pgx user store and `notify`'s pgx store are all now verified.
+  Dispatched 2b: the operations pattern (`ops.Service`, `store`, `api`,
+  wiring, server Sentry, `cmd/gentypes`) plus E1-E13 and E30, on the strong
+  model; note file `notes/operations.md`. After it, two tasks copy the
+  pattern: 2c = E14-E29 (props, options, forecasts, resolutions) and
+  2d = E31-E50 (users, admin stats, suggested props, flags, preferences,
+  scores, announcements, manual email).
