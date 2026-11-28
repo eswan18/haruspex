@@ -260,3 +260,22 @@ Collected from the inventories; each has a file and line there.
 
 41. **The outgoing message's JSON keys are in a fixed order.** The content is
     the same; comms reads it by name.
+
+## Decisions made while wiring browser error reporting
+
+42. **Browser events go straight to Sentry.** The old app tunnelled them
+    through its own `/monitoring` route, a Next feature. *Cost:* an ad
+    blocker may now drop them. A tunnel in the Go server is a small
+    follow-up if that matters.
+
+43. **NOT DONE: source maps are not uploaded.** The old build uploaded them,
+    so browser stack traces were readable. Nothing does that for the new
+    build yet, so traces will be minified until the image build runs the
+    Sentry Vite plugin or `sentry-cli`. To do with the Docker image.
+
+44. **The frontend's main bundle grew to about 290 kB gzipped** with Sentry,
+    replay and tracing in it. Splitting it is a follow-up.
+
+45. **Server-side Sentry in Go is not initialised yet.** The old app's
+    server-side Sentry appears to have been off in staging and prod anyway
+    (see the bug list above).

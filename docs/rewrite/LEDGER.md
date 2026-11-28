@@ -95,3 +95,16 @@ over memory. Agents do not commit; the coordinator commits after each report.
   down. Next Docker-free candidates: deploy files (Dockerfile, k8s, Cloud
   Build, a `db/` home for the migration runner), CI workflows, browser
   Sentry and the bug reporter.
+- 2026-11-28 ~12:25: browser Sentry + bug reporter DONE and committed (988
+  frontend tests). COORDINATOR STOPPED DISPATCHING HERE: everything left
+  needs Postgres or Docker. When Docker answers, in order:
+  1. `cd api && go test -count=1 ./...` and fix whatever the never-run
+     database tests show (`db`, `testdb`, `schema`, `cmd/haruspex`,
+     `auth/userstore_pg`, `notify/pgstore`).
+  2. Operations by domain against `API.md` (E1-E50): `store`, `ops`, `api`.
+     Wire `notify` and the session caller in. Server-side Sentry.
+  3. `mcp`. 4. `cmd/gentypes` and compare with `web/src/api/types.gen.ts`.
+  5. Dockerfile (with Vite Sentry variables and source maps), k8s, Cloud
+     Build, preview config, a `db/` home for the migration runner.
+  6. Smoke suite against the new binary. 7. CI workflows; factory guard,
+     sensitive rule, prompts and README for the new layout. 8. Review pass.
