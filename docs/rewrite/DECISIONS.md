@@ -364,3 +364,12 @@ Collected from the inventories; each has a file and line there.
     the real server, extended to cover every write flow; and a new check
     that the frontend's mock responses have the same shape as the real
     server's.
+
+56. **The member view now covers competitions and members too.** For an API
+    token, a private competition its user is not in answers exactly as one
+    that does not exist: reading it, its roster and counts, and every write.
+    A site admin's token keeps its powers over public competitions and
+    private ones it belongs to, and can still create competitions. One
+    consequence worth knowing: asking who is eligible to join a hidden
+    competition returns the whole user directory, because that is what an
+    unknown id returns and anything else would reveal who its members are.
