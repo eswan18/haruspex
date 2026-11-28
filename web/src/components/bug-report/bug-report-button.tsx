@@ -11,10 +11,10 @@ import { BugReportDialog } from "./bug-report-dialog";
 /**
  * The bug icon in the navbar, for signed-in readers.
  *
- * STUBBED FOR NOW: the report goes to whatever `setBugReporter` registered
- * (`@/lib/bug-report`), which until Sentry is wired into the frontend is a
- * reporter that rejects, so the dialog says the report did not send. What
- * follows describes the real destination, unchanged from the old app.
+ * The report goes to whatever `setBugReporter` registered (`@/lib/bug-report`):
+ * `lib/sentry.ts` registers the Sentry-backed one when Sentry starts, and
+ * without it (no DSN built in) the default rejects, so the dialog says the
+ * report did not send.
  *
  * Reports go to Sentry as user feedback rather than anywhere in haruspex:
  * Sentry attaches the session replay (the buffered one is flushed for the

@@ -1,20 +1,11 @@
 /**
  * Where the navbar's bug button sends a report.
  *
- * The old button called `Sentry.sendFeedback` directly. Sentry is not wired
- * into the frontend yet (see the seam in main.tsx), so the button talks to
- * this interface instead and whoever adds Sentry registers the real thing:
+ * The old button called `Sentry.sendFeedback` directly. The button talks to
+ * this interface instead; `lib/sentry.ts` registers the Sentry-backed
+ * reporter (the same `sendFeedback` call) when Sentry starts.
  *
- *   setBugReporter({
- *     send: (report) =>
- *       Sentry.sendFeedback(
- *         { message: report.message, name: report.name, email: report.email,
- *           url: report.url, source: report.source,
- *           tags: { user_id: report.userId } },
- *         { includeReplay: true }),
- *   });
- *
- * Until then `send` REJECTS, which is what `Sentry.sendFeedback` did when
+ * Without that, `send` REJECTS, which is what `Sentry.sendFeedback` did when
  * the browser client was not running: the dialog says the report did not
  * send and keeps the reader's text, rather than thanking them for a report
  * that went nowhere.

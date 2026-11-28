@@ -1,7 +1,7 @@
 import { Component, type ReactNode } from "react";
 
 import { StopSheet } from "@/components/stop-sheet/stop-sheet";
-import { captureException } from "@/lib/monitoring";
+import { captureException, isReportingEnabled } from "@/lib/monitoring";
 
 /**
  * The last boundary (was `app/global-error.tsx`): for a failure outside any
@@ -29,7 +29,11 @@ export class AppErrorBoundary extends Component<
       <StopSheet
         code="Error"
         title="The app failed to load"
-        message="Something went wrong before the page could be built. The failure has been reported."
+        message={
+          isReportingEnabled()
+            ? "Something went wrong before the page could be built. The failure has been reported."
+            : "Something went wrong before the page could be built."
+        }
         actions={[{ label: "Return home", href: "/", primary: true }]}
       />
     );

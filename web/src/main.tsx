@@ -11,18 +11,11 @@ import "./fonts.css";
 import "./globals.css";
 
 import { App } from "./app";
+import { initSentry } from "./lib/sentry";
 
-// ---------------------------------------------------------------------------
-// SENTRY SEAM. Sentry is deliberately not wired in yet. When it is, this is
-// the place, before the first render:
-//
-//   Sentry.init({ dsn, environment, tunnel: "/monitoring", integrations: [...] });
-//   setErrorReporter(Sentry.captureException);   // @/lib/monitoring
-//   setBugReporter({ send: ... });               // @/lib/bug-report
-//
-// Both setters have working stand-ins until then: errors go to the console,
-// and the bug-report dialog says the report did not send.
-// ---------------------------------------------------------------------------
+// Sentry, before the first render. Does nothing without VITE_SENTRY_DSN (local
+// development, tests); see docs/rewrite/notes/frontend-sentry.md.
+initSentry();
 
 // Into <body> itself, not a wrapper div: see the note in index.html. The old
 // layout's elements were the body's direct children and the sheets' CSS

@@ -1,10 +1,10 @@
 import { Suspense } from "react";
 import {
-  createBrowserRouter,
   createMemoryRouter,
   type RouteObject,
 } from "react-router";
 
+import { browserRouterFactory } from "@/lib/sentry";
 import NotFound from "@/pages/not-found";
 
 import { Guard } from "./guard";
@@ -61,7 +61,7 @@ export const routeObjects: RouteObject[] = [
 ];
 
 export function createAppRouter() {
-  return createBrowserRouter(routeObjects);
+  return browserRouterFactory()(routeObjects);
 }
 
 /** The same routes at a URL of the caller's choosing, for tests and stories. */

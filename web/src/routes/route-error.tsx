@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useRouteError } from "react-router";
 
 import { StopSheet } from "@/components/stop-sheet/stop-sheet";
-import { captureException } from "@/lib/monitoring";
+import { captureException, isReportingEnabled } from "@/lib/monitoring";
 
 /**
  * The route-level boundary (was `app/error.tsx`): anything a page throws
@@ -12,7 +12,10 @@ import { captureException } from "@/lib/monitoring";
  *
  * "Try again" was Next's `reset`. Here it drops the failed queries and
  * navigates to the same URL, which clears the router's error and renders the
- * page afresh. There is no `digest` in a client-only app, so the old
+ * page afresh.
+ *
+ * "The failure has been reported." is only said when a reporter is registered
+ * (Sentry running); without one the sentence is left out rather than untrue. There is no `digest` in a client-only app, so the old
  * "Reference <digest>" line is gone.
  */
 export function RouteError() {
@@ -38,7 +41,11 @@ export function RouteError() {
     <StopSheet
       code="Error"
       title="Something went wrong"
-      message="This page didn't load. The failure has been reported."
+      message={
+        isReportingEnabled()
+          ? "This page didn't load. The failure has been reported."
+          : "This page didn't load."
+      }
       actions={[
         { label: "Try again", onClick: reset, primary: true },
         { label: "Return home", href: "/" },
