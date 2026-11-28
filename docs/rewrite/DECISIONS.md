@@ -186,3 +186,20 @@ Collected from the inventories; each has a file and line there.
 28. **Not yet wired, and the UI currently overstates it:** the two error
     sheets say "The failure has been reported." Browser Sentry and the bug
     report button are stubbed until that task is done.
+
+## Decisions made while porting the pages
+
+29. **Quirks were reproduced, not fixed.** Among them: a site admin who is
+    not a member of a private competition is refused its pages; upcoming
+    seasons are hidden from admins on the dashboard but not on the
+    competitions list; the user-scores page and the new-prop page skip the
+    competition access check the other competition pages make, so a site
+    admin can open the new-prop form of an upcoming public competition; the
+    empty personal-props list says "…in this competition". Each is how the
+    app behaves today.
+
+30. **A reader without the personal-props flag sees "Not available"** even
+    when the flag could not be read, where the old page showed an error.
+
+31. **The "Not signed in" sheets some pages had are gone,** because the
+    access guard sends a signed-out reader to the login page first.

@@ -62,3 +62,8 @@ over memory. Agents do not commit; the coordinator commits after each report.
   tests pass. Dispatched 3c (routes 3, 4, 5, 9, 10, 14, 16, 17-21), note file
   `notes/frontend-pages-reader2.md`. After it: 3d admin (22-31). Docker
   still down, backend still blocked.
+- 2026-11-28 11:05: 3c (routes 3, 4, 5, 9, 10, 14, 16, 17-21) DONE and
+  committed; 781 tests. Dispatched 3d, the admin area (22-31), note file
+  `notes/frontend-pages-admin.md`. After it the frontend still needs: browser
+  Sentry and the bug reporter, Storybook (optional), a pass in a real browser
+  against the Go server. Docker still down; backend still blocked.
