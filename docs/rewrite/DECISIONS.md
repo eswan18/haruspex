@@ -141,3 +141,25 @@ Collected from the inventories; each has a file and line there.
 18. **Sorting takes `sort=<key>&order=asc|desc` from an allow-list.** The old
     operations accepted a raw ordering expression from the caller. No page
     used it, so the allowed keys are a judgement.
+
+## Decisions made while porting the rules
+
+19. **Text limits count as JavaScript counted them** (UTF-16 units, and
+    JavaScript's notion of whitespace for trimming), so the carried-over
+    browser forms and the server can never disagree about a length. An emoji
+    counts as two.
+
+20. **Deadlines compare at whole milliseconds,** as the old driver and
+    `new Date()` did. The `<=` boundary is kept: a forecast at exactly the
+    deadline is refused.
+
+21. **Three unreachable edge cases behave differently, all in the safe
+    direction.** A return path of the form `blob:https://…` now goes to `/`
+    (the old function returned an absolute URL where a path was promised);
+    a non-http base URL goes to `/`; and the calibration maths no longer
+    throws on a bin count below one.
+
+22. **An announcement button linking to an internationalised host name**
+    (`https://bücher.example/`) is refused with the usual message, where the
+    old code accepted it. Supporting it needs one extra library call in the
+    operation; not done yet. *Cost:* none unless you link to such a host.

@@ -11,7 +11,7 @@ over memory. Agents do not commit; the coordinator commits after each report.
 | 0a | Inventories of the old app | `docs/rewrite/inventory/` | all five DONE |
 | 0b | Design, decisions, conventions | `docs/rewrite/` | DONE |
 | 1a | Go foundation: config, db+WithRLS, schema snapshot + testdb, startup check, ops types, httpx, web, main | `api/cmd`, `api/internal/{config,db,schema,httpx,ops,web,testdb}`, `scripts/dump-test-schema.ts` | RUNNING |
-| 1b | Pure rules in Go | `api/internal/rules` | RUNNING |
+| 1b | Pure rules in Go | `api/internal/rules` | DONE: 469 test cases |
 | 1c | API contract | `docs/rewrite/API.md` | DONE: 56 endpoints, 74 types |
 | 2a | Auth: token validation, session middleware, refresh, OAuth routes, impersonation, me/logout | `api/internal/auth` | after 1a |
 | 2b-2f | Operations + handlers by domain (competitions/members; props/options/forecasts/resolutions; users/admin/stats/scores; suggested props/flags/prefs/categories; notify + announcements/email + unsubscribe) | `api/internal/{store,ops,api,notify}` (one file set per domain) | after 1a, 1c |
