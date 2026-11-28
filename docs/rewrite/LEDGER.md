@@ -67,3 +67,13 @@ over memory. Agents do not commit; the coordinator commits after each report.
   `notes/frontend-pages-admin.md`. After it the frontend still needs: browser
   Sentry and the bug reporter, Storybook (optional), a pass in a real browser
   against the Go server. Docker still down; backend still blocked.
+- 2026-11-28 11:20: 3d (admin, 22-31) DONE and committed. ALL 31 ROUTES
+  PORTED; 962 frontend tests. Docker still hung; the coordinator's attempt to
+  restart OrbStack was refused by the permission system, so that is the
+  owner's to do. Dispatched 2a (auth) with database access behind an
+  interface and a fake, so it is testable without Postgres; note file
+  `notes/auth.md`. Other Docker-free work available after it: `notify`
+  (Pub/Sub publisher behind a fake, event registry, unsubscribe tokens),
+  the MCP gate, Dockerfile/k8s/CI, browser Sentry + bug reporter.
+  Operations (`store`, `ops`, `api`) stay blocked until the foundation's
+  database tests have run.
