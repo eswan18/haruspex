@@ -111,7 +111,9 @@ describe("status banners", () => {
 
 describe("navbar: signed out", () => {
   it("offers the wordmark, a plain sign-in link and the theme toggle, and nothing else", async () => {
-    renderApp("/", { handlers: sessionHandlers({ user: null }) });
+    // Not "/": the signed-out landing page hides the navbar with CSS
+    // (body:has(.hx3) nav), as it always did.
+    renderApp("/help", { handlers: sessionHandlers({ user: null }) });
     const signIn = await screen.findByRole("link", { name: "Sign in" });
     // Straight to the provider, as a real page load.
     expect(signIn).toHaveAttribute("href", "/oauth/login");

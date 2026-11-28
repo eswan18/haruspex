@@ -50,7 +50,11 @@ describe("guard: anonymous visitor", () => {
     "renders the public page %s without redirecting",
     async (_path, route) => {
       const { router } = renderApp(route.example, { handlers: anonymous() });
-      await screen.findByRole("heading", { level: 1, name: route.name });
+      // `/` is the signed-out landing page now, whose h1 is the big score.
+      await screen.findByRole("heading", {
+        level: 1,
+        name: route.path === "/" ? /never wrong/ : route.name,
+      });
       expect(address(router)).toBe(route.example);
     },
   );

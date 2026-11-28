@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { api } from "../client";
 import { keys } from "../keys";
@@ -25,6 +25,29 @@ export function useCompetitionScores(
         signal,
       }),
     enabled: competitionId !== undefined && (options.enabled ?? true),
+  });
+}
+
+/**
+ * E46 for several competitions at once (the dashboard asks for every season
+ * it lists). Same key and request as `useCompetitionScores`, so the cache is
+ * shared; one result per id, in the order given. A failure stays on its own
+ * result, so a caller can drop that season and keep the rest.
+ */
+export function useCompetitionScoresFor(
+  competitionIds: readonly number[],
+  options: QueryOptions = {},
+) {
+  return useQueries({
+    queries: competitionIds.map((id) => ({
+      queryKey: keys.competitions.scores(id, { exclude_incomplete: false }),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<CompetitionScore>(`/competitions/${id}/scores`, {
+          query: { exclude_incomplete: false },
+          signal,
+        }),
+      enabled: options.enabled ?? true,
+    })),
   });
 }
 

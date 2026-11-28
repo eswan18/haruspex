@@ -204,7 +204,7 @@ export const routes: readonly AppRoute[] = [
   {
     page: 15,
     path: "/competitions/:competitionId/props/:propId",
-    example: "/competitions/1/props/2",
+    example: "/competitions/1/props/11",
     name: "Prop",
     access: "signed-in",
     Component: CompetitionPropPage,

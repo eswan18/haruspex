@@ -63,6 +63,24 @@ describe("the route table", () => {
   });
 });
 
+/**
+ * Pages that have been ported print their own content instead of the
+ * placeholder, so they are waited for by what they print: a level-1 heading,
+ * or (for `/`, whose dashboard has none) the text of a section.
+ */
+const PORTED: Record<string, { heading: string } | { text: string }> = {
+  "/": { text: "Recently resolved" },
+  "/competitions": { heading: "Competitions" },
+  "/competitions/:competitionId": { heading: "2026 Public Season" },
+  "/competitions/:competitionId/standings": { heading: "2026 Public Season" },
+  "/competitions/:competitionId/props/open": { heading: "2026 Public Season" },
+  "/competitions/:competitionId/props/awaiting": { heading: "2026 Public Season" },
+  "/competitions/:competitionId/props/resolved": { heading: "2026 Public Season" },
+  "/competitions/:competitionId/props/:propId": {
+    heading: "It will rain in Chicago on Friday",
+  },
+};
+
 describe("every route renders behind the mock API", () => {
   // A site admin can open all 31. Any request a page makes that no handler
   // answers fails the test (src/test/setup.ts).
@@ -76,6 +94,13 @@ describe("every route renders behind the mock API", () => {
       // The page itself, inside the shell.
       if (route.path === "/login") {
         await screen.findByRole("heading", { level: 1, name: "Sign in" });
+      } else if (PORTED[route.path]) {
+        const ported = PORTED[route.path];
+        if ("heading" in ported) {
+          await screen.findByRole("heading", { level: 1, name: ported.heading });
+        } else {
+          await screen.findByText(ported.text);
+        }
       } else {
         await screen.findByRole("heading", { level: 1, name: route.name });
         expect(screen.getByText(route.path)).toBeInTheDocument();
