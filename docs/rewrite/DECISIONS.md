@@ -31,3 +31,73 @@ what was decided, why, and what it costs if it turns out wrong. Entries marked
    `sentry-go`; Testcontainers for database tests. Versions are pinned in
    `api/go.mod`. *If wrong:* each is behind an internal package and
    replaceable.
+
+4. **Behaviour is ported, quirks included.** Where the inventories mark a
+   quirk or an apparent bug, the new code reproduces it unless it falls under
+   one of three allowed kinds of change (see `DESIGN.md`, "The rule for
+   behaviour"). A rewrite that also fixes things cannot be checked against
+   the original. Known bugs found on the way are listed at the end of this
+   file for fixing afterwards. *If wrong:* each is a small change later.
+
+5. **YOURS TO CONFIRM. One image and one origin: the Go binary serves the API
+   and the built frontend.** You asked for a standalone frontend; it is one,
+   as a codebase, a build and a test target, and it runs against mocks. But
+   it ships inside the same image, under the same hostname, with the API at
+   `/api/v1`. That avoids cross-origin setup, a second Deployment, a second
+   tunnel route, and any window where the two are at different versions.
+   *If wrong:* serving `web/dist` from a CDN or nginx later is a deploy
+   change, not a code change.
+
+6. **YOURS TO CONFIRM. The migrations and their Node runner are kept exactly
+   as they are for the cutover.** The inventory found that the migration
+   files cannot rebuild the database: the original tables predate them, and
+   the only copy of that baseline is a test approximation that differs from
+   production. Porting the history to a Go tool needs a schema dump from the
+   real database, which means database credentials, which I will not fetch
+   unattended. The schema does not change at the cutover, so the new image
+   carries the existing `migrate` bundle and a Node runtime for it, and the
+   Go app keeps the same fail-closed startup check against
+   `kysely_migration`. *Cost:* the image is larger than a pure Go one, and
+   schema changes are still written in TypeScript until this is revisited.
+
+7. **Sessions keep their shape** (IdP access token in an httpOnly cookie,
+   refresh token beside it, no server-side store), but every request now
+   verifies the token fully, and parallel refreshes are collapsed. Readers
+   sign in again once at the cutover. *If wrong:* a session store can be
+   added behind the same cookie.
+
+8. **YOURS TO CONFIRM. The user-facing API is `/api/v1` with the bearer
+   tokens identity already issues for MCP,** same audience and the same two
+   scopes, and it sees the "member" view as MCP does. That gave a public API
+   with no new OAuth setup in identity. *If wrong:* a separate audience or
+   scope for the REST API is a config and identity change.
+
+9. **Owner fields come from the session, never the request.** The old
+   `createForecast` took `user_id` from the caller and relied on row-level
+   security, which let a site admin write forecasts in anyone's name. The
+   API has no such field. *Cost:* if you ever used that deliberately, it is
+   gone.
+
+10. **No code generation on the Go side.** Plain `pgx` queries and
+    hand-written handlers, with the frontend's types generated from the Go
+    structs by a small program in the repo. `sqlc` and OpenAPI generators
+    would add toolchains to a two-day job. *If wrong:* both can be adopted
+    package by package later.
+
+## Bugs found in the old app (not fixed here unless noted)
+
+Collected from the inventories; each has a file and line there.
+
+- Server-side Sentry appears to be off in staging and prod: the server
+  config is only imported outside Kubernetes.
+- `list_props` over MCP always returns an empty `options` list for choice props.
+- The email preview and comms use different major versions of the markdown
+  parser, so tables and heading levels render differently in the real mail.
+- Sign-out clears only the access-token cookie; the refresh token and any
+  impersonation cookie survive.
+- Parallel token refreshes can spend one single-use refresh token twice,
+  which makes identity revoke the whole sign-in.
+- Several updates and deletes report success when row-level security matched
+  no rows.
+- With `JWT_SECRET` unset, adding a member reports failure after the member
+  was committed. With `APP_BASE_URL` unset, email links read `undefined/...`.
