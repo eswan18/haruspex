@@ -342,3 +342,25 @@ Collected from the inventories; each has a file and line there.
     This matches what you decided for issue 251 (a resolved prop is not
     open), but it is a rule change, not a port. A resolution racing a
     forecast is not closed by this; that needs a lock in the database.
+
+## The owner's decisions on the factory (2026-11-28, evening)
+
+54. **The factory must keep working across the cutover,** and the new layout
+    should let its rules loosen. Decided with the owner:
+
+    | Tier | What | Rule |
+    |---|---|---|
+    | Merges unread | All of `web/`, and `api/internal/rules` | From day one |
+    | Waits for the owner | `api/internal/{ops,store,api}` | For now; **the plan is to loosen this later** |
+    | Agent cannot touch | `auth`, `db`, `httpx`, the MCP gate, migrations, deploy config, CI | Blocked by the guard |
+
+    The case for loosening the middle tier later: every operation has a
+    caller-matrix test the agent may not edit, so a change that weakens an
+    access check fails a test it cannot touch.
+
+55. **Integration tests between the two halves are required for that,** in
+    three layers, all run on every pull request whichever half it touches:
+    types generated from Go with a CI check; the browser smoke suite against
+    the real server, extended to cover every write flow; and a new check
+    that the frontend's mock responses have the same shape as the real
+    server's.

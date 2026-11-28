@@ -172,3 +172,10 @@ over memory. Agents do not commit; the coordinator commits after each report.
   and to apply the bearer member view to E46/E47). `caffeinate` renewed.
   From here on: new agents default to `model: opus`; keep the strong model
   only for security-critical work.
+- Owner decisions (DECISIONS 54-55): frontend + `rules` merge unread from
+  day one; ops/store/api wait for now, to be loosened later; auth/db/httpx/
+  mcp gate/migrations/deploy/CI are agent-forbidden. Integration layers:
+  gentypes `-check` in CI; smoke suite on the real server extended to every
+  write flow; NEW: a mock-truth check (start the real server on testdb, make
+  each request the frontend hooks make, compare response shape with
+  `web/src/mocks` builders). Build these into phases 4c/4d.
