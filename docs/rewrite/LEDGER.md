@@ -163,3 +163,12 @@ over memory. Agents do not commit; the coordinator commits after each report.
   callers on all prop/forecast reads and before all prop-scoped writes. 2d
   was told to apply the member view to scores too. Three agents are now in
   the Go module at once (2d, MCP, fixes): commit carefully, by path.
+- 2026-11-28 ~16:30: usage limit hit a third time; 2d, MCP and the fix task
+  all stopped. On disk at that point: only scores (E46, E47) from 2d,
+  nothing from MCP, partial edits from the fix task; module still built.
+- 2026-11-28 18:02: limit reset. The owner asked for Opus subagents where
+  sensible to save usage. Fix task RESUMED (same agent). 2d-rest and MCP
+  restarted as FRESH OPUS agents with the same briefs (2d told scores exist
+  and to apply the bearer member view to E46/E47). `caffeinate` renewed.
+  From here on: new agents default to `model: opus`; keep the strong model
+  only for security-critical work.
