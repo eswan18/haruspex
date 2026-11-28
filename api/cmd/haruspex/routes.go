@@ -8,6 +8,7 @@ import (
 	"github.com/eswan18/haruspex/api/internal/auth"
 	"github.com/eswan18/haruspex/api/internal/config"
 	"github.com/eswan18/haruspex/api/internal/db"
+	"github.com/eswan18/haruspex/api/internal/mcp"
 	"github.com/eswan18/haruspex/api/internal/notify"
 	"github.com/eswan18/haruspex/api/internal/ops"
 )
@@ -52,6 +53,7 @@ func (d *Deps) fill() {
 		d.Ops = ops.New(ops.Options{
 			Pool:     d.Pool,
 			Notifier: d.Notifier,
+			Prefs:    d.Notifier.Prefs,
 			Config:   ops.Config{AppBaseURL: d.Config.AppBaseURL},
 			Log:      slog.Default(),
 		})
@@ -83,6 +85,8 @@ func Routes(mux *http.ServeMux, d Deps) {
 
 	api.Register(mux, d.Ops)
 
-	// Still to come, one line each:
-	//   mcp.Register(mux, d.Config, d.Ops, d.Auth)
+	// /mcp and /.well-known/oauth-protected-resource/mcp. Until Suggestions
+	// is set (the adapter is in docs/rewrite/notes/mcp.md), the admin-only
+	// list_suggested_props is offered to nobody.
+	mcp.Register(mux, mcp.Options{Config: d.Config, Ops: d.Ops, Auth: d.Auth})
 }

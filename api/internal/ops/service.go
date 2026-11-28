@@ -45,6 +45,11 @@ type Options struct {
 	// Notifier sends the mail operations cause. Required by the operations
 	// that notify; nil is tolerated by the rest.
 	Notifier Notifier
+	// Prefs reads and writes readers' notification preferences (E44, E45).
+	// In production it is the notifier's own (notify.Notifier.Prefs), so the
+	// account page and the mail share one set of rules. Required by those two
+	// operations only.
+	Prefs *notify.Preferences
 	// Now is the clock. Defaults to time.Now.
 	Now func() time.Time
 	// Config holds the settings operations read.
@@ -59,6 +64,7 @@ type Options struct {
 type Service struct {
 	pool     *db.Pool
 	notifier Notifier
+	prefs    *notify.Preferences
 	now      func() time.Time
 	cfg      Config
 	log      *slog.Logger
@@ -76,7 +82,7 @@ func New(o Options) *Service {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	return &Service{pool: o.Pool, notifier: o.Notifier, now: o.Now, cfg: o.Config, log: o.Log}
+	return &Service{pool: o.Pool, notifier: o.Notifier, prefs: o.Prefs, now: o.Now, cfg: o.Config, log: o.Log}
 }
 
 // Wait blocks until every side effect started by an operation that has

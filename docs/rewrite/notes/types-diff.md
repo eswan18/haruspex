@@ -281,3 +281,105 @@ Still hand-written only (38 names): `SuggestedPropStatus`,
 `OptionalNotificationType`, `SeasonState` and every type of §3.8–§3.14.
 
 `go test ./cmd/...` passes unchanged with the new registrations.
+
+---
+
+## Users, stats, suggestions, flags, preferences, scores, mail, session (E31–E56)
+
+Added 2026-11-28, same method (`cd api && go run ./cmd/gentypes`, both files
+reduced to their declarations and compared name by name).
+`web/src/api/types.gen.ts` was not touched. The generator now writes **75
+declarations: `DateTime` and all 74 contract types**; the hand-written file
+has the same 75 names, and no name is on one side only.
+
+This section compares the 38 that were still hand-written only:
+`SuggestedPropStatus`, `OptionalNotificationType`, `SeasonState`
+(`ops/types_shared.go`), the thirteen of §3.8 (`ops/types_users.go`), the
+three of §3.9 (`types_suggested_props.go`), the three of §3.10
+(`types_feature_flags.go`), the two of §3.11
+(`types_notification_preferences.go`), the six of §3.12 (`types_scores.go`),
+the four of §3.13 (`types_mail.go`) and the four of §3.14
+(`types_session.go`, mirrors of `auth`'s and `notify`'s unexported structs,
+checked against the real handlers by `api/session_types_test.go`).
+
+### Result
+
+**37 of the 38 are identical** after normalisation, and match API.md §3.
+The one difference:
+
+| # | Type | Generated | Hand-written | Which matches API.md §3 |
+|---|---|---|---|---|
+| 5 | `NotificationPreferences` | `export interface NotificationPreferences { competition.member_added: boolean; competition.prop_added: boolean; admin.announcement: boolean; }` | `export type NotificationPreferences = { [K in OptionalNotificationType]: boolean; };` | **Both say what API.md says** ("exactly the three `OptionalNotificationType` keys, each a boolean"), but **the generated text is not valid TypeScript**: the member names contain dots and the generator writes every member name bare. The Go type is a struct with those three json names, which is right for the wire. **Fix (in `cmd/gentypes`, not this task's directory):** in `declaration`, pass any member name that does not match `^[A-Za-z_$][A-Za-z0-9_$]*$` through `strconv.Quote` before writing it, which yields `"competition.member_added": boolean;` and so on, equivalent to the mapped type. No other registered type has such a name. Until that lands the generated file must not replace the hand-written one. |
+
+The three earlier differences (`PropCreate.text`, `ForecastUpdate.forecast`,
+`ResolveRequest.voided`/`outcomes`, numbered 1 to 4 above) are unchanged.
+
+Members where the two sides agree and it is worth knowing why:
+
+- `UserUpdate.name?: string`, `email?: string`: `ops.Optional[string]`
+  tagged `ts:"nonnull"` (absent = untouched; the handler reads the raw
+  member names, and a `null` still reaches the database as before).
+- `FeatureFlagCreate.user_id?: number | null`: `*int64` with `omitempty`.
+- `SuggestedPropCreate.notes?: string | null`; `SuggestedPropStatusUpdate.status:
+  SuggestedPropStatus | null` (required, nullable: `*SuggestedPropStatus`
+  without `omitempty`).
+- `AnnouncementSend.button_label?: string`, `button_link?: string` (plain
+  strings with `omitempty`: absent = "", `null` is the generic 400).
+- `CompetitionStats.members: number | null`, `complete: number | null`;
+  `CompetitionStats.state: SeasonState`; `NotificationOptOut.type:
+  OptionalNotificationType`; `PeriodCount.start: DateTime`.
+- `Me.user: VUser | null` (the mirror reuses ops' `VUser`; the test checks
+  auth's user object has exactly `VUser`'s members).
+
+### Order
+
+Generated order is registration order, which follows API.md §3; the
+hand-written file differs in two sections, neither changing a type:
+
+- §3.8: generated `VUser`, `UserActiveUpdate`, `UserUpdate`, `AdminStats`,
+  `UserCounts`, `ForecastCounts`, `PropCounts`, `CompetitionsStats`,
+  `CompetitionStats`, `SuggestionCounts`, `NotificationOptOut`,
+  `ActiveUserStats`, `PeriodCount` (API.md's order); the hand-written file
+  puts `PeriodCount` first after `UserUpdate`, `AdminStats` last, and
+  `CompetitionStats` before `CompetitionsStats`.
+- §3.12: generated `CompetitionScore`, `UserScore`, `UserCategoryScore`,
+  `UserScoreBreakdown`, `UserForecastScore`, `ScoredOption` (API.md's
+  order); the hand-written file starts with `UserScore`,
+  `UserCategoryScore`, `CompetitionScore` and puts `ScoredOption` before
+  `UserForecastScore`.
+- §3.1 now has all six enums, then the envelope, on both sides and in
+  API.md: `ErrorCode`, `PropKind`, `CompetitionRole`,
+  `SuggestedPropStatus`, `OptionalNotificationType`, `SeasonState`,
+  `ErrorBody`, `ErrorResponse` (API.md lists `ErrorResponse` before
+  `ErrorBody`; both files put `ErrorBody` first).
+
+### Not wire types, and correctly not generated
+
+`ops.UserSort`, `ops.NullableID`, `ops.ForecastFilter`, `ops.ForecastSort`,
+`ops.VoidedFlag`, `ops.User`, `ops.Caller`.
+
+### The 74 contract types and whether each is generated
+
+All 74 are registered and generated (`TestEveryContractTypeIsRegistered` in
+`api/session_types_test.go` holds the list). One, marked †, is generated as
+invalid TypeScript until the generator quotes member names (row 5).
+
+| § | Types | Generated |
+|---|---|---|
+| 3.1 | `ErrorCode`, `PropKind`, `CompetitionRole`, `SuggestedPropStatus`, `OptionalNotificationType`, `SeasonState`, `ErrorResponse`, `ErrorBody` | yes (8) |
+| 3.2 | `IdResponse`, `CountResponse`, `RoleResponse`, `EnabledResponse`, `PropCreated` | yes (5) |
+| 3.3 | `Competition`, `CompetitionWithRole`, `CompetitionCreate`, `CompetitionUpdate`, `CompetitionMember`, `VCompetitionMember`, `EligibleMember`, `MemberAdd`, `MemberRoleUpdate` | yes (9) |
+| 3.4 | `VProp`, `PropOptionSummary`, `PropWithOptions`, `PropWithUserForecast`, `PropCreate`, `PropUpdate`, `PropOptionsUpdate`, `PropOptionLabel` | yes (8) |
+| 3.5 | `VForecast`, `ForecastWithOptions`, `ForecastCreate`, `ForecastUpdate`, `ChoiceForecastSave`, `OptionProbability` | yes (6) |
+| 3.6 | `ResolveRequest`, `OptionOutcome` | yes (2) |
+| 3.7 | `Category` | yes (1) |
+| 3.8 | `VUser`, `UserActiveUpdate`, `UserUpdate`, `AdminStats`, `UserCounts`, `ForecastCounts`, `PropCounts`, `CompetitionsStats`, `CompetitionStats`, `SuggestionCounts`, `NotificationOptOut`, `ActiveUserStats`, `PeriodCount` | yes (13) |
+| 3.9 | `VSuggestedProp`, `SuggestedPropCreate`, `SuggestedPropStatusUpdate` | yes (3) |
+| 3.10 | `VFeatureFlag`, `FeatureFlagCreate`, `FeatureFlagUpdate` | yes (3) |
+| 3.11 | `NotificationPreferences` †, `NotificationPreferenceUpdate` | yes (2) |
+| 3.12 | `CompetitionScore`, `UserScore`, `UserCategoryScore`, `UserScoreBreakdown`, `UserForecastScore`, `ScoredOption` | yes (6) |
+| 3.13 | `AnnouncementSend`, `AnnouncementResult`, `ManualEmailSend`, `ManualEmailResult` | yes (4) |
+| 3.14 | `Me`, `ImpersonationStart`, `AppConfig`, `UnsubscribePreview` | yes (4) |
+
+Total 74 of 74 generated (73 valid as written, 1 † pending the quoting fix).
+`go test ./cmd/...` passes unchanged with the new registrations.

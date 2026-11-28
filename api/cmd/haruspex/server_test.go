@@ -138,7 +138,8 @@ func TestServer(t *testing.T) {
 	})
 
 	t.Run("unknown API paths are JSON 404s, never the page", func(t *testing.T) {
-		for _, path := range []string{"/api/v1/nope", "/api/nope", "/mcp", "/oauth/nope", "/.well-known/nope"} {
+		// /mcp itself is served now (internal/mcp); /mcp/x is still unknown.
+		for _, path := range []string{"/api/v1/nope", "/api/nope", "/mcp/x", "/oauth/nope", "/.well-known/nope"} {
 			resp, body := do(t, "GET", base+path, nil)
 			if resp.StatusCode != 404 || resp.Header.Get("Content-Type") != "application/json" ||
 				strings.TrimSpace(body) != `{"error":{"code":"NOT_FOUND","message":"Not found"}}` {

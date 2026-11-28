@@ -670,9 +670,9 @@ slice, has been applied to API.md. The inventories are unchanged.)
 
 # Third slice: scores, flags, preferences, suggestions, users, stats, mail (E31–E50) and the session mirrors
 
-State (2026-11-28): in progress; the table says what is done. Work order:
-scores → flags and preferences → suggested props → users and stats → mail →
-session mirrors.
+State (2026-11-28): DONE (see the state line under the table). Work order
+was scores → flags and preferences → suggested props → users and stats →
+mail → session mirrors.
 
 ## Status table
 
@@ -690,3 +690,190 @@ session mirrors.
 | E37 | GET /suggested-props/{id} | `GetSuggestedProp` (nil, nil = null) | `GetSuggestedProp` | TestGetSuggestedPropById / same | done |
 | E38 | POST /suggested-props | `CreateSuggestedProp` | `InsertSuggestedProp` (no RETURNING) | TestCreateSuggestedProp (limits table) / `TestE38…` | done |
 | E39 | PUT /suggested-props/{id}/status | `SetSuggestedPropStatus` | `SetSuggestedPropStatus` (count ignored) | TestSetSuggestedPropStatus / `TestE39…` | done |
+| E31 | GET /users | `ListUsers(ctx, caller, UserSort)`; `ParseUserSort` | `ListUsers`, `ParseUserOrder` (`v_users.go`, bare pool) | `users_test.go` TestGetUsers / `TestE31…` | done |
+| E32 | GET /users/{id} | `GetUser` (nil, nil = null) | `GetUser` (bare pool) | TestGetUserById / `TestE32…` | done |
+| E33 | PUT /users/{id}/active | `SetUserActive` (nil for an unknown id, S8) | `SetUserDeactivatedAt` (count ignored), `GetUser` | TestSetUserActive / `TestE33…` | done |
+| E34 | PATCH /users/{id} | `UpdateUser(ctx, caller, id, in UserUpdate, members []string)` | `UpdateUserProfile` (`ErrNoColumns` for `{}`, S10) | TestUpdateUser (S9, S10) / `TestE34…` | done |
+| E35 | GET /stats | `GetAdminStats` | `LoadAdminStats` (`admin_stats.go`, the twelve old queries) | `admin_stats_test.go` TestLoadAdminStats, TestAdminStatsEveryFigure (hand-computed), TestGetAdminStatsRefusals / `TestE35…` | done |
+| E48 | GET /announcements/audience-size | `AnnouncementAudienceSize` | none: `Notifier.AnnouncementAudienceSize` (notify's PGStore, as the admin) | `mail_test.go` TestGetAnnouncementAudienceSize / `TestE48…` | done |
+| E49 | POST /announcements | `SendAnnouncement` | none: `rules.ValidateAnnouncement`, `Notifier.Announce` | TestSendAnnouncement (real notifier + `notify.Recording`; validation table; error mapping on the fake) / `TestE49…` | done |
+| E50 | POST /users/{id}/email | `SendManualEmail` | `GetUser` (bare pool), then `Notifier.ManualEmail` | TestSendManualEmail / `TestE50…` | done |
+| E51 E52 E55 E56 | session and shell (served by `auth` / `notify`) | none (mirrors only) | none | `api/session_types_test.go` TestSessionTypeMirrorsMatchTheRealHandlers (real handlers through httptest), TestEveryContractTypeIsRegistered (all 74) | done: `Me`, `ImpersonationStart`, `AppConfig`, `UnsubscribePreview` mirrored in `ops/types_session.go` |
+| — | caller matrix §4.4 | — | — | `ops/matrix_other_test.go` TestCallerMatrixEverythingElse (A / U / SA / impersonating SA, every operation) | done |
+
+State (2026-11-28): DONE, store + ops + handlers + tests for E31–E50, and
+the four session mirrors. From `api/`: `gofmt -l .` prints nothing,
+`go build ./...`, `go vet ./...` and `go test -count=1 ./...` pass with
+Docker (every package, including the other tasks' `mcp` and the security
+fixes, at the time of the last run).
+
+## What this slice added to shared files
+
+- `ops/service.go`: `Options.Prefs *notify.Preferences` and the field on
+  `Service` (E44, E45). `cmd/haruspex/routes.go` `Deps.fill` passes
+  `d.Notifier.Prefs`; `opstest.NewWithNotifier` builds
+  `notify.NewPreferences(notify.NewPGStore(d.App))` whatever the notifier.
+- `ops/types_shared.go`: the three remaining §3.1 enums,
+  `SuggestedPropStatus`, `OptionalNotificationType` (values from notify's
+  registry) and `SeasonState` (values from `rules`), registered between
+  `CompetitionRole` and `ErrorBody` as in API.md.
+- `ops/optional_test.go`: the section list runs to 3.14.
+- `api/api.go`: `registerFeatureFlags`, `registerNotificationPreferences`,
+  `registerSuggestedProps`, `registerUsers`, `registerMail` (and the
+  earlier worker's `registerScores`).
+- `testdb/factories_dates.go` (new): `Backdate(t, table, id, createdAt,
+  updatedAt)` (triggers off, so `updated_at` sticks; tables from an
+  allow-list) and `AddActiveDay(t, userID, "YYYY-MM-DD")`.
+- `store/feature_flags.go` and `store/users.go` gained functions (below);
+  new store files: `v_feature_flags.go`, `v_suggested_props.go`,
+  `suggested_props.go`, `v_users.go`, `admin_stats.go`. `store/scores.go`
+  now builds its member-view condition on `sqlArgs.competitionVisible`
+  (added to `sqlargs.go` by the security task) instead of its own copy of
+  the rule.
+
+## Exported API added (ops)
+
+```go
+// E46, E47 (earlier worker; unchanged)
+func (s *Service) GetCompetitionScores(ctx, caller *Caller, competitionID int64, excludeIncomplete bool) (*CompetitionScore, error)
+func (s *Service) GetUserScoreBreakdown(ctx, caller *Caller, competitionID, userID int64) (*UserScoreBreakdown, error)
+// E40–E43
+func (s *Service) FeatureEnabled(ctx, caller *Caller, name string) (bool, error)
+func (s *Service) ListFeatureFlags(ctx, caller *Caller) ([]VFeatureFlag, error)
+func (s *Service) CreateFeatureFlag(ctx, caller *Caller, in FeatureFlagCreate) (int64, error)
+func (s *Service) UpdateFeatureFlag(ctx, caller *Caller, id int64, in FeatureFlagUpdate) error
+// E44, E45
+func (s *Service) GetNotificationPreferences(ctx, caller *Caller) (*NotificationPreferences, error)
+func (s *Service) SetNotificationPreference(ctx, caller *Caller, notificationType string, in NotificationPreferenceUpdate) error
+// E36–E39
+func (s *Service) ListSuggestedProps(ctx, caller *Caller) ([]VSuggestedProp, error)
+func (s *Service) GetSuggestedProp(ctx, caller *Caller, id int64) (*VSuggestedProp, error)   // nil, nil = null
+func (s *Service) CreateSuggestedProp(ctx, caller *Caller, in SuggestedPropCreate) error
+func (s *Service) SetSuggestedPropStatus(ctx, caller *Caller, id int64, in SuggestedPropStatusUpdate) error
+// E31–E35
+func ParseUserSort(sort, order string) (UserSort, bool)
+func (s *Service) ListUsers(ctx, caller *Caller, sort UserSort) ([]VUser, error)
+func (s *Service) GetUser(ctx, caller *Caller, id int64) (*VUser, error)                      // nil, nil = null
+func (s *Service) SetUserActive(ctx, caller *Caller, id int64, in UserActiveUpdate) (*VUser, error)
+func (s *Service) UpdateUser(ctx, caller *Caller, id int64, in UserUpdate, members []string) error
+func (s *Service) GetAdminStats(ctx, caller *Caller) (*AdminStats, error)
+// E48–E50
+func (s *Service) AnnouncementAudienceSize(ctx, caller *Caller) (int64, error)
+func (s *Service) SendAnnouncement(ctx, caller *Caller, in AnnouncementSend) (*AnnouncementResult, error)
+func (s *Service) SendManualEmail(ctx, caller *Caller, userID int64, in ManualEmailSend) (*ManualEmailResult, error)
+```
+
+Wire types: `types_feature_flags.go`, `types_notification_preferences.go`,
+`types_suggested_props.go`, `types_users.go` (VUser, the two request types,
+AdminStats and its nine parts), `types_mail.go`, `types_session.go`, plus
+the earlier `types_scores.go`. Every one of the 74 contract types is now
+registered (`TestEveryContractTypeIsRegistered`).
+
+Store: `InsertFeatureFlag`, `SetFeatureFlagEnabled`, `ListFeatureFlags`;
+`ListSuggestedProps`, `GetSuggestedProp`, `InsertSuggestedProp` (no
+RETURNING), `SetSuggestedPropStatus`; `ListUsers`, `GetUser`,
+`ParseUserOrder`, `SetUserDeactivatedAt`, `UpdateUserProfile`;
+`LoadAdminStats` (+ its row types).
+
+## Deviations from the old behaviour (for DECISIONS.md)
+
+18. **E46, E47 read in the member view for bearer callers** (the security
+    requirement): a site admin's token sees a private competition's scores
+    only as a member; otherwise E46 is 200 with three empty arrays and E47
+    404 "User not found or has no scores for this competition", exactly as
+    for an id that does not exist. Sessions unchanged.
+19. **E33: an admin who deactivates themself gets their row back.** In the
+    old app the read-back went through `getUserById`, which read the session
+    again; the now-deactivated admin had none, so the answer was UNAUTHORIZED
+    "Only admins can view user details" after the write had committed. The
+    old test mocked the session and asserted success, and the inventory and
+    API.md say success; here the caller is resolved once per request.
+20. **Missing required members are 400 "Invalid request body"** (the first
+    slice's deviation 1), with consequences worth naming because the old
+    answer was not an error: E49 without `test` was a send to EVERYONE
+    (undefined is falsy); E33 without `active` DEACTIVATED the user; E39
+    without `status` re-stamped the decider of a decided suggestion (Kysely
+    dropped the undefined status) or failed the CHECK on a pending one; E42
+    without `enabled` inserted a disabled row. E38 without `prop`, E45 without
+    `enabled`, E50 without `subject`/`body` were DATABASE_ERROR/UNKNOWN_ERROR.
+21. **`null` for a non-nullable member is 400** (the first slice's deviation
+    2): E49 `button_label: null` / `button_link: null` (old: no button), E42
+    `name: null` (old: NOT NULL violation, DATABASE_ERROR).
+22. **Wrong JSON types are 400** before the operation runs (API.md §8): e.g.
+    E34 `{"name": 5}` (old: stored "5"; and the type check now precedes the
+    "own profile" check).
+23. **E35's clock is truncated to whole milliseconds** (old: a JavaScript
+    `Date`), so `as_of` and every boundary match the old ones exactly.
+24. E44 reads the stored choices on the bare pool (notify's `UserChoices`)
+    where the old code used `withRLS(caller)`; the SELECT policy is
+    `USING (true)`, so the rows are the same.
+25. E48 counts with `COUNT(*)` (notify's `AnnouncementAudienceSize`) where the
+    old code counted the audience query's rows; same number.
+26. E49's test-address check is JavaScript's trim (`rules.TrimText`) in ops;
+    notify's own check (`TrimJS`) also strips U+0085, which only matters for
+    an address made of that one character. Validation uses
+    `rules.ValidateAnnouncement` (WHATWG URL parsing: `https:host` resolves to
+    `https://host/` as `new URL` did), not `notify.ValidateAnnouncement`, which
+    refuses it.
+
+## Quirks reproduced on purpose
+
+S8, S9, S10 (the three SURPRISE tests of this area, same names and
+assertions). E32 is admin-only even for one's own row; E34 is self-only even
+for a site admin, an impersonating admin edits the target; E34's refused
+members are named in JavaScript's `Object.keys` order (array-index names
+first, ascending, then document order), each once; `{}` is DATABASE_ERROR;
+any unique violation is "A user with this email already exists"; `""` is
+stored and `null` is DATABASE_ERROR. E33, E39, E43 do not check the row count
+(unknown id = success; E33 then answers null). E40: the caller's own row
+beats the default row, someone else's never counts, no row is off, any name
+is accepted; E41 has no order; E42 accepts any name, and a second row for
+`(name, user_id)` (NULLS NOT DISTINCT, so two default rows too) or an unknown
+user is DATABASE_ERROR. E36–E39: site admins only, even the author cannot read
+a suggestion; trim, UTF-16 lengths, exactly 500 accepted under the "under 500"
+wording, blank notes are null, first failure only as message and as the one
+field error; no RETURNING; decider and time from the session and the
+application clock; reopening clears all three; any transition; accepting
+creates no prop; a status outside the enum is the CHECK's DATABASE_ERROR.
+E35: ownerless standalone props count as "personal", every private
+competition is "taking forecasts", `complete` is not capped (a non-member
+site admin's forecasts count), forecasters by week count a forecast's
+creation OR last change, a deactivated user's opt-out is not counted,
+`last_30_days_still_active` excludes since-deactivated accounts. E49: a test
+copy ignores the admin's own preference and carries the unsubscribe link; a
+failed publish is counted, not fatal; an empty audience is 0/0; the sender is
+in the audience. E50: deactivated users ARE mailed; every failure after
+validation (the user read included) is UNKNOWN_ERROR "Failed to send email";
+the address is checked with trim but published untrimmed. E44/E45 messages
+say "signed in", the others "logged in". Unordered lists stay unordered.
+
+## For API.md / the inventories (old code wins; the line to fix)
+
+- **API.md §1.5** "The view applies to exactly these endpoints: E1, E14,
+  E15, and E27": add E46 and E47 (bearer callers: member view; a hidden
+  competition answers as a missing one), as well as the security task's
+  E20, E24–E26 and prop-scoped writes.
+- **API.md E33 / operations.md §2.8 setUserActive "An admin may deactivate
+  themselves"**: true of the old test (mocked session), not of the old app,
+  which answered UNAUTHORIZED "Only admins can view user details" after the
+  write (deviation 19). Owner to confirm the new behaviour.
+- **API.md §3.8 `UserUpdate`** says `{ name?: string, email?: string }`; the
+  server accepts `null` for either and it reaches the NOT NULL column: add to
+  E34's errors "500 DATABASE_ERROR — Failed to update user — `null` for name
+  or email".
+- **API.md §3.13 / E49**: say that `button_label`/`button_link` may not be
+  `null` (old: null = no button) and that a missing `test` is the generic 400
+  (old: a full send).
+- **API.md E39** "`status` … req (must be present)": add that a missing
+  status is 400 (old: see deviation 20).
+- **database.md §2.1 `users.email` "[baseline uncertain]"**: the schema
+  snapshot the tests load has `users_email_key UNIQUE (email)` and NOT NULL,
+  so E34's "A user with this email already exists" is reachable there;
+  confirm production has the constraint, or that message is unreachable.
+- **operations.md §4.4 hasFeatureEnabled "else U(24)"**: unreachable (E40
+  always evaluates the caller; API.md §8).
+- **operations.md §3.9 "twelve queries in parallel"**: they shared one
+  transaction, so the driver ran them one at a time; here they run in turn,
+  same results.
+- `ops/views.go`'s comment still lists only E1/E14/E15 as the reads with a
+  view (left alone: the security task named it as outside its files too).

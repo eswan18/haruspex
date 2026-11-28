@@ -26,3 +26,28 @@ func FeatureEnabled(ctx context.Context, q db.Querier, userID int64, name string
 	}
 	return enabled, nil
 }
+
+// InsertFeatureFlag inserts a flag row exactly as given and returns its id.
+// Nothing is checked: a second row for the same (name, user_id) is refused
+// by feature_name_user_id_unique, and a user id that does not exist by the
+// foreign key.
+func InsertFeatureFlag(ctx context.Context, q db.Querier, name string, userID *int64, enabled bool) (int64, error) {
+	var id int64
+	err := q.QueryRow(ctx,
+		`INSERT INTO feature_flags (name, user_id, enabled) VALUES ($1, $2, $3) RETURNING id`,
+		name, userID, enabled).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("inserting feature flag %q: %w", name, err)
+	}
+	return id, nil
+}
+
+// SetFeatureFlagEnabled turns one flag row on or off and returns the number
+// of rows changed (zero for an unknown id).
+func SetFeatureFlagEnabled(ctx context.Context, q db.Querier, id int64, enabled bool) (int64, error) {
+	tag, err := q.Exec(ctx, `UPDATE feature_flags SET enabled = $1 WHERE id = $2`, enabled, id)
+	if err != nil {
+		return 0, fmt.Errorf("updating feature flag %d: %w", id, err)
+	}
+	return tag.RowsAffected(), nil
+}

@@ -1,0 +1,132 @@
+{"tool":"list_competitions","args":"{}","error":""}
+{"tool":"list_competitions","args":"{\"anything\":1}","error":""}
+{"tool":"list_props","args":"{}","error":""}
+{"tool":"list_props","args":"{\"competition\":3}","error":""}
+{"tool":"list_props","args":"{\"competition\":\"x\"}","error":""}
+{"tool":"list_props","args":"{\"competition\":\"\"}","error":"competition: Too small: expected string to have >=1 characters"}
+{"tool":"list_props","args":"{\"competition\":1.5}","error":"competition: Invalid input"}
+{"tool":"list_props","args":"{\"competition\":null}","error":"competition: Invalid input"}
+{"tool":"list_props","args":"{\"competition\":true}","error":"competition: Invalid input"}
+{"tool":"list_props","args":"{\"competition\":[]}","error":"competition: Invalid input"}
+{"tool":"list_props","args":"{\"competition\":{}}","error":"competition: Invalid input"}
+{"tool":"list_props","args":"{\"competition\":1e300}","error":"competition: Too big: expected int to be <=9007199254740991"}
+{"tool":"list_props","args":"{\"competition\":-1e300}","error":"competition: Too small: expected int to be >=-9007199254740991"}
+{"tool":"list_props","args":"{\"competition\":-1}","error":""}
+{"tool":"list_props","args":"{\"competition\":9007199254740991}","error":""}
+{"tool":"list_props","args":"{\"competition\":9007199254740993}","error":"competition: Too big: expected int to be <=9007199254740991"}
+{"tool":"list_props","args":"{\"competition\":1.0}","error":""}
+{"tool":"list_props","args":"{\"personal\":\"yes\"}","error":"personal: Invalid input: expected boolean, received string"}
+{"tool":"list_props","args":"{\"personal\":null}","error":"personal: Invalid input: expected boolean, received null"}
+{"tool":"list_props","args":"{\"personal\":0}","error":"personal: Invalid input: expected boolean, received number"}
+{"tool":"list_props","args":"{\"status\":\"bogus\"}","error":"status: Invalid option: expected one of \"open\"|\"closed\"|\"resolved\"|\"voided\""}
+{"tool":"list_props","args":"{\"status\":1}","error":"status: Invalid option: expected one of \"open\"|\"closed\"|\"resolved\"|\"voided\""}
+{"tool":"list_props","args":"{\"status\":null}","error":"status: Invalid option: expected one of \"open\"|\"closed\"|\"resolved\"|\"voided\""}
+{"tool":"list_props","args":"{\"status\":\"OPEN\"}","error":"status: Invalid option: expected one of \"open\"|\"closed\"|\"resolved\"|\"voided\""}
+{"tool":"list_props","args":"{\"limit\":0}","error":"limit: Too small: expected number to be >=1"}
+{"tool":"list_props","args":"{\"limit\":1}","error":""}
+{"tool":"list_props","args":"{\"limit\":200}","error":""}
+{"tool":"list_props","args":"{\"limit\":201}","error":"limit: Too big: expected number to be <=200"}
+{"tool":"list_props","args":"{\"limit\":2.5}","error":"limit: Invalid input: expected int, received number"}
+{"tool":"list_props","args":"{\"limit\":\"5\"}","error":"limit: Invalid input: expected number, received string"}
+{"tool":"list_props","args":"{\"limit\":1e300}","error":"limit: Too big: expected int to be <=9007199254740991, limit: Too big: expected number to be <=200"}
+{"tool":"list_props","args":"{\"limit\":-1e300}","error":"limit: Too small: expected int to be >=-9007199254740991, limit: Too small: expected number to be >=1"}
+{"tool":"list_props","args":"{\"limit\":-5.5}","error":"limit: Invalid input: expected int, received number"}
+{"tool":"list_props","args":"{\"limit\":0.5}","error":"limit: Invalid input: expected int, received number"}
+{"tool":"list_props","args":"{\"limit\":200.5}","error":"limit: Invalid input: expected int, received number"}
+{"tool":"list_props","args":"{\"limit\":null}","error":"limit: Invalid input: expected number, received null"}
+{"tool":"list_props","args":"{\"limit\":[1]}","error":"limit: Invalid input: expected number, received array"}
+{"tool":"list_props","args":"{\"competition\":\"\",\"personal\":1,\"status\":\"x\",\"limit\":0}","error":"competition: Too small: expected string to have >=1 characters, personal: Invalid input: expected boolean, received number, status: Invalid option: expected one of \"open\"|\"closed\"|\"resolved\"|\"voided\", limit: Too small: expected number to be >=1"}
+{"tool":"list_props","args":"{\"limit\":0,\"competition\":\"\"}","error":"competition: Too small: expected string to have >=1 characters, limit: Too small: expected number to be >=1"}
+{"tool":"get_prop","args":"{}","error":"prop_id: Invalid input: expected number, received undefined"}
+{"tool":"get_prop","args":"{\"prop_id\":3}","error":""}
+{"tool":"get_prop","args":"{\"prop_id\":\"3\"}","error":"prop_id: Invalid input: expected number, received string"}
+{"tool":"get_prop","args":"{\"prop_id\":1e300}","error":"prop_id: Too big: expected int to be <=9007199254740991"}
+{"tool":"get_prop","args":"{\"prop_id\":-1e300}","error":"prop_id: Too small: expected int to be >=-9007199254740991"}
+{"tool":"get_prop","args":"{\"prop_id\":1.5}","error":"prop_id: Invalid input: expected int, received number"}
+{"tool":"get_prop","args":"{\"prop_id\":null}","error":"prop_id: Invalid input: expected number, received null"}
+{"tool":"get_prop","args":"{\"prop_id\":true}","error":"prop_id: Invalid input: expected number, received boolean"}
+{"tool":"get_prop","args":"{\"prop_id\":{}}","error":"prop_id: Invalid input: expected number, received object"}
+{"tool":"get_prop","args":"{\"prop_id\":9007199254740991}","error":""}
+{"tool":"get_prop","args":"{\"prop_id\":9007199254740992}","error":"prop_id: Too big: expected int to be <=9007199254740991"}
+{"tool":"get_prop","args":"{\"prop_id\":-9007199254740991}","error":""}
+{"tool":"get_prop","args":"{\"prop_id\":-9007199254740992}","error":"prop_id: Too small: expected int to be >=-9007199254740991"}
+{"tool":"get_prop","args":"{\"prop_id\":0}","error":""}
+{"tool":"get_prop","args":"{\"prop_id\":-0.0}","error":""}
+{"tool":"get_prop","args":"{\"prop_id\":1e2}","error":""}
+{"tool":"create_prop","args":"{}","error":"text: Invalid input: expected string, received undefined"}
+{"tool":"create_prop","args":"{\"text\":\"\"}","error":"text: Too small: expected string to have >=1 characters"}
+{"tool":"create_prop","args":"{\"text\":5}","error":"text: Invalid input: expected string, received number"}
+{"tool":"create_prop","args":"{\"text\":null}","error":"text: Invalid input: expected string, received null"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"kind\":\"maybe\"}","error":"kind: Invalid option: expected one of \"binary\"|\"one_of\"|\"any_of\""}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"kind\":null}","error":"kind: Invalid option: expected one of \"binary\"|\"one_of\"|\"any_of\""}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"options\":\"x\"}","error":"options: Invalid input: expected array, received string"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"options\":[1]}","error":"options.0: Invalid input: expected string, received number"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"options\":[\"a\",\"\"]}","error":"options.1: Too small: expected string to have >=1 characters"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"options\":[null,\"\",3]}","error":"options.0: Invalid input: expected string, received null, options.1: Too small: expected string to have >=1 characters, options.2: Invalid input: expected string, received number"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"options\":[]}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"options\":{}}","error":"options: Invalid input: expected array, received object"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"competition\":\"\"}","error":"competition: Too small: expected string to have >=1 characters"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"category\":1.5}","error":"category: Invalid input"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"category\":\"\"}","error":"category: Too small: expected string to have >=1 characters"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"notes\":5}","error":"notes: Invalid input: expected string, received number"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"notes\":null}","error":"notes: Invalid input: expected string, received null"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"notes\":\"\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"notify_members\":\"true\"}","error":"notify_members: Invalid input: expected boolean, received string"}
+{"tool":"create_prop","args":"{\"text\":\"Will it rain?\",\"personal\":null}","error":"personal: Invalid input: expected boolean, received null"}
+{"tool":"create_prop","args":"{\"text\":\"\",\"kind\":\"x\",\"options\":[\"\"],\"competition\":null,\"personal\":1,\"category\":[],\"forecasts_due_date\":\"x\",\"resolution_due_date\":5,\"notes\":1,\"notify_members\":1}","error":"text: Too small: expected string to have >=1 characters, kind: Invalid option: expected one of \"binary\"|\"one_of\"|\"any_of\", options.0: Too small: expected string to have >=1 characters, competition: Invalid input, personal: Invalid input: expected boolean, received number, category: Invalid input, forecasts_due_date: Invalid ISO datetime, resolution_due_date: Invalid input: expected string, received number, notes: Invalid input: expected string, received number, notify_members: Invalid input: expected boolean, received number"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00Z\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00-05:00\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00+05:30\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00.5Z\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00.123456789-05:00\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00.Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59-05:00\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00+0500\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00+05\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00+24:00\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00+23:59\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31t23:59:00z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31 23:59:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\" 2027-01-31T23:59:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00Z \"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-02-29T00:00:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2028-02-29T00:00:00Z\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2000-02-29T00:00:00Z\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"1900-02-29T00:00:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-02-30T00:00:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-04-31T00:00:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-12-31T00:00:00Z\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-13-01T00:00:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T24:00:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:60:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:60Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"0000-01-01T00:00:00Z\"}","error":""}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"+002027-01-31T23:59:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-1-31T23:59:00Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":null}","error":"forecasts_due_date: Invalid input: expected string, received null"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00\\u0662Z\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"create_prop","args":"{\"text\":\"T\",\"forecasts_due_date\":\"2027-01-31T23:59:00Z\\n\"}","error":"forecasts_due_date: Invalid ISO datetime"}
+{"tool":"resolve_prop","args":"{}","error":"prop_id: Invalid input: expected number, received undefined"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"outcomes\":\"x\"}","error":"outcomes: Invalid input: expected array, received string"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"outcomes\":[1]}","error":"outcomes.0: Invalid input: expected object, received number"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"outcomes\":[{}]}","error":"outcomes.0.option_id: Invalid input: expected number, received undefined, outcomes.0.outcome: Invalid input: expected boolean, received undefined"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"outcomes\":[{\"option_id\":1.5,\"outcome\":\"x\"}]}","error":"outcomes.0.option_id: Invalid input: expected int, received number, outcomes.0.outcome: Invalid input: expected boolean, received string"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"outcomes\":[{\"option_id\":1}]}","error":"outcomes.0.outcome: Invalid input: expected boolean, received undefined"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"outcomes\":[{\"option_id\":\"x\",\"outcome\":true}],\"voided\":1}","error":"outcomes.0.option_id: Invalid input: expected number, received string, voided: Invalid input: expected boolean, received number"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"outcomes\":[{\"option_id\":1,\"outcome\":true,\"extra\":3}]}","error":""}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"outcomes\":[]}","error":""}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"outcomes\":null}","error":"outcomes: Invalid input: expected array, received null"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"resolution\":null}","error":"resolution: Invalid input: expected boolean, received null"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"resolution\":\"true\"}","error":"resolution: Invalid input: expected boolean, received string"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"voided\":null}","error":"voided: Invalid input: expected boolean, received null"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"notes\":null}","error":"notes: Invalid input: expected string, received null"}
+{"tool":"resolve_prop","args":"{\"prop_id\":1,\"overwrite\":\"yes\"}","error":"overwrite: Invalid input: expected boolean, received string"}
+{"tool":"resolve_prop","args":"{\"prop_id\":\"1\",\"resolution\":1,\"outcomes\":[{\"option_id\":1e300,\"outcome\":null}],\"voided\":\"v\",\"notes\":[],\"overwrite\":{}}","error":"prop_id: Invalid input: expected number, received string, resolution: Invalid input: expected boolean, received number, outcomes.0.option_id: Too big: expected int to be <=9007199254740991, outcomes.0.outcome: Invalid input: expected boolean, received null, voided: Invalid input: expected boolean, received string, notes: Invalid input: expected string, received array, overwrite: Invalid input: expected boolean, received object"}
+{"tool":"list_suggested_props","args":"{}","error":""}
+{"tool":"list_suggested_props","args":"{\"status\":\"pending\"}","error":"status: Invalid option: expected one of \"undecided\"|\"accepted\"|\"rejected\"|\"all\""}
+{"tool":"list_suggested_props","args":"{\"status\":\"all\",\"limit\":0}","error":"limit: Too small: expected number to be >=1"}
+{"tool":"list_suggested_props","args":"{\"status\":null,\"limit\":2.5}","error":"status: Invalid option: expected one of \"undecided\"|\"accepted\"|\"rejected\"|\"all\", limit: Invalid input: expected int, received number"}

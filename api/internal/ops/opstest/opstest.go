@@ -54,8 +54,11 @@ func NewWithNotifier(t testing.TB, d *testdb.DB, n ops.Notifier) *Env {
 	svc := ops.New(ops.Options{
 		Pool:     d.App,
 		Notifier: n,
-		Now:      clock.Now,
-		Config:   ops.Config{AppBaseURL: BaseURL},
+		// The real preferences over the real table, whatever the notifier:
+		// E44 and E45 are tested against the database.
+		Prefs:  notify.NewPreferences(notify.NewPGStore(d.App)),
+		Now:    clock.Now,
+		Config: ops.Config{AppBaseURL: BaseURL},
 	})
 	// Registered after testdb's cleanup, so it runs first: nothing is still
 	// publishing when the database is dropped.

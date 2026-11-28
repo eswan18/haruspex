@@ -1,5 +1,10 @@
 package ops
 
+import (
+	"github.com/eswan18/haruspex/api/internal/notify"
+	"github.com/eswan18/haruspex/api/internal/rules"
+)
+
 // The enums and small shapes of API.md sections 3.1 and 3.2 that more than
 // one domain uses. A domain's own types go in its types_<domain>.go.
 
@@ -10,8 +15,50 @@ const (
 
 func init() {
 	registerTypeAs(sectionEnums, "ErrorCode", Code(""))
-	registerTypes(sectionEnums, PropKind(""), CompetitionRole(""), ErrorBody{}, ErrorResponse{})
+	registerTypes(sectionEnums, PropKind(""), CompetitionRole(""),
+		SuggestedPropStatus(""), OptionalNotificationType(""), SeasonState(""),
+		ErrorBody{}, ErrorResponse{})
 	registerTypes(sectionShared, IdResponse{}, CountResponse{}, RoleResponse{}, EnabledResponse{}, PropCreated{})
+}
+
+// SuggestedPropStatus is a decided suggestion's status. A pending suggestion
+// has none (null on the wire); there is no "pending" value.
+type SuggestedPropStatus string
+
+// The two decisions.
+const (
+	SuggestionAccepted SuggestedPropStatus = "accepted"
+	SuggestionRejected SuggestedPropStatus = "rejected"
+)
+
+// Values lists the decisions.
+func (SuggestedPropStatus) Values() []string {
+	return []string{string(SuggestionAccepted), string(SuggestionRejected)}
+}
+
+// OptionalNotificationType is a notification a reader may turn off. The
+// values are notify's registry, in its order (which is the order the account
+// page and the stats page list them in).
+type OptionalNotificationType string
+
+// Values lists the optional types, from notify's registry.
+func (OptionalNotificationType) Values() []string {
+	types := notify.OptionalTypes()
+	out := make([]string, len(types))
+	for i, t := range types {
+		out[i] = string(t)
+	}
+	return out
+}
+
+// SeasonState is where a competition is in its life, as the admin stats and
+// the UI stamp show it (rules.SeasonState). A private competition reads
+// "open".
+type SeasonState string
+
+// Values lists the four states.
+func (SeasonState) Values() []string {
+	return []string{string(rules.SeasonUpcoming), string(rules.SeasonOpen), string(rules.SeasonScoring), string(rules.SeasonFinal)}
 }
 
 // Values lists the five error codes.

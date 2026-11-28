@@ -52,7 +52,9 @@ func TestWireTypesAreOrderedBySectionNumber(t *testing.T) {
 		}
 	}
 	want := []string{"3.1 Enums and the envelope", "3.2 Small shared shapes", "3.3 Competitions and members",
-		"3.4 Props and options", "3.5 Forecasts", "3.6 Resolutions", "3.7 Categories"}
+		"3.4 Props and options", "3.5 Forecasts", "3.6 Resolutions", "3.7 Categories", "3.8 Users and stats",
+		"3.9 Suggested props", "3.10 Feature flags", "3.11 Notification preferences", "3.12 Scores",
+		"3.13 Announcements and email", "3.14 Session and shell"}
 	if len(sections) < len(want) {
 		t.Fatalf("sections = %v", sections)
 	}

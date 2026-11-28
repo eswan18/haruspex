@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -64,4 +66,38 @@ func ListUsersNotInCompetition(ctx context.Context, q db.Querier, competitionID 
 		return nil, fmt.Errorf("listing eligible users: %w", err)
 	}
 	return out, nil
+}
+
+// SetUserDeactivatedAt sets or clears (nil) a user's deactivated_at and
+// returns the number of rows changed: zero for an unknown id.
+func SetUserDeactivatedAt(ctx context.Context, q db.Querier, id int64, at *time.Time) (int64, error) {
+	tag, err := q.Exec(ctx, `UPDATE users SET deactivated_at = $1 WHERE id = $2`, at, id)
+	if err != nil {
+		return 0, fmt.Errorf("setting user %d deactivated_at: %w", id, err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// UpdateUserProfile sets whichever of name and email is Set (a nil Value
+// writes NULL, which the NOT NULL columns refuse) and returns the number of
+// rows changed. With neither set it returns ErrNoColumns: the old query
+// builder sent an empty SET, which Postgres refused. An email another user
+// already has is refused by users_email_key.
+func UpdateUserProfile(ctx context.Context, q db.Querier, id int64, name, email Column[string]) (int64, error) {
+	var a sqlArgs
+	var sets []string
+	if name.Set {
+		sets = append(sets, "name = "+a.add(name.Value))
+	}
+	if email.Set {
+		sets = append(sets, "email = "+a.add(email.Value))
+	}
+	if len(sets) == 0 {
+		return 0, ErrNoColumns
+	}
+	tag, err := q.Exec(ctx, `UPDATE users SET `+strings.Join(sets, ", ")+` WHERE id = `+a.add(id), a.values...)
+	if err != nil {
+		return 0, fmt.Errorf("updating user %d: %w", id, err)
+	}
+	return tag.RowsAffected(), nil
 }

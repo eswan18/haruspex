@@ -57,6 +57,12 @@ func Register(mux *http.ServeMux, svc *ops.Service) {
 	registerProps(mux, h)
 	registerForecasts(mux, h)
 	registerResolutions(mux, h)
+	registerScores(mux, h)
+	registerFeatureFlags(mux, h)
+	registerNotificationPreferences(mux, h)
+	registerSuggestedProps(mux, h)
+	registerUsers(mux, h)
+	registerMail(mux, h)
 }
 
 // endpoint is a handler reduced to its substance: given the request and the
