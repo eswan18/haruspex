@@ -136,9 +136,9 @@ func TestComputeCalibration(t *testing.T) {
 		}{
 			{0, 0}, {0.0999, 0}, {0.1, 0.1}, {0.3, 0.3}, {0.5, 0.5}, {0.6, 0.6}, {0.7, 0.7},
 			{0.8, 0.8}, {0.9, 0.9}, {0.999, 0.9}, {1, 0.9},
-			// 0.29 * 10 is 2.9000000000000004 and 0.58 * 10 is 5.8 exactly;
-			// both stay where they look. 0.7 * 10 rounds to exactly 7.
-			{0.29, 0.2}, {0.58, 0.5},
+			// Checked in Node: 0.57 * 10 is 5.699999999999999, 0.7 * 10 is
+			// exactly 7.
+			{0.29, 0.2}, {0.58, 0.5}, {0.57, 0.5},
 		}
 		for _, tt := range tests {
 			got := ComputeCalibration([]ResolvedForecast{{tt.p, true}}, DefaultCalibrationBins)

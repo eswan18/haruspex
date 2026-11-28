@@ -101,3 +101,43 @@ Collected from the inventories; each has a file and line there.
   no rows.
 - With `JWT_SECRET` unset, adding a member reports failure after the member
   was committed. With `APP_BASE_URL` unset, email links read `undefined/...`.
+
+## Decisions made while writing the API contract (`API.md`)
+
+11. **JSON names are snake_case everywhere.** Most already were, because the
+    old components read view and table column names. Scores, admin stats and
+    a few inputs were camelCase in the old TypeScript and are renamed;
+    `API.md` §8 lists each one. *Cost:* a rename in the components that read
+    them.
+
+12. **Reads that used to succeed with "nothing" still do.** Looking up a
+    prop, user or suggested prop that does not exist returns 200 with `null`,
+    as the old operations did, not a 404. *If wrong:* a per-endpoint change.
+
+13. **`createForecast`, `updateForecast` and `deleteProp` now require a
+    session.** They had no sign-in check of their own and leaned on
+    row-level security. They answer 401 with the wording the old proxy used.
+
+14. **Two endpoints have no old operation behind them.** `GET /config`
+    (environment name, identity's public URL, the MCP URL) and
+    `GET /unsubscribe-preview` (checks an unsubscribe token without writing).
+    The old pages read these while rendering on the server; a browser cannot.
+
+15. **YOURS TO CONFIRM. Bearer tokens and the "member" view.** Only four
+    endpoints have a member view, because only those core reads had one. A
+    site admin's bearer token can therefore still read private competitions
+    and other people's personal props through the other read endpoints, as a
+    site admin's browser session can. Narrowing that means giving every read
+    a member view, which the old app never had.
+
+16. **Bearer requests are exempt from the same-origin check,** since a
+    non-browser client sends no `Origin`. They cannot start impersonation or
+    sign out. Cookie requests are checked as designed.
+
+17. **Sign-out is `POST /api/v1/logout`** and keeps the old behaviour of
+    clearing only the access-token cookie. (Listed above as a bug to fix
+    afterwards; reproduced for now.)
+
+18. **Sorting takes `sort=<key>&order=asc|desc` from an allow-list.** The old
+    operations accepted a raw ordering expression from the caller. No page
+    used it, so the allowed keys are a judgement.

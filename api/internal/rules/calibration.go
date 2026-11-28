@@ -77,9 +77,9 @@ func ToResolvedForecasts(forecasts []BinaryForecast) []ResolvedForecast {
 // Each forecast is clamped to [0, 1] first. Bin i covers [i/n, (i+1)/n); a
 // forecast of exactly 1 goes in the last bin. The bin index is
 // floor(p * binCount) in float64 arithmetic, exactly as in JavaScript, so a
-// forecast on a bin edge lands where it used to (0.7 * 10 is exactly 7; 0.57
-// * 100 would be 56.99..., and stays in bin 56). Sums are accumulated in
-// input order.
+// forecast on a bin edge lands where it used to (0.7 * 10 is exactly 7, bin
+// 7; 0.57 * 10 is 5.699999999999999, bin 5). Sums are accumulated in input
+// order.
 //
 // Two inputs the old function crashed on, neither reachable from the
 // application, are given a value here because this package may not panic: a
