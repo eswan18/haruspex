@@ -10,13 +10,13 @@ over memory. Agents do not commit; the coordinator commits after each report.
 |---|---|---|---|
 | 0a | Inventories of the old app | `docs/rewrite/inventory/` | all five DONE |
 | 0b | Design, decisions, conventions | `docs/rewrite/` | DONE |
-| 1a | Go foundation: config, db+WithRLS, schema snapshot + testdb, startup check, ops types, httpx, web, main | `api/cmd`, `api/internal/{config,db,schema,httpx,ops,web,testdb}`, `scripts/dump-test-schema.ts` | RUNNING |
+| 1a | Go foundation: config, db+WithRLS, schema snapshot + testdb, startup check, ops types, httpx, web, main | `api/cmd`, `api/internal/{config,db,schema,httpx,ops,web,testdb}`, `scripts/dump-test-schema.ts` | WRITTEN, 11 database tests NEVER RUN (Docker hung). Signatures in `notes/foundation.md` |
 | 1b | Pure rules in Go | `api/internal/rules` | DONE: 469 test cases |
 | 1c | API contract | `docs/rewrite/API.md` | DONE: 56 endpoints, 74 types |
 | 2a | Auth: token validation, session middleware, refresh, OAuth routes, impersonation, me/logout | `api/internal/auth` | after 1a |
 | 2b-2f | Operations + handlers by domain (competitions/members; props/options/forecasts/resolutions; users/admin/stats/scores; suggested props/flags/prefs/categories; notify + announcements/email + unsubscribe) | `api/internal/{store,ops,api,notify}` (one file set per domain) | after 1a, 1c |
 | 2g | MCP server | `api/internal/mcp` | after 2b-2f |
-| 3a | Frontend scaffold: Vite, CSS and design system, router, client, auth, shell | `web/` | after frontend inventory, 1c |
+| 3a | Frontend scaffold: Vite, CSS and design system, router, client, auth, shell | `web/` | RUNNING (dispatched 10:2x) |
 | 3b-3e | Frontend pages by area | `web/src/...` | after 3a |
 | 4a | Type generation Go -> TS, and its CI check | `api/cmd/gentypes`, `web/src/api/types.gen.ts` | after 2b-2f |
 | 4b | Dockerfile, k8s, Cloud Build, preview config | root | after 2, 3 |
@@ -38,3 +38,11 @@ over memory. Agents do not commit; the coordinator commits after each report.
 - 2026-11-28 09:52: limit reset. API contract and frontend inventory are on
   disk and committed. Foundation (web, cmd left) and rules (nearly done)
   resumed; nothing else started, pending the owner's word on pace.
+- 2026-11-28 ~10:20: rules DONE and committed. Foundation written and
+  committed; its Postgres tests are unverified because OrbStack stopped
+  answering. Do not start auth or the operations until
+  `cd api && go test -count=1 ./internal/testdb ./internal/db ./internal/schema ./cmd/haruspex`
+  passes. Frontend scaffold (3a) dispatched; it needs no Docker.
+  Open point from the foundation: bearer requests must be made exempt from
+  the cross-site check (decision 16) via `CrossSite.Exempt`; the server needs
+  a bind-address setting for the e2e harness.
