@@ -116,17 +116,32 @@ func reportPanics(next http.Handler) http.Handler {
 	})
 }
 
+// reportedHeaders are the only request headers that go to Sentry. An
+// allow-list, not a list of things to remove: Cookie and Authorization are
+// credentials, Referer carries the previous page's query string (an
+// unsubscribe token, an OAuth code), and the next header someone adds
+// should have to be argued in, not remembered out.
+var reportedHeaders = []string{"Accept", "Content-Type", "User-Agent"}
+
 // sanitised is r with nothing secret left on it: no body, no query string
-// (unsubscribe links and OAuth codes travel there) and no credentials.
+// (unsubscribe links and OAuth codes travel there), no fragment, and only
+// the headers in reportedHeaders.
 func sanitised(r *http.Request) *http.Request {
 	clean := r.Clone(r.Context())
 	clean.Body = http.NoBody
-	clean.Header.Del("Cookie")
-	clean.Header.Del("Authorization")
+	clean.Header = http.Header{}
+	for _, name := range reportedHeaders {
+		if values := r.Header.Values(name); len(values) > 0 {
+			clean.Header[name] = append([]string(nil), values...)
+		}
+	}
 	if clean.URL != nil {
 		u := *clean.URL
 		u.RawQuery = ""
+		u.Fragment = ""
+		u.User = nil
 		clean.URL = &u
 	}
+	clean.RequestURI = ""
 	return clean
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -69,11 +70,30 @@ func TestSanitisedRequestCarriesNoCredentials(t *testing.T) {
 	r := httptest.NewRequest("POST", "/api/v1/x?t=secret-token", strings.NewReader(`{"a":1}`))
 	r.Header.Set("Cookie", "token=abc")
 	r.Header.Set("Authorization", "Bearer abc")
+	// The page the request came from: its address carries the same secrets.
+	r.Header.Set("Referer", "https://haruspex.fyi/unsubscribe?t=secret-token")
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	r.Header.Set("X-Anything-New", "secret-token")
+	r.Header.Set("User-Agent", "test-agent")
+	r.Header.Set("Content-Type", "application/json")
 	clean := sanitised(r)
-	if clean.Header.Get("Cookie") != "" || clean.Header.Get("Authorization") != "" || clean.URL.RawQuery != "" || clean.Body != http.NoBody {
-		t.Errorf("not clean: %v %q", clean.Header, clean.URL.RawQuery)
+
+	if clean.URL.RawQuery != "" || clean.Body != http.NoBody || clean.RequestURI != "" {
+		t.Errorf("not clean: query %q, uri %q", clean.URL.RawQuery, clean.RequestURI)
 	}
-	if r.Header.Get("Cookie") == "" || r.URL.RawQuery == "" {
+	// Only the allow-listed headers survive, whatever else arrives.
+	for name := range clean.Header {
+		if name != "Accept" && name != "Content-Type" && name != "User-Agent" {
+			t.Errorf("header %s was passed on", name)
+		}
+	}
+	if clean.Header.Get("User-Agent") != "test-agent" || clean.Header.Get("Content-Type") != "application/json" {
+		t.Errorf("allowed headers were dropped: %v", clean.Header)
+	}
+	if strings.Contains(fmt.Sprintf("%v %v", clean.Header, clean.URL), "secret-token") {
+		t.Errorf("a secret survived: %v %v", clean.Header, clean.URL)
+	}
+	if r.Header.Get("Cookie") == "" || r.URL.RawQuery == "" || r.Header.Get("Referer") == "" {
 		t.Error("the original request was changed")
 	}
 }
