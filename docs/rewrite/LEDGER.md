@@ -131,3 +131,13 @@ over memory. Agents do not commit; the coordinator commits after each report.
   announcements, manual email); then `mcp`; then replace
   `web/src/api/types.gen.ts` with generator output and add the `-check` to
   CI; smoke suite; CI + factory rules; review.
+- 4b DONE and committed: Dockerfile, Cloud Build, k8s, source maps,
+  `docs/rewrite/CUTOVER.md` (has a 14-item "Not done yet" list; read it
+  before the final review). Verified locally against a throwaway database;
+  amd64, Cloud Build and the Sentry upload are unverified. The `web` test
+  suite flaked 3 of 988 twice while Docker builds were running; re-run it
+  on a quiet machine before trusting that.
+- Server-side Sentry now sends only an allow-list of headers (review fix).
+- Still to add from CUTOVER.md: a bind-address setting for the server (the
+  e2e harness needs it); handle `vite:preloadError` so a page open across a
+  deploy reloads instead of failing on a missing chunk.
