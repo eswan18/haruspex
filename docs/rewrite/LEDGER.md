@@ -141,3 +141,18 @@ over memory. Agents do not commit; the coordinator commits after each report.
 - Still to add from CUTOVER.md: a bind-address setting for the server (the
   e2e harness needs it); handle `vite:preloadError` so a page open across a
   deploy reloads instead of failing on a missing chunk.
+- 2c DONE and committed (8859567): E14-E29; ops+api now 1114 tests; whole
+  module green. One weak spot to re-check in review: the first ten ported
+  "resolveProp against the database" cases were written from test names
+  and the inventory, not from the old test bodies.
+  Types: 37 of the contract's types generated so far; 4 member-level
+  differences in 3 types (`PropCreate.text`, `ForecastUpdate.forecast`,
+  `ResolveRequest.voided`/`outcomes`), hand-written side matches API.md;
+  resolve when the generator replaces the file.
+- Dispatched in parallel: 2d = E31-E50 + session type mirrors so the
+  generator covers all 74 types (extends store/ops/api); and 2g = MCP
+  server in `api/internal/mcp` (needs an adapter for `list_suggested_props`
+  once 2d lands; see `notes/mcp.md`).
+- Then: replace `types.gen.ts` from the generator; a `db/` home for
+  migrations + test helpers; smoke suite on the new binary; delete the Next
+  app; CI + factory rules + README/CLAUDE.md for the new layout; review.

@@ -299,3 +299,25 @@ Collected from the inventories; each has a file and line there.
 48. **Server-side Sentry is now on,** reporting panics only, when
     `SENTRY_DSN` is set. It was effectively off in the old app. Ordinary
     500 responses are logged but not sent to Sentry yet.
+
+## Decisions made while building props, forecasts and resolutions
+
+49. **Three things the old code "handled" turned out to be unreachable or
+    missing in the database,** and are reproduced as found, not fixed:
+    - A forecast's probability has no range check in the database, so 1.5
+      or -0.25 is stored. The browser form limits it; the API does not.
+      **Worth fixing soon**, with a CHECK constraint or a validation rule.
+    - "A proposition with this text already exists" can never appear: there
+      is no unique constraint on a prop's text.
+    - A prop that has a forecast or a resolution cannot be deleted; it fails
+      with a generic database error, because those rows do not cascade.
+
+50. **Reproduced on purpose in this area:** a site admin can edit anyone's
+    forecast; a forecast on a prop the caller cannot see skips its checks
+    and fails at the database; editing a prop the caller may not edit
+    "succeeds" without changing anything; the prop list never includes a
+    choice prop's options (the MCP bug noted above); overwriting a
+    resolution keeps the original resolver.
+
+51. **A request that repeats a single-valued query parameter is refused,**
+    as is a non-positive `limit`. The old code had no query strings.
