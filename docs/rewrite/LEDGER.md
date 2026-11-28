@@ -118,3 +118,16 @@ over memory. Agents do not commit; the coordinator commits after each report.
   pattern: 2c = E14-E29 (props, options, forecasts, resolutions) and
   2d = E31-E50 (users, admin stats, suggested props, flags, preferences,
   scores, announcements, manual email).
+- 2b DONE and committed (7aa2539): pattern + E1-E13, E30; 350 tests in
+  ops/api/cmd, whole module green. The 17 generated types match the
+  hand-written frontend types exactly. Pattern lives in
+  `notes/operations.md`.
+- Dispatched in parallel: 2c = E14-E29 (props, options, forecasts,
+  resolutions), strong model, extends store/ops/api; and 4b = Docker image,
+  Cloud Build, k8s, source maps, `docs/rewrite/CUTOVER.md`, strong model,
+  touches only root deploy files and `web/vite.config.ts`.
+- Queue after 2c: 2d = E31-E50 (users, admin stats, suggested props, flags,
+  preferences via `*notify.Preferences` in `ops.Options`, scores,
+  announcements, manual email); then `mcp`; then replace
+  `web/src/api/types.gen.ts` with generator output and add the `-check` to
+  CI; smoke suite; CI + factory rules; review.

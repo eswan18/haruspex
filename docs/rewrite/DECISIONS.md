@@ -279,3 +279,23 @@ Collected from the inventories; each has a file and line there.
 45. **Server-side Sentry in Go is not initialised yet.** The old app's
     server-side Sentry appears to have been off in staging and prod anyway
     (see the bug list above).
+
+## Decisions made while building the first operations
+
+46. **A request that leaves out a required field, or sends `null` where null
+    is not allowed, is refused as an invalid body (400).** The old server
+    actions let such input reach the database and answered with that
+    operation's generic database error. Without this, `{"name": null}` would
+    have created a competition with an empty name.
+
+47. **Reproduced on purpose, in competitions and members:** a site admin can
+    add members to any private competition but cannot remove them or change
+    roles unless they are themselves a member-admin; the last-admin guard
+    only stops a sole admin removing *themselves*; a duplicate competition
+    name is a generic database error; leaving a date out on create stores the
+    Unix epoch as the open date. Each is pinned by a test carried over from
+    the old suite.
+
+48. **Server-side Sentry is now on,** reporting panics only, when
+    `SENTRY_DSN` is set. It was effectively off in the old app. Ordinary
+    500 responses are logged but not sent to Sentry yet.
