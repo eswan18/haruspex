@@ -1224,4 +1224,905 @@ this."**
   - 500 `DATABASE_ERROR` — "Failed to update options"
 - **Invalidates:** E15, E25, E26, E47 for that prop.
 
-<!-- STAGE-3B -->
+### 4.5 Forecasts (ops.md §2.5)
+
+Every forecast write is refused once the prop's **effective deadline**
+(`competition_forecasts_close_date`) is reached: the test is
+`deadline <= now`, so a write at exactly the deadline fails. This holds for
+every caller, site admins included. TRAP: nothing checks
+`forecasts_open_date`, nor whether the prop is already resolved or voided.
+
+#### E20 `GET /forecasts` — list forecasts
+
+- **Implements:** `A/getForecasts`.
+- **Who:** anyone. **RLS:** caller (or nobody): every forecast on a prop the
+  caller can see is readable, whoever made it.
+- **Query** (all optional, ANDed):
+
+  | Parameter | Type | Meaning |
+  |---|---|---|
+  | `user_id` | int | the forecaster (any user, not only the caller) |
+  | `competition_id` | int or the literal `null` | `null` ⇒ `competition_id IS NULL`; absent ⇒ no filter |
+  | `prop_id` | int | |
+  | `resolution` | `true`, `false` or `null`; **repeatable** | `resolution IN (the booleans given) OR resolution IS NULL (if null is given)`. TRAP: this is the boolean header column, so resolved **choice** props and **voided** props count as `null` here |
+  | `sort`, `order` | §1.6 | absent ⇒ **order unspecified** |
+
+- **Success:** 200 `VForecast[]`, no limit.
+- **Errors:** 500 `DATABASE_ERROR` — "Failed to retrieve forecasts".
+- Not expressible: the old "empty `resolution` array matches nothing".
+
+#### E21 `POST /forecasts` — forecast a binary prop
+
+- **Implements:** `A/createForecast`.
+- **Who:** signed in; then row-level security (the prop must be one the caller
+  may forecast: their own personal prop, an ownerless or public-competition
+  prop, or a prop of a competition they belong to). **RLS:** caller; one
+  transaction.
+- **Body:** `ForecastCreate`. The row is inserted with `user_id = caller`.
+- **Behaviour:** read `prop_kind` and the effective deadline from `v_props`.
+  Deadline reached ⇒ refuse. Choice kind ⇒ refuse. TRAP: if the prop is not
+  found or not visible both checks are skipped and the insert goes ahead (and
+  fails in the database ⇒ 500).
+- **Success:** 200 `IdResponse` (the new forecast's id).
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You've been signed out. Sign in again to send this."
+  - 400 `VALIDATION_ERROR` — "Cannot create forecasts past the due date"
+  - 400 `VALIDATION_ERROR` — "Use the per-option form for this proposition"
+  - 500 `DATABASE_ERROR` — "Failed to create forecast" — everything else: a
+    prop the caller may not forecast, a second forecast on the same prop
+    (unique `(prop_id, user_id)`), an out-of-range value, an unknown prop
+- **Invalidates:** E20, E24, E25, E35, E46 for that prop / competition.
+
+#### E22 `PATCH /forecasts/{forecast_id}` — change a binary forecast
+
+- **Implements:** `A/updateForecast`.
+- **Who:** signed in; then row-level security (own forecasts; site admins any
+  — the `admin_all_access` policy is unchanged). **RLS:** caller; one
+  transaction.
+- **Body:** `ForecastUpdate`. TRAP: the body must be an object with **exactly
+  one member, `forecast`**; anything else — `{}`, an extra member — is an
+  `UNAUTHORIZED` error, checked before any database access. (The handler must
+  look at the raw member names; §1.4's "unknown members are ignored" does not
+  apply here.)
+- **Behaviour:** read `prop_kind` and the effective deadline from
+  `v_forecasts` by id; then `UPDATE forecasts SET forecast WHERE id`. TRAP:
+  the row count is not checked — a caller who can *see* someone else's
+  forecast gets 204 and nothing changes.
+- **Success:** 204.
+- **Errors, in order:**
+  - 401 `UNAUTHORIZED` — "You've been signed out. Sign in again to send this."
+  - 403 `UNAUTHORIZED` — "Unauthorized" — the body's members are not exactly
+    `["forecast"]`
+  - 400 `VALIDATION_ERROR` — "Forecast not found" — not visible or absent
+    (TRAP: the code is `VALIDATION_ERROR`, not `NOT_FOUND`)
+  - 400 `VALIDATION_ERROR` — "Cannot update forecasts past the due date"
+  - 400 `VALIDATION_ERROR` — "Use the per-option form for this proposition"
+  - 500 `DATABASE_ERROR` — "Failed to update forecast"
+- **Invalidates:** E20, E25, E46.
+
+#### E23 `PUT /props/{prop_id}/choice-forecast` — forecast a choice prop (upsert)
+
+- **Implements:** `A/saveChoiceForecast`.
+- **Who:** signed in; always forecasts as the caller. **RLS:** caller; one
+  transaction (a failed save leaves the previous forecast intact).
+- **Body:** `ChoiceForecastSave`.
+- **Validation** (`validateChoiceForecast`, ops.md §3.2), messages joined with
+  `"; "` into one `message`, in order of discovery: for each item given,
+  "Unknown option {id}" / "Option {id} appears more than once"; then for each
+  of the prop's options not given, "Missing probability for option {id}"; then
+  one "Probabilities must be between 0 and 1" if any value is non-finite, < 0
+  or > 1; then, only for `one_of` and only if there are no errors so far,
+  "Probabilities for a pick-one prop must sum to 100%" when
+  `|Σp − 1| > 1e-6`. `any_of` has no sum rule.
+- **Write:** upsert the header row (`forecast = NULL`, on conflict
+  `(prop_id, user_id)` update — which bumps `updated_at`), delete its
+  `forecast_options`, insert one per option.
+- **Success:** 200 `IdResponse` (the header forecast's id).
+- **Errors, in order:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to forecast"
+  - 404 `NOT_FOUND` — "Proposition not found" — absent or not visible
+  - 400 `VALIDATION_ERROR` — "This is a yes/no proposition; submit a single
+    probability instead"
+  - 400 `VALIDATION_ERROR` — "Cannot save forecasts past the due date"
+  - 400 `VALIDATION_ERROR` — the joined validator messages (no `fields`)
+  - 500 `DATABASE_ERROR` — "Failed to save forecast"
+- **Invalidates:** E15, E20, E24, E25, E35, E46.
+
+#### E24 `GET /competitions/{competition_id}/unforecasted-props` — props a user has not forecasted
+
+- **Implements:** `A/getUnforecastedProps`.
+- **Who:** anyone. **RLS:** caller (or nobody).
+- **Query:** `user_id` (int, **required**) — any user.
+- **Success:** 200 `VProp[]`, **order unspecified**: the competition's props
+  that are not voided (`resolution_voided IS NOT TRUE`) and have no forecast
+  row by that user (a choice prop's header row counts as forecasted).
+- **Errors:** 500 `DATABASE_ERROR` — "Failed to retrieve unforecasted props".
+
+#### E25 `GET /props/with-forecasts` — props with one user's forecasts and the community average
+
+- **Implements:** `A/getPropsWithUserForecasts`.
+- **Who:** anyone. **RLS:** caller (or nobody).
+- **Query** (both **required**):
+
+  | Parameter | Type | Meaning |
+  |---|---|---|
+  | `user_id` | int | whose forecasts to attach (any user) |
+  | `competition_id` | int or the literal `null` | an int ⇒ that competition's props. `null` ⇒ **that user's personal props**: `competition_id IS NULL AND prop_user_id = user_id` |
+
+- **Success:** 200 `PropWithUserForecast[]`, **order unspecified**. In
+  `options`, `user_forecast` is the probability of the **requested**
+  `user_id`, not the caller.
+- **Errors:** 500 `DATABASE_ERROR` — "Failed to retrieve props with user
+  forecasts".
+
+#### E26 `GET /forecasts/recently-resolved` — a user's latest settled forecasts
+
+- **Implements:** `A/getRecentlyResolvedForecasts`.
+- **Who:** anyone. **RLS:** caller (or nobody).
+- **Query:** `user_id` (int, **required**, any user); `limit` (positive int,
+  optional, default **3**, no upper bound).
+- **Success:** 200 `ForecastWithOptions[]`: that user's forecasts with
+  `resolution_id IS NOT NULL AND resolution_voided = false`, ordered
+  **`resolution_updated_at` descending**, at most `limit`. `options[].
+  user_forecast` is the requested user's.
+- **Errors:** 500 `DATABASE_ERROR` — "Failed to retrieve recently resolved
+  forecasts".
+
+### 4.6 Resolutions and voids (ops.md §2.6)
+
+**Who may resolve, void, overwrite or unresolve** (`canResolveProp`, ops.md
+§3.8): a site admin; or a member with role `admin` in the prop's competition;
+or the owner of a personal prop. The refusal is 403 `UNAUTHORIZED` — "Only
+the prop's owner, a competition admin or a site admin can {verb} it", with
+`{verb}` = `resolve` (E27) or `unresolve` (E28 **and** E29).
+
+#### E27 `PUT /props/{prop_id}/resolution` — resolve or void a prop
+
+- **Implements:** `A/resolveProp`, `C/resolveProp`, `C/resolveRefusal`.
+- **Who:** signed in, then the rule above. **RLS:** caller; one transaction.
+  **View:** §1.5 (bearer callers only).
+- **Body:** `ResolveRequest`.
+- **Checks, in order:**
+  1. Signed in.
+  2. `voided` present and not a JSON boolean ⇒ error (before any database
+     access).
+  3. Load the prop from `v_props`; absent or invisible ⇒ 404.
+  4. The permission rule.
+  5. Shape:
+     - `voided` and (`resolution` or `outcomes` supplied) ⇒ error
+     - not voided, binary, and (`resolution` not supplied or `outcomes`
+       supplied) ⇒ error
+     - not voided, choice, and (`outcomes` not supplied or `resolution`
+       supplied) ⇒ error
+  6. Choice and not voided: `validateChoiceOutcomes` (ops.md §3.2), messages
+     joined with `"; "`: "Unknown option {id}" / "Option {id} appears more
+     than once" / "Missing outcome for option {id}", then for `one_of` with
+     no errors so far, "A pick-one prop must resolve with exactly one option
+     true". `any_of` may have any number true, including none.
+  7. A resolution row already exists (an answer **or** a void) and
+     `overwrite` is not true ⇒ error.
+- **Write:** header value = `null` for a choice prop or a void, else
+  `resolution`.
+  - **No existing row:** insert with `user_id = caller`, `notes` (null when
+    absent).
+  - **Existing row (overwrite):** let *switched* = the old row's `voided`
+    differs from the new one. Update `resolution` and `voided`. If
+    *switched*: `notes` becomes the supplied notes or NULL, and `user_id`
+    becomes the caller. If not: `user_id` keeps the original resolver, and
+    `notes` is left alone when the `notes` member is **absent**, set to NULL
+    when it is `null`, and set when it is a string.
+  - For a choice prop: delete the resolution's option rows, and if not voided
+    insert one per outcome.
+- **Success:** 204.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to resolve propositions"
+  - 400 `VALIDATION_ERROR` — "voided must be true or false"
+  - 404 `NOT_FOUND` — "Proposition not found"
+  - 403 `UNAUTHORIZED` — "Only the prop's owner, a competition admin or a
+    site admin can resolve it"
+  - 400 `VALIDATION_ERROR` — "A void carries no resolution or outcomes"
+  - 400 `VALIDATION_ERROR` — "Yes/no propositions resolve with a single
+    true/false"
+  - 400 `VALIDATION_ERROR` — "Choice propositions resolve with an outcome per
+    option"
+  - 400 `VALIDATION_ERROR` — the joined outcome messages (no `fields`)
+  - 400 `VALIDATION_ERROR` — "Proposition {prop_id} already has a resolution"
+    (the number is the id, e.g. "Proposition 12 already has a resolution")
+  - 500 `DATABASE_ERROR` — "Failed to resolve prop"
+- **Not checked** (TRAP): deadlines — a prop may be settled while still open.
+- **Invalidates:** E14, E15, E20, E24, E25, E26, E46, E47.
+
+#### E28 `DELETE /props/{prop_id}/resolution` — unresolve a prop
+
+- **Implements:** `A/unresolveProp`, `C/resolveRefusal`.
+- **Who:** signed in, then the rule above. **RLS:** caller; one transaction.
+  Works identically for answers and voids; option rows cascade.
+- **Success:** 204.
+- **Errors, in order:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to unresolve propositions"
+  - 404 `NOT_FOUND` — "Proposition not found" — absent or not visible
+  - 403 `UNAUTHORIZED` — "Only the prop's owner, a competition admin or a
+    site admin can unresolve it"
+  - 404 `NOT_FOUND` — "Proposition {prop_id} has no resolution" — zero rows
+    deleted
+  - 500 `DATABASE_ERROR` — "Failed to unresolve prop"
+- **Invalidates:** as E27.
+
+#### E29 `DELETE /resolutions/{resolution_id}` — delete a resolution by its own id
+
+- **Implements:** `A/deleteResolution`, `C/resolveRefusal`. (No caller in the
+  old web UI; the frontend uses E28.)
+- **Who:** signed in, then the rule above. **RLS:** caller; one transaction.
+  The prop is found through the base tables (`resolutions JOIN props`), not
+  the view.
+- **Success:** 204.
+- **Errors, in order:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to delete resolutions"
+  - 404 `NOT_FOUND` — "Resolution not found" — absent or not visible
+  - 403 `UNAUTHORIZED` — "Only the prop's owner, a competition admin or a
+    site admin can unresolve it" (TRAP: the verb is "unresolve" here too)
+  - 404 `NOT_FOUND` — "Resolution not found" — zero rows deleted
+  - 500 `DATABASE_ERROR` — "Failed to delete resolution"
+- **Invalidates:** as E27.
+
+### 4.7 Categories (ops.md §2.7)
+
+#### E30 `GET /categories`
+
+- **Implements:** `A/getCategories`, `C/listCategories`.
+- **Who:** signed in. **RLS:** none (bare connection).
+- **Success:** 200 `Category[]`, **order unspecified**. (There are no category
+  writes anywhere.)
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to view categories"
+  - 500 `DATABASE_ERROR` — "Failed to fetch categories"
+
+### 4.8 Users and site administration (ops.md §2.8)
+
+`users` has no row-level security: the checks below are the only gate.
+Remember that an impersonating admin is not an admin (§1.3).
+
+#### E31 `GET /users` — the user directory
+
+- **Implements:** `A/getUsers`.
+- **Who:** site admin. **RLS:** none.
+- **Query:** `sort`, `order` (§1.6); absent ⇒ **order unspecified**.
+- **Success:** 200 `VUser[]`, no limit, deactivated users included.
+- **Errors:**
+  - 401/403 `UNAUTHORIZED` — "Only admins can view users"
+  - 500 `DATABASE_ERROR` — "Failed to fetch users"
+
+#### E32 `GET /users/{user_id}` — one user
+
+- **Implements:** `A/getUserById`.
+- **Who:** site admin — TRAP: even a non-admin asking for their own row is
+  refused (they use E51). **RLS:** none.
+- **Success:** 200 `VUser`, or **200 with the body `null`** when there is no
+  such user (the old "success with undefined"; no 404).
+- **Errors:**
+  - 401/403 `UNAUTHORIZED` — "Only admins can view user details"
+  - 500 `DATABASE_ERROR` — "Failed to fetch user details"
+
+#### E33 `PUT /users/{user_id}/active` — deactivate or reactivate
+
+- **Implements:** `A/setUserActive`.
+- **Who:** site admin (who may deactivate themself). **RLS:** none.
+- **Body:** `UserActiveUpdate`.
+- **Behaviour:** `UPDATE users SET deactivated_at = (active ? NULL : now)`;
+  row count not checked; then re-read the user as E32 does.
+- **Success:** 200 `VUser`, or **200 `null`** for a user id that does not
+  exist (TRAP, SURPRISE S8).
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to modify user status"
+  - 403 `UNAUTHORIZED` — "Only admins can modify user status"
+  - 500 `DATABASE_ERROR` — "Failed to update user status"
+  - 500 `DATABASE_ERROR` — "Failed to fetch user details" — the re-read failed
+- **Invalidates:** E31, E32, E10, E35, E48.
+
+#### E34 `PATCH /users/{user_id}` — edit one's own profile
+
+- **Implements:** `A/updateUser`. (No caller in the old web UI.)
+- **Who:** the caller must **be** `user_id`. TRAP (SURPRISE S9): site admins
+  get no exception. **RLS:** none.
+- **Body:** `UserUpdate`. TRAP: every member name must be `name` or `email`;
+  otherwise the **whole** update is refused, naming the offending members in
+  the order they appear in the body, joined with `", "`. (The handler must
+  read the raw member names in document order.)
+- **Success:** 204.
+- **Errors, in order:**
+  - 401/403 `UNAUTHORIZED` — "You can only update your own profile" —
+    anonymous, or `user_id` is someone else
+  - 400 `VALIDATION_ERROR` — "You cannot update the following fields: a, b" —
+    e.g. "You cannot update the following fields: idp_user_id, is_admin"
+  - 400 `VALIDATION_ERROR` — "A user with this email already exists" — the
+    database error's message contains "duplicate"
+  - 500 `DATABASE_ERROR` — "Failed to update user" — including an **empty
+    object** (TRAP, SURPRISE S10: not a no-op)
+- Note: sign-in overwrites `email` always and `name` when identity supplies
+  one, so edits made here do not last.
+- **Invalidates:** E51, E31, E32.
+
+#### E35 `GET /stats` — the admin stats page
+
+- **Implements:** `A/getAdminStats` (`loadAdminStats`, ops.md §3.9).
+- **Who:** site admin. **RLS:** caller.
+- **Success:** 200 `AdminStats`.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to see stats"
+  - 403 `UNAUTHORIZED` — "Only admins can see stats"
+  - 500 `DATABASE_ERROR` — "Failed to load stats"
+
+### 4.9 Suggested props (ops.md §2.9)
+
+Non-admins can never read suggestions back, not even their own.
+
+#### E36 `GET /suggested-props` — every suggestion
+
+- **Implements:** `A/getSuggestedProps`, `C/listSuggestedProps`.
+- **Who:** site admin. **RLS:** caller.
+- **Success:** 200 `VSuggestedProp[]`, **order unspecified**, no filter
+  (pending and decided together).
+- **Errors:**
+  - 401/403 `UNAUTHORIZED` — "Only admins can view suggested props"
+  - 500 `DATABASE_ERROR` — "Failed to retrieve suggested props"
+
+#### E37 `GET /suggested-props/{suggested_prop_id}` — one suggestion
+
+- **Implements:** `A/getSuggestedPropById`. (Seeds the new-prop form.)
+- **Who:** site admin. **RLS:** caller.
+- **Success:** 200 `VSuggestedProp`, or **200 `null`** when there is none.
+- **Errors:**
+  - 401/403 `UNAUTHORIZED` — "Only admins can view suggested props"
+  - 500 `DATABASE_ERROR` — "Failed to retrieve the suggestion"
+
+#### E38 `POST /suggested-props` — suggest a prop
+
+- **Implements:** `A/createSuggestedProp`.
+- **Who:** signed in. **RLS:** caller.
+- **Body:** `SuggestedPropCreate`. Stored trimmed, with
+  `suggester_user_id = caller`. The insert must have **no `RETURNING`**: the
+  suggester cannot select the row (ops.md §6.4 item 46).
+- **Success:** 204.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in"
+  - 400 `VALIDATION_ERROR` — the first failing rule's message is the
+    `message`, and `fields` is `{ "<prop|notes>": ["<the same message>"] }`:
+    "Say a little more — at least 8 characters" (`prop`); "Keep the claim
+    under 500 characters" (`prop`); "Keep the notes under 500 characters"
+    (`notes`). The dash in the first is U+2014
+  - 500 `DATABASE_ERROR` — "Failed to create suggested prop"
+- **Invalidates:** E36, E35.
+
+#### E39 `PUT /suggested-props/{suggested_prop_id}/status` — accept, reject or reopen
+
+- **Implements:** `A/setSuggestedPropStatus`.
+- **Who:** site admin. **RLS:** caller.
+- **Body:** `SuggestedPropStatusUpdate`.
+- **Behaviour:** set `status`; `decided_by` = caller and `decided_at` = now,
+  or both NULL when `status` is `null`. Any transition is allowed. TRAP: the
+  row count is not checked (an unknown id is a 204). Accepting does **not**
+  create a prop.
+- **Success:** 204.
+- **Errors:**
+  - 401/403 `UNAUTHORIZED` — "Only admins can review suggested props"
+  - 500 `DATABASE_ERROR` — "Failed to update the suggestion" — including a
+    `status` outside the enum
+- **Invalidates:** E36, E37, E35.
+
+### 4.10 Feature flags (ops.md §2.10)
+
+The only flag name the code knows is `personal-props`.
+
+#### E40 `GET /me/feature-flags/{feature_name}` — is this flag on for me?
+
+- **Implements:** `A/hasFeatureEnabled`, `C/featureEnabled`, and the old
+  `GET /api/feature-flags/{featureName}`.
+- **Who:** signed in. **RLS:** none. The old `userId` argument is gone: the
+  flag is always evaluated for the caller.
+- **Success:** 200 `EnabledResponse`. The caller's own row beats the default
+  (`user_id IS NULL`) row; no row ⇒ `false`.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "Unauthorized"
+  - 500 `DATABASE_ERROR` — "Failed to check feature flag"
+- The old route never returned an error status; the frontend's
+  `useFeatureFlag` hook keeps that behaviour by treating any non-2xx as
+  "off" (§7).
+
+#### E41 `GET /feature-flags` — every flag row
+
+- **Implements:** `A/getFeatureFlags`.
+- **Who:** site admin. **RLS:** none.
+- **Success:** 200 `VFeatureFlag[]`, **order unspecified**.
+- **Errors:**
+  - 401/403 `UNAUTHORIZED` — "Only admins can get all feature flags"
+  - 500 `DATABASE_ERROR` — "Failed to retrieve feature flags"
+
+#### E42 `POST /feature-flags` — create a flag row
+
+- **Implements:** `A/createFeatureFlag`.
+- **Who:** site admin. **RLS:** none.
+- **Body:** `FeatureFlagCreate`, inserted as given.
+- **Success:** 200 `IdResponse`.
+- **Errors:**
+  - 401/403 `UNAUTHORIZED` — "Only admins can create feature flags"
+  - 500 `DATABASE_ERROR` — "Failed to create feature flag" — including a
+    second row for the same `(name, user_id)`
+- **Invalidates:** E41, E40.
+
+#### E43 `PATCH /feature-flags/{feature_flag_id}` — turn a flag row on or off
+
+- **Implements:** `A/updateFeatureFlag`.
+- **Who:** site admin. **RLS:** none.
+- **Body:** `FeatureFlagUpdate`.
+- **Success:** 204. TRAP: also for an id that does not exist. (There is no
+  delete and no rename.)
+- **Errors:**
+  - 401/403 `UNAUTHORIZED` — "Only admins can update feature flags"
+  - 500 `DATABASE_ERROR` — "Failed to update feature flag"
+- **Invalidates:** E41, E40.
+
+### 4.11 Notification preferences (ops.md §2.11)
+
+#### E44 `GET /me/notification-preferences`
+
+- **Implements:** `A/getNotificationPreferences`.
+- **Who:** signed in. **RLS:** caller.
+- **Success:** 200 `NotificationPreferences`.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be signed in to read your notification
+    settings"
+  - 500 `DATABASE_ERROR` — "Failed to read your notification settings"
+
+#### E45 `PUT /me/notification-preferences/{notification_type}`
+
+- **Implements:** `A/setNotificationPreference`.
+- **Who:** signed in. **RLS:** caller.
+- **Path:** `notification_type` is the type string itself, dots included
+  (`/me/notification-preferences/competition.prop_added`).
+- **Body:** `NotificationPreferenceUpdate`.
+- **Behaviour:** upsert on `(user_id, notification_type)`, setting `enabled`
+  and `updated_at = now()`; written even when it equals the default.
+- **Success:** 204.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be signed in to change your notification
+    settings"
+  - 400 `VALIDATION_ERROR` — "That notification cannot be turned off" — the
+    type is not an `OptionalNotificationType` (unknown types and
+    `admin.manual_email` alike)
+  - 500 `DATABASE_ERROR` — "Failed to save your notification setting"
+- **Invalidates:** E44, E35, E48.
+
+### 4.12 Scores (ops.md §2.12)
+
+#### E46 `GET /competitions/{competition_id}/scores` — the leaderboard feed
+
+- **Implements:** `A/getCompetitionScores`.
+- **Who:** signed in. **RLS:** caller.
+- **Query:** `exclude_incomplete` (`true`/`false`, optional, default
+  `false`).
+- **Success:** 200 `CompetitionScore`. `score` is the mean of a user's
+  non-null per-prop scores (lower is better). A user is *complete* when their
+  count of distinct non-voided props forecasted is ≥ the competition's count
+  of non-voided props; `incomplete_user_ids` = users with an overall score
+  who are not complete. With `exclude_incomplete=true` both score arrays keep
+  complete users only; `incomplete_user_ids` is returned unfiltered either
+  way. Arrays are **unsorted**; ranking is the frontend's (§7). TRAP: an
+  unknown competition, or a private one the caller is not in, is **200 with
+  three empty arrays**, not an error.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to view competition scores"
+  - 500 `DATABASE_ERROR` — "Failed to retrieve competition scores"
+
+#### E47 `GET /competitions/{competition_id}/scores/users/{user_id}` — one user's breakdown
+
+- **Implements:** `A/getUserScoreBreakdown`.
+- **Who:** signed in; any `user_id`. **RLS:** caller.
+- **Success:** 200 `UserScoreBreakdown`. Only scored forecasts (resolved, not
+  voided) appear in `forecast_scores`.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to view user scores"
+  - 404 `NOT_FOUND` — "User not found or has no scores for this competition"
+    — no scored forecast visible to the caller (so also: a private
+    competition the caller is not in)
+  - 500 `DATABASE_ERROR` — "Failed to retrieve user score breakdown"
+
+### 4.13 Announcements and manual email (ops.md §2.13)
+
+Neither writes to the database; both publish events for the comms service.
+"Queued" means handed to Pub/Sub, not delivered. Limits: subject 200, body
+10 000, button label 60, button link 2 000 — measured **after trimming**, in
+UTF-16 code units. Subjects and bodies are never logged.
+
+#### E48 `GET /announcements/audience-size` — how many would receive an announcement
+
+- **Implements:** `A/getAnnouncementAudienceSize`.
+- **Who:** site admin. **RLS:** caller.
+- **Success:** 200 `CountResponse`: users with `deactivated_at IS NULL`, a
+  non-empty email, and `admin.announcement` enabled (default on). The sender
+  is counted.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to send announcements"
+  - 403 `UNAUTHORIZED` — "Only admins can send announcements"
+  - 500 `DATABASE_ERROR` — "Failed to count recipients"
+
+#### E49 `POST /announcements` — send an announcement (or a test copy)
+
+- **Implements:** `A/sendAnnouncement`.
+- **Who:** site admin. **RLS:** caller (for the audience query).
+- **Body:** `AnnouncementSend`.
+- **Validation** (`validateAnnouncement`; all four strings trimmed first;
+  first failure wins, in this order):
+  1. subject or body empty ⇒ "Subject and body are both required"
+  2. subject > 200 ⇒ "Subject must be 200 characters or fewer"
+  3. body > 10000 ⇒ "Body must be 10000 characters or fewer"
+  4. label and link both empty ⇒ no button; exactly one of them ⇒ "A button
+     needs both a label and a link, or neither"
+  5. label > 60 ⇒ "Button label must be 60 characters or fewer"
+  6. link > 2000 ⇒ "Button link must be 2000 characters or fewer"
+  7. link not resolvable ⇒ "Button link must be a path like /props/suggest or
+     an https:// URL". Resolution: a link starting with `/` but not `//` ⇒
+     `APP_BASE_URL` (trailing slashes stripped) + link; otherwise it must
+     parse as a URL whose scheme is `https` and is used in normalised form;
+     anything else is invalid.
+- **Recipients:** `test: true` ⇒ the caller alone, whatever their own
+  preference; otherwise the audience of E48.
+- **Publish:** one `admin.announcement` event per recipient, all sharing one
+  `correlation_id`; a failed publish is counted, not fatal.
+- **Success:** 200 `AnnouncementResult`. An empty audience is a success with
+  `{ "queued": 0, "failed": 0 }`.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to send announcements"
+  - 403 `UNAUTHORIZED` — "Only admins can send announcements"
+  - 400 `VALIDATION_ERROR` — one of the seven messages above (no `fields`)
+  - 400 `VALIDATION_ERROR` — "You have no email address on file to send a
+    test to" — `test` and the caller's email is blank
+  - 500 `UNKNOWN_ERROR` — "Failed to queue the announcement" — at least one
+    recipient and none queued
+  - 500 `UNKNOWN_ERROR` — "Failed to send the announcement" — any other
+    failure
+
+#### E50 `POST /users/{user_id}/email` — email one user
+
+- **Implements:** `A/sendManualEmail`.
+- **Who:** site admin. **RLS:** none.
+- **Body:** `ManualEmailSend`.
+- **Behaviour, in order:** trim both; validate; load the user from `v_users`
+  (TRAP: deactivated users are **not** excluded); publish one
+  `admin.manual_email` event and wait for it.
+- **Success:** 200 `ManualEmailResult` (the address it was queued for).
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to send email"
+  - 403 `UNAUTHORIZED` — "Only admins can send email"
+  - 400 `VALIDATION_ERROR` — "Subject and body are both required"
+  - 400 `VALIDATION_ERROR` — "Subject must be 200 characters or fewer"
+  - 400 `VALIDATION_ERROR` — "Body must be 10000 characters or fewer"
+  - 404 `NOT_FOUND` — "User not found"
+  - 400 `VALIDATION_ERROR` — "That user has no email address on file"
+  - 500 `UNKNOWN_ERROR` — "Failed to send email" — the publish failed, or any
+    other exception
+
+### 4.14 Session and shell (ops.md §2.14; platform.md §2.4, §2.7, §4)
+
+These are not in `lib/db_actions` or `lib/core`. E51–E54 belong to the `auth`
+package; E55 and E56 are new and have no old operation (§8).
+
+#### E51 `GET /me` — who am I
+
+- **Implements:** the old `GET /api/me`, plus `getImpersonatingAdmin`.
+- **Who:** anyone. Never an error for a missing or bad session.
+- **Success:** 200 `Me`. Anonymous ⇒ `{ "user": null, "impersonating":
+  false }`. While impersonating, `user` is the **target** (with
+  `is_admin: false`) and `impersonating` is true. TRAP: `impersonating` is
+  computed from the real user and the cookie alone, so if the target has
+  since been deactivated or deleted it is still true while `user` is the
+  admin themself; the banner then reads "Viewing as {the admin's own name}",
+  as it did before.
+
+#### E52 `POST /impersonation` — start viewing as another user
+
+- **Implements:** `startImpersonation` (platform.md §4).
+- **Who:** the **real** user (ignoring any current impersonation) must be a
+  site admin, so an admin already impersonating can switch targets directly.
+  Cookie session only.
+- **Body:** `ImpersonationStart`.
+- **Behaviour:** on success sets the `impersonate` cookie (`HttpOnly`,
+  `SameSite=Lax`, `Path=/`, `Max-Age=3600`; value and verification exactly as
+  platform.md §4).
+- **Success:** 204.
+- **Errors, in order.** The old function returned bare strings with no code;
+  the codes are assigned here:
+  - 401 `UNAUTHORIZED` — "Not authenticated"
+  - 403 `UNAUTHORIZED` — "Not authorized" — the real user is not a site admin
+  - 404 `NOT_FOUND` — "User not found"
+  - 400 `VALIDATION_ERROR` — "Cannot impersonate yourself"
+  - 400 `VALIDATION_ERROR` — "Cannot impersonate another admin"
+  - 400 `VALIDATION_ERROR` — "User is deactivated"
+- **Invalidates:** everything (the frontend clears its query cache and goes
+  to `/`).
+
+#### E53 `DELETE /impersonation` — stop impersonating
+
+- **Implements:** `stopImpersonation`.
+- **Who:** anyone with or without a session; it performs no authorization
+  check. Cookie session only.
+- **Behaviour:** deletes the `impersonate` cookie.
+- **Success:** 204, always.
+- **Invalidates:** everything (the frontend clears its cache and goes to
+  `/admin/users`).
+
+#### E54 `POST /logout` — sign out
+
+- **Implements:** `logout` (platform.md §2.4).
+- **Who:** anyone. Cookie session only.
+- **Behaviour:** expires the **`token`** cookie (empty value, `Max-Age=0`).
+  TRAP (platform.md trap T5, listed as a known bug in `DECISIONS.md`): it does
+  not clear `refresh_token` or `impersonate` and does not contact identity.
+  If the owner decides to fix that, this is the one place it changes.
+- **Success:** 204, always.
+- **Invalidates:** everything (the frontend clears its cache and re-reads
+  E51).
+
+#### E55 `GET /config` — values the shell needs
+
+- **Implements:** nothing in ops.md. Three pages read environment variables
+  while rendering on the server: the environment banner (`ENV`), the account
+  page (`IDP_PUBLIC_URL`) and the help page (`helpLinks()`).
+- **Who:** anyone.
+- **Success:** 200 `AppConfig`. No errors of its own.
+
+#### E56 `GET /unsubscribe-preview` — what does this unsubscribe link do?
+
+- **Implements:** nothing in ops.md: the token check that `/unsubscribe` did
+  while rendering (integrations.md §5.1–5.2). It **never writes**.
+- **Who:** anyone; no session is read.
+- **Query:** `t` (string, required) — the unsubscribe token exactly as it
+  appears in the link (`{user_id}:{type}:{hmac}`, URL-encoded).
+- **Success:** 200 `UnsubscribePreview` — the token verifies
+  (`verifyUnsubscribeToken`) and its type is optional.
+- **Errors:** 400 `VALIDATION_ERROR` — "This unsubscribe link is not valid."
+  — `t` missing, malformed, wrongly signed, or for a type that cannot be
+  turned off. (This one replaces §1.4's generic message for a missing `t`.)
+- The page then shows the label and description from its own copy of the
+  registry (§7) and posts its plain HTML form to **`POST /api/unsubscribe`**,
+  which is unchanged and answers a browser with a 303 back to
+  `/unsubscribe?t=…&done=on|off`.
+
+---
+
+## 5. Operation → endpoint map
+
+Every exported operation of `lib/db_actions` (53) and `lib/core` (10), in the
+order of ops.md §2, then the §2.14 operations. "—" means not exposed; the
+reason is in §6.
+
+| ops.md | Operation | Endpoint(s) |
+|---|---|---|
+| §2.1 | `C/listCompetitions` | E1 |
+| | `A/getCompetitions` | E1 |
+| | `C/listWritableCompetitions` | E2 |
+| | `A/getWritableCompetitions` | E2 |
+| | `A/getCompetitionById` | E3 |
+| | `A/createCompetition` | E4 |
+| | `A/updateCompetition` | E5 |
+| | `A/deleteCompetition` | E6 |
+| §2.2 | `A/getCompetitionMembers` | E7 |
+| | `A/getCurrentUserRole` | E8 |
+| | `A/getMemberCount` | E9 |
+| | `A/getEligibleMembers` | E10 |
+| | `A/addCompetitionMemberById` | E11 |
+| | `A/removeCompetitionMember` | E12 |
+| | `A/updateMemberRole` | E13 |
+| §2.3 | `C/listProps` | E14 |
+| | `A/getProps` | E14 |
+| | `C/getProp` | E15 |
+| | `A/getPropById` | E15 |
+| | `C/createProp` | E16 |
+| | `A/createProp` | E16 |
+| | `A/updateProp` | E17 |
+| | `A/deleteProp` | E18 |
+| §2.4 | `A/updatePropOptions` | E19 |
+| §2.5 | `A/getForecasts` | E20 |
+| | `A/createForecast` | E21 |
+| | `A/updateForecast` | E22 |
+| | `A/saveChoiceForecast` | E23 |
+| | `A/getUnforecastedProps` | E24 |
+| | `A/getPropsWithUserForecasts` | E25 |
+| | `A/getRecentlyResolvedForecasts` | E26 |
+| §2.6 | `C/resolveRefusal` | E27, E28, E29 (a helper, not an endpoint of its own) |
+| | `C/resolveProp` | E27 |
+| | `A/resolveProp` | E27 |
+| | `A/unresolveProp` | E28 |
+| | `A/deleteResolution` | E29 |
+| §2.7 | `C/listCategories` | E30 |
+| | `A/getCategories` | E30 |
+| §2.8 | `A/getUsers` | E31 |
+| | `A/getUserById` | E32 |
+| | `A/setUserActive` | E33 |
+| | `A/updateUser` | E34 |
+| | `A/getUserByIdpUserId` | — |
+| | `A/createUserFromIdp` | — |
+| | `A/syncUserFromIdp` | — |
+| | `A/getAdminStats` | E35 |
+| §2.9 | `C/listSuggestedProps` | E36 |
+| | `A/getSuggestedProps` | E36 |
+| | `A/getSuggestedPropById` | E37 |
+| | `A/createSuggestedProp` | E38 |
+| | `A/setSuggestedPropStatus` | E39 |
+| §2.10 | `C/featureEnabled` | E40 (and inside E16) |
+| | `A/hasFeatureEnabled` | E40 |
+| | `A/getFeatureFlags` | E41 |
+| | `A/createFeatureFlag` | E42 |
+| | `A/updateFeatureFlag` | E43 |
+| §2.11 | `A/getNotificationPreferences` | E44 |
+| | `A/setNotificationPreference` | E45 |
+| §2.12 | `A/getCompetitionScores` | E46 |
+| | `A/getUserScoreBreakdown` | E47 |
+| §2.13 | `A/getAnnouncementAudienceSize` | E48 |
+| | `A/sendAnnouncement` | E49 |
+| | `A/sendManualEmail` | E50 |
+| §2.14 | Who am I (`GET /api/me`) | E51 |
+| | `getImpersonatingAdmin` (banner) | E51 (`impersonating`) |
+| | `startImpersonation` | E52 |
+| | `stopImpersonation` | E53 |
+| | `logout` | E54 |
+| | `GET /api/feature-flags/{name}` | E40 |
+| | Record active day | — (internal, on every authenticated request) |
+| | Unsubscribe (act) | — (`POST /api/unsubscribe`, outside `/api/v1`, unchanged) |
+| | First login / sync | — (`/oauth/callback`, outside `/api/v1`) |
+
+Count: 63 operations = 60 mapped onto E1–E50 + 3 not exposed. E51–E56 serve
+the §2.14 operations and two page needs with no old operation.
+
+## 6. Old operations deliberately not exposed
+
+| Operation | Why |
+|---|---|
+| `A/getUserByIdpUserId` | No authorization of any kind; exists only for the OAuth callback. An internal function of `auth`/`store`, never an endpoint (ops.md §6.2 item 1) |
+| `A/createUserFromIdp` | Same: creates users with no check |
+| `A/syncUserFromIdp` | Same: overwrites any user's email, name, username |
+| Record active day (`recordActiveDay`) | Not callable; a side effect of authenticating (§1.3) |
+| `POST /api/unsubscribe` | Kept at its old path with its old plain-text contract, for mail clients (RFC 8058); not JSON, not under `/api/v1` |
+| `/oauth/login`, `/oauth/callback` | Browser redirects, not API calls |
+| `C/getProp`'s `withUserForecast` option | Used only by the MCP tools, which call `ops` directly |
+| `safeServerAction`, `settleAction`, `handleServerActionResult` | Next server-action plumbing (ops.md §6.4 items 48–49) |
+| The MCP tool layer (ops.md §5.3) | Served at `/mcp`, not here |
+
+## 7. What the frontend must do itself now
+
+Things the server did while rendering a page, or that Next did for free.
+
+**Rules that stay in the browser** (port the old TypeScript; the API returns
+the raw material only):
+
+1. **Prop status** (`getPropStatusFromProp`, `isOpenInCompetition`, labels;
+   ops.md §3.1) from a `VProp`, against the browser's clock.
+2. **Competition status and season state** (`getCompetitionStatus`,
+   `newPropAudience`; ops.md §3.6) from a `Competition`. The navbar and the
+   dashboard hide `upcoming` competitions from non-admins; the competition
+   pages refuse them ("Competition Not Available" / "This competition is not
+   currently visible to users."). **The API does not hide upcoming
+   competitions**; that was and remains a display rule.
+3. **Leaderboard ranking** (`rankForecasters`, ops.md §3.4) from E46's
+   unsorted arrays, including the show/hide-incomplete toggle.
+4. **Calibration** (`computeCalibration`, ops.md §3.5) from E20.
+5. **`canCreateProps` / `canResolveProp` / can-edit** for showing controls
+   (ops.md §3.8), from E51, E8 and the prop. The server re-checks every write.
+6. **Form schemas** (Zod) that the server never enforced: competition name
+   8–1000 and "public needs all three dates, open < close < end"; the new-prop
+   form's maximum lengths and required dates; the email and announcement
+   forms' messages. Their wording is in the old components.
+7. **The notification registry's labels and descriptions** (ops.md §2.11) for
+   the account page and the unsubscribe page; E44 and E56 return type keys
+   only. (E35 does carry them, as the old stats did.)
+8. **The markdown preview** of the two admin emails (`lib/email-markdown.ts`).
+9. **Access screens.** Any 401 ⇒ go to `/login?redirect=<path>` (single
+   encoding; the double encoding was Next's). 403/404/`null` ⇒ the old refusal
+   or error screens, using `error.message` where the old page showed
+   `result.error`.
+10. **Query invalidation** after each mutation (the "Invalidates" lines),
+    replacing `revalidatePath` and `router.refresh()`.
+11. **`useFeatureFlag`**: any non-2xx from E40 (including the 401 a signed-out
+    visitor gets) means "off". Do not call it when E51 says there is no user.
+12. **Bug reports** go from the browser straight to Sentry
+    (integrations.md §7); there is no endpoint.
+13. Send `Content-Type: application/json` on every non-GET, even with no body
+    (§1.4). Send a private competition's three dates as explicit `null` (E4).
+
+**Page loads that are several calls.** No aggregate endpoints were invented;
+each old page's server-side reads become these calls (E51 and E55 are loaded
+once by the shell; the navbar also loads E1 and E40 `personal-props`).
+
+| Page | Calls |
+|---|---|
+| `/` (signed in) | E1; then E46 for each non-upcoming competition; E26 (`user_id` = me, `limit=4`) |
+| `/competitions` | E1 |
+| `/competitions/{id}` | E3; E8 if private (non-member ⇒ "Private Competition" / "You are not a member of this competition."); then E46, E25 (`user_id` = me), E9 if private, E8 |
+| `/competitions/{id}/props/open` | E3 (+E8), E25, E8 |
+| `/competitions/{id}/props/awaiting`, `/resolved` | E3 (+E8), E25 |
+| `/competitions/{id}/props/{prop_id}` | E3 (+E8), E15, E20 (`prop_id`), E8 |
+| `/competitions/{id}/props/new` | E3, E8, E30, and E37 when `?from=<id>` is present (a failure just leaves the form empty) |
+| `/competitions/{id}/standings` | E3 (+E8), E46, E30 |
+| `/competitions/{id}/forecast-stats` | E3 (+E8), E20 (`competition_id`) |
+| `/competitions/{id}/members` | E3 (+E8), E7; the invite dialog: E10 then E11; row actions: E12, E13 |
+| `/competitions/{id}/scores/user/{user_id}` | E3, E47 |
+| `/props` | E40 `personal-props`, then E25 (`user_id` = me, `competition_id=null`) |
+| `/props/new` | E40 `personal-props`, E30 |
+| `/props/{prop_id}` | E15, E20 (`prop_id`), and E8 when the prop has a competition |
+| `/props/suggest` | E38 on submit |
+| `/standalone/calibration` | E20 (`user_id` = me) |
+| `/account` | E44 (and E55 for the identity link); E45 per switch |
+| `/unsubscribe` | E56; the form posts to `/api/unsubscribe` |
+| `/help`, `/login` | E55 (help) |
+| `/admin/*` (all) | E51 first: not a site admin ⇒ "No access" / "Only admins can see this page." |
+| `/admin/users` | E31; row actions E33, E52 |
+| `/admin/users/{id}` | E32 (`null` ⇒ back to `/admin/users`); E33, E52 |
+| `/admin/users/{id}/email` | E32; E50 on submit |
+| `/admin/competitions` | E1, E14 (no filters); E4, E5, E6 |
+| `/admin/announcements` | E49 (`test: true`); E48 then E49 |
+| `/admin/feature-flags` | E41; E31 for the user picker; E42, E43 |
+| `/admin/suggested-props` | E36, E2; E39 |
+| `/admin/stats` | E35 |
+| `/admin/forecast-progress` | E1, E31, then **per user** E24 and E20 (`user_id`, `competition_id`) — 2 × users calls, as the old page made |
+| Prop sheet / cards (anywhere) | E21 or E22 (binary), E23 (choice), E17 then E19 (edit), E27 / E28 (resolve) |
+| Impersonation banner | E51 (`impersonating`), E53 |
+
+## 8. Deliberate differences from the old behaviour
+
+Each of these should be copied into `DECISIONS.md` by the coordinator.
+
+**Owner fields now come from the session** (DESIGN "The rule for behaviour",
+item 3):
+
+| Endpoint | Removed | Effect |
+|---|---|---|
+| E21 | `forecast.user_id` | A site admin can no longer create a forecast in someone else's name. (E22 is unchanged: row-level security still lets a site admin update any forecast.) |
+| E16 | `prop.user_id` → `personal: boolean` | "A personal prop written in someone else's name" can no longer be expressed; its refusal now only fires for the flag |
+| E16 | `prop.created_by_user_id` | Always the caller (the old web form sent the caller; the server never checked) |
+| E17 | `user_id`, `created_by_user_id` | A prop's owner and author can no longer be rewritten through an edit |
+| E40 | `userId` | Evaluated for the caller only; the "someone else's id" refusal is gone |
+| E4 | `created_by_user_id` | Already overwritten by the old code |
+
+**Things that only existed because of server actions or TypeScript:**
+
+- Extra insertable columns the old actions passed straight to SQL (`id`,
+  `created_at`, `updated_at`, …) are not accepted; unknown members are
+  ignored.
+- The undefined-versus-null distinctions of the old TypeScript survive only
+  where §1.8 lists them. One is dropped: `createProp`'s "Category is
+  required" check used strict `=== null`, so an *omitted* `user_id` /
+  `competition_id` skipped it; here absent and null are the same and the
+  check always runs. No caller relied on it.
+- E18, E21, E22 require a session and answer anonymous callers with the old
+  proxy's 401 text. The old functions themselves returned success (E18) or a
+  database error (E21, E22) to an anonymous caller, but no browser could
+  reach them signed out.
+- Wrong JSON types are refused by the decoder (§1.4) instead of reaching the
+  database. E27's `voided` keeps its own message.
+- Scalars are wrapped in objects (§3.2); `undefined` results are `null`.
+- `GET /api/me` and `GET /api/feature-flags/{name}` move to E51 and E40; E51
+  gains `impersonating`; E40 answers 401/500 where the old route always said
+  `false`.
+- Impersonation errors gain codes (E52).
+
+**Renamed members** (camelCase in the old TypeScript → snake_case on the
+wire). Components reading these need the rename; everything that was already
+a view or table column keeps its name.
+
+| Where | Old → new |
+|---|---|
+| E46, E47 | `overallScores`, `categoryScores`, `incompleteUserIds`, `userId`, `userName`, `categoryId`, `overallScore`, `forecastScores`, `forecastId`, `propId`, `propText`, `categoryName`, `userForecast` → `overall_scores`, `category_scores`, `incomplete_user_ids`, `user_id`, `user_name`, `category_id`, `overall_score`, `forecast_scores`, `forecast_id`, `prop_id`, `prop_text`, `category_name`, `user_forecast` |
+| E46 query | `excludeIncomplete` → `exclude_incomplete` |
+| E35 | `asOf`, `newThisMonth`, `newLastMonth`, `last7Days`, `inCompetitions`, `takingForecasts`, `activeUsers`, `last30Days`, `last30DaysStillActive`, `signupsByMonth`, `forecastersByWeek` → `as_of`, `new_this_month`, `new_last_month`, `last_7_days`, `in_competitions`, `taking_forecasts`, `active_users`, `last_30_days`, `last_30_days_still_active`, `signups_by_month`, `forecasters_by_week` |
+| E11–E13 | `competitionId` (now in the path), `userId` → `user_id`, `newRole` → `role` |
+| E16 | `{prop: {...}, options, notifyMembers}` → flat body with `options`, `notify_members`; `propId` → `prop_id` in the result |
+| E19, E23, E27 | `propId` (now in the path); `optionId` → `option_id` |
+| E22, E39, E43 | `id` (now in the path); E22's `{forecast: {forecast}}` → `{forecast}` |
+| E49 | `buttonLabel`, `buttonLink` → `button_label`, `button_link` |
+| E50 | `userId` → path |
+| E20, E24–E26 | `userId`, `competitionId`, `propId` → `user_id`, `competition_id`, `prop_id` query parameters |
+
+**New, with no old equivalent** (wording is this document's): the generic
+errors of §1.4; the bearer-token rules of §1.3, including which endpoints a
+bearer token may call and the 503 mapping; the cross-site exemption for
+bearer requests; the sort allow-lists of §1.6; E55; E56.
+
