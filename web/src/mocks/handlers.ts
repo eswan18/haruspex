@@ -3,12 +3,26 @@ import { http, HttpResponse, type HttpHandler } from "msw";
 import type {
   AppConfig,
   CompetitionWithRole,
-  ErrorCode,
-  ErrorResponse,
   VUser,
 } from "@/api/types.gen";
 
 import { competitionList, config as defaultConfig, meFor, users } from "./fixtures";
+import { announcementsHandlers } from "./announcements";
+import { categoriesHandlers } from "./categories";
+import { competitionMembersHandlers } from "./competition-members";
+import { competitionsHandlers } from "./competitions";
+import { featureFlagsHandlers } from "./feature-flags";
+import { forecastsHandlers } from "./forecasts";
+import { apiError, apiPath, noContent } from "./http";
+import { notificationPreferencesHandlers } from "./notification-preferences";
+import { propsHandlers } from "./props";
+import { resolutionsHandlers } from "./resolutions";
+import { scoresHandlers } from "./scores";
+import { suggestedPropsHandlers } from "./suggested-props";
+import { unsubscribeHandlers } from "./unsubscribe";
+import { usersHandlers } from "./users";
+
+export { apiError, apiPath, failEndpoint, noContent } from "./http";
 
 /*
  * The mock API: MSW request handlers for `/api/v1`, for component tests now
@@ -28,27 +42,6 @@ import { competitionList, config as defaultConfig, meFor, users } from "./fixtur
  * Nothing here imports from `msw/node` or `msw/browser`: the same handlers
  * serve the Node server in `./server.ts` and a browser worker.
  */
-
-/** `apiPath("/me")` → a pattern matching `/api/v1/me` on any origin. */
-export function apiPath(path: string): string {
-  return `*/api/v1${path}`;
-}
-
-/** An error envelope (API.md §1.2) with its status. */
-export function apiError(
-  status: number,
-  code: ErrorCode,
-  message: string,
-  fields?: Record<string, string[]>,
-) {
-  const body: ErrorResponse = { error: { code, message, ...(fields && { fields }) } };
-  return HttpResponse.json(body, { status });
-}
-
-/** 204, for the endpoints that answer with no body. */
-export function noContent() {
-  return new HttpResponse(null, { status: 204 });
-}
 
 export interface SessionOptions {
   /** Who is signed in; `null` for nobody. Default: an ordinary member. */
@@ -92,5 +85,24 @@ export function sessionHandlers(options: SessionOptions = {}): HttpHandler[] {
   ];
 }
 
-/** The world a test starts in: an ordinary member, signed in. */
-export const defaultHandlers: HttpHandler[] = [...sessionHandlers()];
+/**
+ * The world a test starts in: an ordinary member, signed in, with a non-empty
+ * answer for every endpoint. Writes answer success. `sessionHandlers` comes
+ * first, so its E1 and E40 win over the same routes in the others.
+ */
+export const defaultHandlers: HttpHandler[] = [
+  ...sessionHandlers(),
+  ...competitionsHandlers(),
+  ...competitionMembersHandlers(),
+  ...propsHandlers(),
+  ...forecastsHandlers(),
+  ...resolutionsHandlers(),
+  ...categoriesHandlers(),
+  ...usersHandlers(),
+  ...suggestedPropsHandlers(),
+  ...featureFlagsHandlers(),
+  ...notificationPreferencesHandlers(),
+  ...scoresHandlers(),
+  ...announcementsHandlers(),
+  ...unsubscribeHandlers(),
+];

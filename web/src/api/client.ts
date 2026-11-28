@@ -38,9 +38,12 @@ export const API_BASE = "/api/v1";
 
 export type QueryValue = string | number | boolean | null | undefined;
 
+/** An array is a repeated parameter (`?resolution=true&resolution=null`). */
+export type QueryParam = QueryValue | readonly QueryValue[];
+
 export interface RequestOptions {
-  /** Query parameters; `undefined` members are left out, `null` is sent as the string "null". */
-  query?: Record<string, QueryValue>;
+  /** Query parameters; `undefined` members are left out, `null` is sent as the string "null", an array is repeated. */
+  query?: Record<string, QueryParam>;
   /** JSON body. `Date`s are written as RFC 3339 strings. */
   body?: unknown;
   signal?: AbortSignal;
@@ -56,12 +59,18 @@ const ERROR_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "UNKNOWN_ERROR",
 ]);
 
-function buildUrl(path: string, query?: Record<string, QueryValue>): string {
+function buildUrl(path: string, query?: Record<string, QueryParam>): string {
   // Absolute, so it also resolves under Node's fetch in tests.
   const url = new URL(API_BASE + path, window.location.origin);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined) continue;
+      if (Array.isArray(value)) {
+        for (const item of value as readonly QueryValue[]) {
+          if (item !== undefined) url.searchParams.append(key, String(item));
+        }
+        continue;
+      }
       url.searchParams.set(key, String(value));
     }
   }

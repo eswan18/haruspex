@@ -7,7 +7,14 @@ import {
 import { api } from "../client";
 import { keys } from "../keys";
 import { resetSession } from "../query-client";
-import type { AppConfig, ImpersonationStart, Me, VUser } from "../types.gen";
+import type {
+  AppConfig,
+  ImpersonationStart,
+  Me,
+  UnsubscribePreview,
+  VUser,
+} from "../types.gen";
+import type { QueryOptions } from "./options";
 
 /**
  * E51 `GET /me`: who the reader is. Never an error for a missing session;
@@ -79,5 +86,26 @@ export function useStopImpersonation() {
   return useMutation({
     mutationFn: () => api.delete("/impersonation"),
     onSuccess: () => resetSession(queryClient),
+  });
+}
+
+/**
+ * E56 `GET /unsubscribe-preview?t=` (no old operation): what the link in a
+ * mail would turn off. 400 "This unsubscribe link is not valid." for a bad
+ * token. Never retried: a bad token stays bad.
+ */
+export function useUnsubscribePreview(
+  token: string | undefined,
+  options: QueryOptions = {},
+) {
+  return useQuery({
+    queryKey: keys.unsubscribe.preview(token ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<UnsubscribePreview>("/unsubscribe-preview", {
+        query: { t: token },
+        signal,
+      }),
+    enabled: token !== undefined && (options.enabled ?? true),
+    retry: false,
   });
 }

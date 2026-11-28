@@ -2,7 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../client";
 import { keys } from "../keys";
-import type { EnabledResponse } from "../types.gen";
+import type {
+  EnabledResponse,
+  FeatureFlagCreate,
+  FeatureFlagUpdate,
+  IdResponse,
+  VFeatureFlag,
+} from "../types.gen";
+import type { QueryOptions } from "./options";
 import { useMe } from "./session";
 
 /**
@@ -32,3 +39,26 @@ export function useFeatureFlag(featureName: string) {
     error: query.error,
   };
 }
+
+/** E41 `GET /feature-flags` (`getFeatureFlags`): every flag row; site admins only. */
+export function useFeatureFlags(options: QueryOptions = {}) {
+  return useQuery({
+    queryKey: keys.featureFlags.list(),
+    queryFn: ({ signal }) =>
+      api.get<VFeatureFlag[]>("/feature-flags", { signal }),
+    enabled: options.enabled ?? true,
+  });
+}
+
+/** E42 `POST /feature-flags` (`createFeatureFlag`). Returns the new id. */
+export const createFeatureFlag = (input: FeatureFlagCreate) =>
+  api.post<IdResponse>("/feature-flags", input);
+// E41 and E40 (all under feature-flags).
+export const createFeatureFlagInvalidates = [keys.featureFlags.all] as const;
+
+/** E43 `PATCH /feature-flags/{id}` (`updateFeatureFlag`). 204. */
+export const updateFeatureFlag = (input: {
+  id: number;
+  update: FeatureFlagUpdate;
+}) => api.patch(`/feature-flags/${input.id}`, input.update);
+export const updateFeatureFlagInvalidates = [keys.featureFlags.all] as const;

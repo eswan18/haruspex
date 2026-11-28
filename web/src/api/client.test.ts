@@ -138,6 +138,20 @@ describe("api client: what it sends", () => {
     });
     expect(search).toBe("?user_id=2&competition_id=null");
   });
+
+  it("repeats a parameter given as an array", async () => {
+    let search = "";
+    server.use(
+      http.get(apiPath("/forecasts"), ({ request }) => {
+        search = new URL(request.url).search;
+        return HttpResponse.json([]);
+      }),
+    );
+    await api.get("/forecasts", {
+      query: { resolution: [true, null], prop_id: [] },
+    });
+    expect(search).toBe("?resolution=true&resolution=null");
+  });
 });
 
 describe("api client: the error envelope", () => {
