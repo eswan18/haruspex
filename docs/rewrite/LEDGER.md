@@ -88,3 +88,10 @@ over memory. Agents do not commit; the coordinator commits after each report.
   Still Docker-free and not yet started: the MCP server shell and gate,
   Dockerfile/k8s/Cloud Build, CI workflows, browser Sentry + bug reporter,
   the Go -> TS type generator (needs API types in Go first).
+- 2026-11-28 ~12:45: `httpx`/`config`/server alignment DONE; `notify` DONE
+  (pgx store unverified); two auth fixes from a security review committed.
+  Wiring `notify` into `cmd/haruspex` is NOT done yet (lines are in
+  `notes/notify.md`; E56 must be reachable without a session). Docker still
+  down. Next Docker-free candidates: deploy files (Dockerfile, k8s, Cloud
+  Build, a `db/` home for the migration runner), CI workflows, browser
+  Sentry and the bug reporter.

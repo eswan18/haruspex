@@ -241,3 +241,22 @@ Collected from the inventories; each has a file and line there.
 
 37. **Code exchange and userinfo calls now time out after 15 seconds.** The
     old ones had no timeout.
+
+## Decisions made while building notifications
+
+38. **Adding a member can no longer fail because of the notification.** The
+    old code read the newcomer's mail preference inside the same transaction
+    and could fail the add if that read failed, or if `JWT_SECRET` was unset
+    after the member was already committed. The notice is now sent after the
+    commit and any failure is only logged. Sending the one-to-one email
+    still reports a publish failure, as before.
+
+39. **Unsubscribe links in mail already sent keep working.** The token is
+    reproduced byte for byte, including the old parser's leniencies.
+
+40. **With `APP_BASE_URL` unset, mail links are root-relative,** not the
+    literal `undefined/...` the old code produced. Both are wrong; the
+    variable is set in every environment.
+
+41. **The outgoing message's JSON keys are in a fixed order.** The content is
+    the same; comms reads it by name.
