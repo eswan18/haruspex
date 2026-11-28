@@ -106,7 +106,7 @@ export const routes: readonly AppRoute[] = [
     page: 4,
     path: "/unsubscribe",
     example: "/unsubscribe?t=1%3Aadmin.announcement%3Aabc",
-    name: "Unsubscribe",
+    name: "Stop sending announcements?",
     access: "public",
     Component: UnsubscribePage,
     loading: null,
@@ -249,7 +249,7 @@ export const routes: readonly AppRoute[] = [
   {
     page: 20,
     path: "/props/:propId",
-    example: "/props/2",
+    example: "/props/14",
     name: "Prop",
     access: "signed-in",
     Component: PropPage,

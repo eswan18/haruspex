@@ -57,11 +57,25 @@ describe("the route table", () => {
   it("gives literal segments precedence over the id beside them", async () => {
     // `/props/new` and `/props/suggest` sit beside `/props/:propId`, and
     // `/competitions/:id/props/new|open|...` beside `.../props/:propId`.
-    renderApp("/props/new", { handlers: sessionHandlers({ user: users.admin }) });
-    expect(await screen.findByText("/props/new")).toBeInTheDocument();
-    expect(screen.queryByText("/props/:propId")).not.toBeInTheDocument();
+    // `/props/new` is the personal-prop form, behind the flag; with the flag
+    // on it is the form, not the `/props/:propId` page.
+    renderApp("/props/new", {
+      handlers: sessionHandlers({
+        user: users.admin,
+        flags: { "personal-props": true },
+      }),
+    });
+    expect(await screen.findByText("New prop")).toBeInTheDocument();
+    expect(screen.queryByText("Prop not found")).not.toBeInTheDocument();
   });
 });
+
+/** Routes whose example is a refusal sheet for the default mock session. */
+const REFUSES = new Set([
+  "/competitions/:competitionId/members",
+  "/props",
+  "/props/new",
+]);
 
 /**
  * Pages that have been ported print their own content instead of the
@@ -70,9 +84,23 @@ describe("the route table", () => {
  */
 const PORTED: Record<string, { heading: string } | { text: string }> = {
   "/": { text: "Recently resolved" },
+  "/help": { heading: "Help" },
+  "/unsubscribe": { heading: "Stop sending announcements?" },
+  "/account": { heading: "Account" },
   "/competitions": { heading: "Competitions" },
   "/competitions/:competitionId": { heading: "2026 Public Season" },
   "/competitions/:competitionId/standings": { heading: "2026 Public Season" },
+  "/competitions/:competitionId/forecast-stats": { heading: "2026 Public Season" },
+  // A public competition has no roster.
+  "/competitions/:competitionId/members": { heading: "No membership list" },
+  "/competitions/:competitionId/props/new": { heading: "2026 Public Season" },
+  "/competitions/:competitionId/scores/user/:userId": { heading: "2026 Public Season" },
+  // The `personal-props` flag is off in this test's session.
+  "/props": { heading: "Not available" },
+  "/props/new": { heading: "Not available" },
+  "/props/suggest": { heading: "Suggest a prop" },
+  "/props/:propId": { heading: "I will finish the draft this month" },
+  "/standalone/calibration": { heading: "Calibration" },
   "/competitions/:competitionId/props/open": { heading: "2026 Public Season" },
   "/competitions/:competitionId/props/awaiting": { heading: "2026 Public Season" },
   "/competitions/:competitionId/props/resolved": { heading: "2026 Public Season" },
@@ -114,7 +142,11 @@ describe("every route renders behind the mock API", () => {
       expect(
         router.state.location.pathname + router.state.location.search,
       ).toBe(route.example);
-      expect(document.querySelector(".hxstop")).toBeNull();
+      // Three examples are refusals by design in this session: a public
+      // competition has no roster, and the personal-props flag is off.
+      if (!REFUSES.has(route.path)) {
+        expect(document.querySelector(".hxstop")).toBeNull();
+      }
     },
   );
 });
