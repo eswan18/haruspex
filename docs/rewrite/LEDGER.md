@@ -27,3 +27,9 @@ over memory. Agents do not commit; the coordinator commits after each report.
 ## Log
 
 - 2026-11-28 ~00:30: phases 1a, 1b, 1c dispatched.
+- 2026-11-28 ~00:05: the account's usage limit stopped all four running agents
+  (frontend inventory, 1a, 1b, 1c) with almost nothing written. About four and
+  a half hours of the night were lost.
+- 2026-11-28 04:52: limit reset; all four resumed with instructions to save
+  work in stages. Usage is the binding constraint now: fan out less, and
+  prefer finishing the foundation and contract over starting more.
