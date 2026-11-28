@@ -123,11 +123,14 @@ func Load() (Config, error)
 ### httpx
 ```go
 const MaxBodyBytes = 1 << 20
-func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error // *ops.Error VALIDATION_ERROR
+func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error // unknown members ignored; body must be one object; *ops.Error VALIDATION_ERROR "Invalid request body"
+func DecodeJSONMembers(w http.ResponseWriter, r *http.Request, dst any) (Members, error) // same, plus top-level member names in document order
+type Members []string // Has(name) bool: tells an absent member from a null one
 func WriteJSON(w http.ResponseWriter, status int, v any)
 func WriteError(w http.ResponseWriter, r *http.Request, err error)
 func StatusFor(code ops.Code, hasCaller bool) int
 func NotFound(w http.ResponseWriter, r *http.Request)
+func MethodNotAllowed(w http.ResponseWriter, allow string) // 405 + Allow, code VALIDATION_ERROR (API.md 1.4)
 func WithCaller(ctx context.Context, caller *ops.Caller) context.Context
 func CallerFrom(ctx context.Context) *ops.Caller
 type Middleware func(http.Handler) http.Handler
@@ -137,7 +140,7 @@ func WithRequestID(next http.Handler) http.Handler
 func RequestID(ctx context.Context) string
 func Recover(next http.Handler) http.Handler
 func LogRequests(next http.Handler) http.Handler
-type CrossSite struct { AllowedOrigin string; Exempt func(*http.Request) bool }
+type CrossSite struct { AllowedOrigin string; Exempt func(*http.Request) bool } // Exempt skips only the origin half; Content-Type: application/json is always required; every refusal is 403 UNAUTHORIZED "Cross-site request refused"
 func (c CrossSite) Check(r *http.Request) *ops.Error
 func (c CrossSite) Middleware(next http.Handler) http.Handler
 type LogHandler struct{ ... } // slog.Handler, old "[ISO] LEVEL: msg | {json}" format

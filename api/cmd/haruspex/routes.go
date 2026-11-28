@@ -25,11 +25,12 @@ type Deps struct {
 // Register(mux, ...) function and gets ONE line here.
 //
 // Patterns use the standard library's method syntax ("GET /api/v1/props").
-// The frontend is mounted on "/" by newHandler after this returns, so
-// anything not registered here falls through to it: a JSON 404 under the
-// API prefixes, index.html elsewhere. Request id, panic recovery, request
-// logging and (for /api/v1/) the cross-site check are already applied
-// around the whole mux; do not add them again.
+// Do not register "/": the frontend is not in the mux. A path nothing here
+// matches gets a JSON 404 under the API prefixes (and a JSON 405 with Allow
+// when the path exists for other methods), and the frontend's index.html
+// elsewhere. Request id, panic recovery, request logging and (for
+// /api/v1/) the cross-site check are already applied around the whole mux;
+// do not add them again.
 func Routes(mux *http.ServeMux, d Deps) {
 	registerHealth(mux)
 

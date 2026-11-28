@@ -9,16 +9,15 @@ import (
 	"github.com/eswan18/haruspex/api/internal/ops"
 )
 
-// Messages for the cross-site check. New surface: the old app relied on
-// Next's own server-action origin check.
-const (
-	msgCrossSite   = "Cross-site request refused"
-	msgContentType = "Content-Type must be application/json"
-)
+// msgCrossSite is the one message of every refusal (API.md section 1.4):
+// a wrong content type and a missing or foreign origin are refused alike.
+// New surface: the old app relied on Next's own server-action origin check.
+const msgCrossSite = "Cross-site request refused"
 
-// CrossSite is the check DESIGN.md requires of every non-GET request to the
-// JSON API: it must carry Content-Type: application/json and say it is
-// same-origin, through Sec-Fetch-Site or Origin.
+// CrossSite is the check API.md section 1.4 requires of every non-GET request
+// to the JSON API: it must carry Content-Type: application/json (even with no
+// body) and, unless Exempt says otherwise, say it is same-origin, through
+// Sec-Fetch-Site or Origin.
 //
 // Session cookies are SameSite=Lax, which already keeps them off cross-site
 // POSTs; this is the second lock. A form on another site cannot send
@@ -29,10 +28,11 @@ type CrossSite struct {
 	// the request's Host instead, which is right for local development but
 	// not behind a proxy that rewrites Host.
 	AllowedOrigin string
-	// Exempt, when set, lets a request skip the check. DESIGN.md states the
-	// rule for every non-GET request, so nothing is exempt by default; it
-	// exists in case bearer-token clients, which no browser can be tricked
-	// into forging, are to be let off sending an Origin header.
+	// Exempt, when set, lets a request skip the ORIGIN half of the check
+	// only: the Origin / Sec-Fetch-Site requirement. API.md section 1.4
+	// grants that to requests carrying an Authorization header, which do not
+	// ride on cookies. The Content-Type requirement is never skipped, so a
+	// bearer request still has to send application/json, body or no body.
 	Exempt func(*http.Request) bool
 }
 
@@ -42,13 +42,13 @@ func (c CrossSite) Check(r *http.Request) *ops.Error {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return nil
 	}
-	if c.Exempt != nil && c.Exempt(r) {
-		return nil
-	}
 
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
-		return ops.Validation(msgContentType)
+		return ops.Unauthorized(msgCrossSite)
+	}
+	if c.Exempt != nil && c.Exempt(r) {
+		return nil
 	}
 
 	fetchSite := r.Header.Get("Sec-Fetch-Site")
@@ -84,17 +84,14 @@ func (c CrossSite) sameOrigin(origin string, r *http.Request) bool {
 	return strings.EqualFold(got.Host, r.Host)
 }
 
-// Middleware refuses requests that fail Check: 415 for the wrong content
-// type, 403 for a cross-site or unattributed request. It is always 403,
-// never 401, because signing in again would not help.
+// Middleware refuses requests that fail Check with 403 UNAUTHORIZED
+// "Cross-site request refused", before authentication and the handler. It is
+// always 403, never 401 (what WriteError would pick for an anonymous caller),
+// because signing in again would not help.
 func (c CrossSite) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if refusal := c.Check(r); refusal != nil {
-			status := http.StatusForbidden
-			if refusal.Code == ops.CodeValidation {
-				status = http.StatusUnsupportedMediaType
-			}
-			writeEnvelope(w, status, refusal)
+			writeEnvelope(w, http.StatusForbidden, refusal)
 			return
 		}
 		next.ServeHTTP(w, r)

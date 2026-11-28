@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eswan18/haruspex/api/internal/auth"
 	"github.com/eswan18/haruspex/api/internal/config"
 	"github.com/eswan18/haruspex/api/internal/schema"
 	"github.com/eswan18/haruspex/api/internal/testdb"
@@ -187,4 +189,87 @@ func TestHealthTouchesNoDatabase(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("serve returned %v", err)
 	}
+}
+
+// Unknown paths and wrong methods under the server's prefixes are the JSON
+// envelope, a route's own 404 and 405 are left alone, and the frontend keeps
+// everything else. This goes through the real wiring with two routes of its
+// own, and needs no database.
+func TestRouterAnswers(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/things/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "gone" {
+			http.Error(w, "handler's own 404", http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte("thing " + r.PathValue("id")))
+	})
+	mux.HandleFunc("POST /api/v1/things", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "handler's own 405", http.StatusMethodNotAllowed)
+	})
+	mux.HandleFunc("POST /api/unsubscribe", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	mux.HandleFunc("GET /oauth/login", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<title>Haruspex</title>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := Deps{Config: config.Config{AppBaseURL: "http://app.test"}}
+	d.Auth = auth.NewFromPool(d.Config, nil)
+	srv := httptest.NewServer(assemble(mux, d, web.New(dist)))
+	defer srv.Close()
+
+	const (
+		notFound = `{"error":{"code":"NOT_FOUND","message":"Not found"}}`
+		notAllow = `{"error":{"code":"VALIDATION_ERROR","message":"Method not allowed"}}`
+	)
+	jsonPOST := map[string]string{"Content-Type": "application/json", "Origin": "http://app.test"}
+	cases := []struct {
+		name, method, path string
+		headers            map[string]string
+		status             int
+		body, allow        string // body "" = not checked; allow "" = no Allow header expected
+	}{
+		{"matched route", "GET", "/api/v1/things/7", nil, 200, "thing 7", ""},
+		{"handler's own 404 passes through", "GET", "/api/v1/things/gone", nil, 404, "handler's own 404\n", ""},
+		{"handler's own 405 passes through", "POST", "/api/v1/things", jsonPOST, 405, "handler's own 405\n", "POST"},
+		{"wrong method, /api/v1", "DELETE", "/api/v1/things/7", map[string]string{"Content-Type": "application/json", "Origin": "http://app.test"}, 405, notAllow, "GET, HEAD"},
+		{"wrong method on a GET route, unsafe verb", "POST", "/api/v1/things/7", jsonPOST, 405, notAllow, "GET, HEAD"},
+		{"wrong method, outside /api/v1", "GET", "/api/unsubscribe", nil, 405, notAllow, "POST"},
+		{"wrong method, /oauth", "POST", "/oauth/login", nil, 405, notAllow, "GET, HEAD"},
+		{"unknown, /api/v1", "GET", "/api/v1/nope", nil, 404, notFound, ""},
+		{"unknown, /api", "GET", "/api/nope", nil, 404, notFound, ""},
+		{"unknown, /oauth", "POST", "/oauth/nope", nil, 404, notFound, ""},
+		{"unknown, /.well-known", "GET", "/.well-known/nope", nil, 404, notFound, ""},
+		{"/mcp", "GET", "/mcp", nil, 404, notFound, ""},
+		{"cross-site refusal comes before the 405", "DELETE", "/api/v1/things/7", map[string]string{"Origin": "http://evil.test"}, 403,
+			`{"error":{"code":"UNAUTHORIZED","message":"Cross-site request refused"}}`, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			resp, body := do(t, c.method, srv.URL+c.path, c.headers)
+			if resp.StatusCode != c.status {
+				t.Fatalf("status %d, want %d (%s)", resp.StatusCode, c.status, body)
+			}
+			if c.body != "" && strings.TrimSpace(body) != strings.TrimSpace(c.body) {
+				t.Errorf("body %q, want %q", body, c.body)
+			}
+			if got := resp.Header.Get("Allow"); got != c.allow {
+				t.Errorf("Allow = %q, want %q", got, c.allow)
+			}
+			if strings.HasPrefix(body, `{"error"`) {
+				if resp.Header.Get("Content-Type") != "application/json" || resp.Header.Get("Cache-Control") != "no-store" {
+					t.Errorf("envelope headers: %q %q", resp.Header.Get("Content-Type"), resp.Header.Get("Cache-Control"))
+				}
+			}
+		})
+	}
+
+	t.Run("frontend keeps non-API paths", func(t *testing.T) {
+		resp, body := do(t, "GET", srv.URL+"/competitions/3", nil)
+		if resp.StatusCode != 200 || !strings.Contains(body, "<title>Haruspex") {
+			t.Errorf("%d %s", resp.StatusCode, body)
+		}
+	})
 }

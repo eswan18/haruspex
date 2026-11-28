@@ -18,6 +18,7 @@ func minimal() map[string]string {
 		"DATABASE_URL":   "postgres://app_user:hunter2@db.example/neondb",
 		"IDP_BASE_URL":   "http://identity.internal",
 		"IDP_PUBLIC_URL": "https://identity.example",
+		"IDP_AUDIENCE":   "ethanswan:haruspex",
 	}
 }
 
@@ -32,7 +33,7 @@ func TestLoadDefaults(t *testing.T) {
 	if c.LogLevel != slog.LevelInfo || !c.SentryEnabled || c.SentryTracesSampleRate != 1 {
 		t.Errorf("defaults: level=%v sentry=%v rate=%v", c.LogLevel, c.SentryEnabled, c.SentryTracesSampleRate)
 	}
-	if c.IDPClientID != "" || c.IDPAudience != "" || c.MCPResourceURL != "" || c.AppBaseURL != "" || c.Production() {
+	if c.IDPClientID != "" || c.MCPResourceURL != "" || c.AppBaseURL != "" || c.Production() {
 		t.Errorf("optional values should be empty: %+v", c)
 	}
 	if c.DatabaseURL.Reveal() != minimal()["DATABASE_URL"] {
@@ -45,12 +46,12 @@ func TestLoadReportsEveryMissingRequiredVariableAtOnce(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error")
 	}
-	for _, name := range []string{"DATABASE_URL", "IDP_BASE_URL", "IDP_PUBLIC_URL", "PORT"} {
+	for _, name := range []string{"DATABASE_URL", "IDP_BASE_URL", "IDP_PUBLIC_URL", "IDP_AUDIENCE", "PORT"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not mention %s: %v", name, err)
 		}
 	}
-	for _, optional := range []string{"JWT_SECRET", "IDP_CLIENT_ID", "IDP_AUDIENCE", "PUBSUB_TOPIC", "APP_BASE_URL"} {
+	for _, optional := range []string{"JWT_SECRET", "IDP_CLIENT_ID", "MCP_RESOURCE_URL", "PUBSUB_TOPIC", "APP_BASE_URL"} {
 		if strings.Contains(err.Error(), optional) {
 			t.Errorf("%s is optional but was reported: %v", optional, err)
 		}
@@ -61,7 +62,7 @@ func TestLoadReadsEverything(t *testing.T) {
 	m := minimal()
 	for k, v := range map[string]string{
 		"IDP_CLIENT_ID": "client", "IDP_CLIENT_SECRET": "s3cret", "IDP_AUDIENCE": "  ethanswan:haruspex ",
-		"MCP_RESOURCE_URL": "https://haruspex.fyi/mcp", "APP_BASE_URL": "https://haruspex.fyi", "JWT_SECRET": "jwt",
+		"MCP_RESOURCE_URL": " https://haruspex.fyi/mcp\n", "APP_BASE_URL": "https://haruspex.fyi", "JWT_SECRET": "jwt",
 		"PUBSUB_TOPIC": "haruspex-events-prod", "GCP_PROJECT_ID": "ethans-services", "ENV": "prod",
 		"NODE_ENV": "production", "SENTRY_DSN": "https://k@sentry.example/1", "SENTRY_ENABLED": "false",
 		"LOG_LEVEL": "WARN", "PORT": "8080", "WEB_DIST": "/app/web",
@@ -82,6 +83,17 @@ func TestLoadReadsEverything(t *testing.T) {
 		c.GCPProjectID != "ethans-services" || c.IDPClientSecret.Reveal() != "s3cret" || c.JWTSecret.Reveal() != "jwt" ||
 		c.MCPResourceURL != "https://haruspex.fyi/mcp" || c.AppBaseURL != "https://haruspex.fyi" || c.IDPClientID != "client" {
 		t.Errorf("values not read: %+v", c)
+	}
+}
+
+func TestLoadRequiresAudience(t *testing.T) {
+	for name, value := range map[string]string{"unset": "", "only white space": " \t\n"} {
+		m := minimal()
+		m["IDP_AUDIENCE"] = value
+		_, err := load(env(m))
+		if err == nil || !strings.Contains(err.Error(), "IDP_AUDIENCE is required") {
+			t.Errorf("%s: err = %v, want IDP_AUDIENCE is required", name, err)
+		}
 	}
 }
 

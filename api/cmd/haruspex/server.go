@@ -21,15 +21,21 @@ func newHandler(d Deps, frontend *web.Handler) http.Handler {
 	}
 	mux := http.NewServeMux()
 	Routes(mux, d)
-	mux.Handle("/", frontend)
+	return assemble(mux, d, frontend)
+}
+
+// assemble wraps an already-populated mux. It is split from newHandler so a
+// test can register its own routes and still go through the real wiring.
+func assemble(mux *http.ServeMux, d Deps, frontend http.Handler) http.Handler {
+	routed := router{mux: mux, frontend: frontend}
 
 	// A request with an Authorization header has its cookies ignored by the
 	// session middleware, so it cannot be a forged cross-site request and
-	// is let off the same-origin half of the check. Both sides use the one
-	// test, auth.HasAuthorization.
+	// is let off the same-origin half of the check (not the content type).
+	// Both sides use the one test, auth.HasAuthorization.
 	crossSite := httpx.CrossSite{AllowedOrigin: d.Config.AppBaseURL, Exempt: auth.HasAuthorization}
-	guarded := crossSite.Middleware(d.Auth.Middleware(mux))
-	routed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	guarded := crossSite.Middleware(d.Auth.Middleware(routed))
+	top := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Applied here, by path, so no route under /api/v1/ can be
 		// registered without it. /api/unsubscribe (a mail client's
 		// one-click POST) and /mcp are deliberately outside.
@@ -37,10 +43,71 @@ func newHandler(d Deps, frontend *web.Handler) http.Handler {
 			guarded.ServeHTTP(w, r)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		routed.ServeHTTP(w, r)
 	})
 
-	return httpx.Chain(routed, httpx.WithRequestID, httpx.LogRequests, httpx.Recover)
+	return httpx.Chain(top, httpx.WithRequestID, httpx.LogRequests, httpx.Recover)
+}
+
+// router sends a request to the mux when a route matches, and otherwise
+// decides what the unmatched request gets. The standard mux answers an
+// unknown path or a wrong method in plain text; under the server's own
+// prefixes (web.IsAPIPath) the contract wants the JSON envelope instead, and
+// everywhere else an unknown path is the frontend's (its router shows the
+// not-found page).
+//
+// The frontend is deliberately not mounted on "/" in the mux: a catch-all
+// would match every method on every path, so a known path with the wrong
+// method would never be a 405. Asking the mux first which handler it would
+// use, and only then answering, leaves a route's own 404s and 405s alone,
+// since those are written by the handler after the mux matched it.
+type router struct {
+	mux      *http.ServeMux
+	frontend http.Handler
+}
+
+func (rt router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	handler, pattern := rt.mux.Handler(r)
+	if pattern != "" {
+		rt.mux.ServeHTTP(w, r) // not handler.ServeHTTP: ServeHTTP also sets the path values
+		return
+	}
+
+	// No pattern: the mux has a canned answer (404, 405, or a redirect that
+	// cleans the path). Run it against a probe to learn which.
+	probe := &probeWriter{header: http.Header{}}
+	handler.ServeHTTP(probe, r)
+	switch probe.status {
+	case http.StatusMethodNotAllowed:
+		if web.IsAPIPath(r.URL.Path) {
+			httpx.MethodNotAllowed(w, probe.header.Get("Allow"))
+			return
+		}
+	case http.StatusNotFound:
+		if web.IsAPIPath(r.URL.Path) {
+			httpx.NotFound(w, r)
+			return
+		}
+		rt.frontend.ServeHTTP(w, r)
+		return
+	}
+	// A redirect, or a 405 outside the API prefixes: the mux's own answer.
+	handler.ServeHTTP(w, r)
+}
+
+// probeWriter records the status and headers of a handler's answer and
+// drops the body.
+type probeWriter struct {
+	header http.Header
+	status int
+}
+
+func (p *probeWriter) Header() http.Header         { return p.header }
+func (p *probeWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (p *probeWriter) WriteHeader(status int) {
+	if p.status == 0 {
+		p.status = status
+	}
 }
 
 // registerHealth serves GET and OPTIONS /api/health exactly as the old

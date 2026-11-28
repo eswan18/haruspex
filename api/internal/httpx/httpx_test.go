@@ -103,13 +103,22 @@ func TestDecodeJSON(t *testing.T) {
 		wantErr string // "" for success
 	}{
 		{"ok", `{"name":"a"}`, ""},
-		{"unknown field", `{"name":"a","nmae":"b"}`, msgBodyInvalid},
+		{"unknown members are ignored", `{"name":"a","nmae":"b","extra":{"x":[1]}}`, ""},
+		{"duplicate member, last wins", `{"name":"b","name":"a"}`, ""},
+		{"leading white space", " \n\t{\"name\":\"a\"}\n", ""},
 		{"malformed", `{"name":`, msgBodyInvalid},
+		{"null is not an object", `null`, msgBodyInvalid},
+		{"array is not an object", `[{"name":"a"}]`, msgBodyInvalid},
+		{"string is not an object", `"a"`, msgBodyInvalid},
+		{"number is not an object", `3`, msgBodyInvalid},
 		{"empty", ``, msgBodyInvalid},
 		{"wrong type", `{"name":3}`, msgBodyInvalid},
 		{"trailing value", `{"name":"a"}{"name":"b"}`, msgBodyInvalid},
 		{"trailing garbage", `{"name":"a"} x`, msgBodyInvalid},
 		{"too large", `{"name":"` + strings.Repeat("a", MaxBodyBytes) + `"}`, msgBodyTooLarge},
+	}
+	if msgBodyInvalid != "Invalid request body" {
+		t.Fatalf("the generic message is the contract's (API.md 1.4): %q", msgBodyInvalid)
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -127,6 +136,54 @@ func TestDecodeJSON(t *testing.T) {
 				t.Fatalf("err = %v, want VALIDATION_ERROR %q", err, c.wantErr)
 			}
 		})
+	}
+}
+
+func TestDecodeJSONMembers(t *testing.T) {
+	type input struct {
+		Name  *string `json:"name"`
+		Email *string `json:"email"`
+	}
+	cases := []struct {
+		name string
+		body string
+		want Members
+	}{
+		{"empty object", `{}`, Members{}},
+		{"document order, not struct order", `{"email":"e","name":"n"}`, Members{"email", "name"}},
+		{"null is present", `{"name":null}`, Members{"name"}},
+		{"unknown members are named too", `{"zzz":{"a":1,"b":[{"c":2}]},"name":"n","aaa":1}`, Members{"zzz", "name", "aaa"}},
+		{"nested names are not top level", `{"x":{"name":"n"}}`, Members{"x"}},
+		{"duplicate listed once, first position", `{"a":1,"b":2,"a":3}`, Members{"a", "b"}},
+		{"escaped name is decoded", `{"na\u006de":"n"}`, Members{"name"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var in input
+			got, err := DecodeJSONMembers(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(c.body)), &in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(got, "|") != strings.Join(c.want, "|") || len(got) != len(c.want) {
+				t.Errorf("members = %v, want %v", got, c.want)
+			}
+		})
+	}
+
+	t.Run("Has tells absent from null", func(t *testing.T) {
+		var in input
+		got, err := DecodeJSONMembers(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(`{"name":null}`)), &in)
+		if err != nil || !got.Has("name") || got.Has("email") || in.Name != nil {
+			t.Errorf("members %v, err %v, in %+v", got, err, in)
+		}
+	})
+
+	for _, body := range []string{``, `null`, `[]`, `{"name":3}`, `{"name":"a"} {}`, `{"name":"a"`} {
+		_, err := DecodeJSONMembers(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(body)), &input{})
+		var opErr *ops.Error
+		if !errors.As(err, &opErr) || opErr.Code != ops.CodeValidation || opErr.Message != "Invalid request body" {
+			t.Errorf("body %q: err = %v", body, err)
+		}
 	}
 }
 
@@ -171,10 +228,10 @@ func TestCrossSiteCheck(t *testing.T) {
 		{"origin host compares case-insensitively", origin, "PUT", h{"Content-Type": json, "Origin": "https://HARUSPEX.fyi"}, 0},
 		{"DELETE is checked too", origin, "DELETE", h{"Content-Type": json}, 403},
 		{"PATCH with neither header", origin, "PATCH", h{"Content-Type": json}, 403},
-		{"OPTIONS is not exempt", origin, "OPTIONS", h{"Origin": "https://evil.example"}, 415},
-		{"no content type", origin, "POST", h{"Sec-Fetch-Site": "same-origin", "Origin": origin}, 415},
-		{"form post", origin, "POST", h{"Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin"}, 415},
-		{"text/plain json smuggling", origin, "POST", h{"Content-Type": "text/plain", "Origin": origin}, 415},
+		{"OPTIONS is not exempt", origin, "OPTIONS", h{"Origin": "https://evil.example"}, 403},
+		{"no content type", origin, "POST", h{"Sec-Fetch-Site": "same-origin", "Origin": origin}, 403},
+		{"form post", origin, "POST", h{"Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin"}, 403},
+		{"text/plain json smuggling", origin, "POST", h{"Content-Type": "text/plain", "Origin": origin}, 403},
 		{"cross-site", origin, "POST", h{"Content-Type": json, "Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}, 403},
 		{"same-site subdomain is not same-origin", origin, "POST", h{"Content-Type": json, "Sec-Fetch-Site": "same-site", "Origin": "https://staging.haruspex.fyi"}, 403},
 		{"Sec-Fetch-Site none", origin, "POST", h{"Content-Type": json, "Sec-Fetch-Site": "none"}, 403},
@@ -213,28 +270,52 @@ func TestCrossSiteCheck(t *testing.T) {
 			if rec.Code != c.want {
 				t.Errorf("status = %d, want %d", rec.Code, c.want)
 			}
-			wantCode := ops.CodeUnauthorized
-			if c.want == 415 {
-				wantCode = ops.CodeValidation
+			// Every refusal is the same 403 UNAUTHORIZED, never 401 or 415.
+			if got := decodeEnvelope(t, rec); got.Code != ops.CodeUnauthorized || got.Message != "Cross-site request refused" {
+				t.Errorf("envelope = %+v", got)
 			}
-			if got := decodeEnvelope(t, rec).Code; got != wantCode {
-				t.Errorf("code = %s, want %s", got, wantCode)
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
 			}
 		})
 	}
 }
 
+// The exemption skips the origin half only. A bearer request still has to
+// send the JSON content type, body or no body.
 func TestCrossSiteExempt(t *testing.T) {
 	check := CrossSite{AllowedOrigin: "https://haruspex.fyi", Exempt: func(r *http.Request) bool {
 		return strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ")
 	}}
-	req := httptest.NewRequest("POST", "/api/v1/props", nil)
+	newReq := func(method string) *http.Request {
+		req := httptest.NewRequest(method, "/api/v1/props", nil)
+		req.Header.Set("Content-Type", "application/json")
+		return req
+	}
+
+	req := newReq("POST")
 	if check.Check(req) == nil {
 		t.Fatal("a request without the exemption must still be refused")
 	}
 	req.Header.Set("Authorization", "Bearer abc")
 	if refusal := check.Check(req); refusal != nil {
 		t.Fatalf("exempt request refused: %v", refusal)
+	}
+	req.Header.Set("Origin", "https://evil.example")
+	if refusal := check.Check(req); refusal != nil {
+		t.Fatalf("a foreign origin on an exempt request is not looked at: %v", refusal)
+	}
+
+	for _, method := range []string{"POST", "PATCH", "DELETE"} {
+		for _, contentType := range []string{"", "text/plain", "application/x-www-form-urlencoded"} {
+			req := newReq(method)
+			req.Header.Set("Authorization", "Bearer abc")
+			req.Header.Set("Content-Type", contentType)
+			refusal := check.Check(req)
+			if refusal == nil || refusal.Code != ops.CodeUnauthorized || refusal.Message != "Cross-site request refused" {
+				t.Errorf("%s with Content-Type %q and a bearer token: %v, want the refusal", method, contentType, refusal)
+			}
+		}
 	}
 }
 
@@ -383,10 +464,20 @@ func TestLogHandlerFormat(t *testing.T) {
 	}
 }
 
+func TestMethodNotAllowed(t *testing.T) {
+	rec := httptest.NewRecorder()
+	MethodNotAllowed(rec, "GET, HEAD")
+	if rec.Code != 405 || rec.Header().Get("Allow") != "GET, HEAD" || rec.Header().Get("Cache-Control") != "no-store" ||
+		strings.TrimSpace(rec.Body.String()) != `{"error":{"code":"VALIDATION_ERROR","message":"Method not allowed"}}` {
+		t.Errorf("got %d %v %s", rec.Code, rec.Header(), rec.Body.String())
+	}
+}
+
 func TestNotFound(t *testing.T) {
 	rec := httptest.NewRecorder()
 	NotFound(rec, httptest.NewRequest("GET", "/api/v1/nope", nil))
-	if rec.Code != 404 || strings.TrimSpace(rec.Body.String()) != `{"error":{"code":"NOT_FOUND","message":"Not found"}}` {
+	if rec.Code != 404 || rec.Header().Get("Cache-Control") != "no-store" ||
+		strings.TrimSpace(rec.Body.String()) != `{"error":{"code":"NOT_FOUND","message":"Not found"}}` {
 		t.Errorf("got %d %s", rec.Code, rec.Body.String())
 	}
 }

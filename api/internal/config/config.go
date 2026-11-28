@@ -4,7 +4,9 @@
 // The variable names, which are required, and the defaults are those of the
 // Next.js app (docs/rewrite/inventory/platform.md section 6), so the
 // Kubernetes configmaps and secrets carry over unchanged. Two names are new:
-// PORT and WEB_DIST. There is no .env loading: outside Kubernetes the
+// PORT and WEB_DIST. One variable changed from optional to required:
+// IDP_AUDIENCE, because without it any other app's token would pass as a
+// session. There is no .env loading: outside Kubernetes the
 // developer exports the variables.
 package config
 
@@ -57,14 +59,14 @@ type Config struct {
 	// process starts.
 	IDPClientID     string
 	IDPClientSecret Secret
-	// IDPAudience (IDP_AUDIENCE, trimmed) is the audience session tokens
-	// must carry. Empty means the audience is NOT checked, which lets any
-	// other app's token act as a session; it is optional only because it
-	// was.
+	// IDPAudience (IDP_AUDIENCE, required, trimmed) is the audience session
+	// tokens must carry. It is required because an unchecked audience would
+	// let any other app's token from the same identity act as a session
+	// (the old app allowed it unset; auth refuses to run without it).
 	IDPAudience string
 
-	// MCPResourceURL (MCP_RESOURCE_URL) is the audience for /mcp bearer
-	// tokens. Empty makes /mcp answer 503.
+	// MCPResourceURL (MCP_RESOURCE_URL, trimmed) is the audience for /mcp
+	// bearer tokens. Empty makes /mcp answer 503.
 	MCPResourceURL string
 	// AppBaseURL (APP_BASE_URL) is this app's public origin, used for
 	// every absolute URL because TLS ends before the pod. Empty means
@@ -123,14 +125,24 @@ func load(getenv func(string) string) (Config, error) {
 		return v
 	}
 
+	// A value of only white space counts as missing: it would be trimmed to
+	// nothing anyway.
+	requiredTrimmed := func(name string) string {
+		v := strings.TrimSpace(getenv(name))
+		if v == "" {
+			problems = append(problems, name+" is required")
+		}
+		return v
+	}
+
 	c := Config{
 		DatabaseURL:     Secret(required("DATABASE_URL")),
 		IDPBaseURL:      required("IDP_BASE_URL"),
 		IDPPublicURL:    required("IDP_PUBLIC_URL"),
 		IDPClientID:     getenv("IDP_CLIENT_ID"),
 		IDPClientSecret: Secret(getenv("IDP_CLIENT_SECRET")),
-		IDPAudience:     strings.TrimSpace(getenv("IDP_AUDIENCE")),
-		MCPResourceURL:  getenv("MCP_RESOURCE_URL"),
+		IDPAudience:     requiredTrimmed("IDP_AUDIENCE"),
+		MCPResourceURL:  strings.TrimSpace(getenv("MCP_RESOURCE_URL")),
 		AppBaseURL:      getenv("APP_BASE_URL"),
 		JWTSecret:       Secret(getenv("JWT_SECRET")),
 		PubSubTopic:     getenv("PUBSUB_TOPIC"),

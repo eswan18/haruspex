@@ -14,6 +14,9 @@ import (
 // panic. The real error goes to the log only.
 const msgUnexpected = "Something went wrong"
 
+// msgMethodNotAllowed is the message of the JSON 405 (API.md section 1.4).
+const msgMethodNotAllowed = "Method not allowed"
+
 // msgNotFound is the body of the JSON 404 for an unknown API path.
 const msgNotFound = "Not found"
 
@@ -95,6 +98,10 @@ func writeEnvelope(w http.ResponseWriter, status int, opErr *ops.Error) {
 		http.Error(w, `{"error":{"code":"UNKNOWN_ERROR","message":"Something went wrong"}}`, http.StatusInternalServerError)
 		return
 	}
+	// API.md: no /api/v1 response is cached. The authentication middleware
+	// sets this for everything inside it; refusals issued before it (the
+	// cross-site check, the router's own 404 and 405) pass through here.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(append(body, '\n'))
@@ -104,4 +111,14 @@ func writeEnvelope(w http.ResponseWriter, status int, opErr *ops.Error) {
 // the API prefixes must never fall through to the frontend's HTML.
 func NotFound(w http.ResponseWriter, r *http.Request) {
 	writeEnvelope(w, http.StatusNotFound, ops.NotFound(msgNotFound))
+}
+
+// MethodNotAllowed answers a known path called with the wrong method: 405,
+// the Allow header, and, as API.md section 1.4 words it, code
+// VALIDATION_ERROR. allow is the header value, for example "GET, HEAD".
+func MethodNotAllowed(w http.ResponseWriter, allow string) {
+	if allow != "" {
+		w.Header().Set("Allow", allow)
+	}
+	writeEnvelope(w, http.StatusMethodNotAllowed, ops.Validation(msgMethodNotAllowed))
 }
