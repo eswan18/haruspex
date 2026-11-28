@@ -33,6 +33,9 @@ export default defineConfig({
       // Git worktrees live here and are full second checkouts of this repo,
       // so every test file in them would be collected twice.
       "**/.claude/worktrees/**",
+      // The rewrite (docs/rewrite). `web/` has its own vitest config.
+      "web/**",
+      "api/**",
     ],
     environment: "node",
     globals: true,

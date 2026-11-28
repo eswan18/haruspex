@@ -33,6 +33,9 @@ const eslintConfig = [
       // all. The ignores above are repo-relative, so without this every
       // dependency inside a worktree gets linted as project source.
       ".claude/worktrees/**",
+      // The rewrite (docs/rewrite). `web/` lints itself with its own config.
+      "web/**",
+      "api/**",
     ],
   },
   {
