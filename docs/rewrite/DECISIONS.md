@@ -123,12 +123,17 @@ Collected from the inventories; each has a file and line there.
     `GET /unsubscribe-preview` (checks an unsubscribe token without writing).
     The old pages read these while rendering on the server; a browser cannot.
 
-15. **YOURS TO CONFIRM. Bearer tokens and the "member" view.** Only four
-    endpoints have a member view, because only those core reads had one. A
-    site admin's bearer token can therefore still read private competitions
-    and other people's personal props through the other read endpoints, as a
-    site admin's browser session can. Narrowing that means giving every read
-    a member view, which the old app never had.
+15. **Bearer tokens get the "member" view everywhere.** *(Changed after a
+    security review; this was first built the other way and marked for you
+    to confirm.)* In the old app only four reads had a member view, so the
+    first version let a site admin's bearer token read private competitions
+    and other people's personal props through the other endpoints, as a
+    site admin's browser session can. A bearer token now sees only
+    competitions its user is a member of and personal props it owns, on
+    every read and before every write, and a hidden prop looks exactly like
+    a missing one. Browser sessions are unchanged. *Cost:* a site admin
+    cannot administer other people's private competitions through the API,
+    only through the site.
 
 16. **Bearer requests are exempt from the same-origin check,** since a
     non-browser client sends no `Origin`. They cannot start impersonation or
@@ -321,3 +326,19 @@ Collected from the inventories; each has a file and line there.
 
 51. **A request that repeats a single-valued query parameter is refused,**
     as is a non-positive `limit`. The old code had no query strings.
+
+## Changed after a security review of props and forecasts
+
+52. **A binary forecast must be a finite number from 0 to 1.** The old
+    server stored whatever it was sent; only the browser form limited it.
+    Entry 49's first bullet is therefore fixed in the API. The database
+    still has no CHECK constraint; adding one needs a migration and a look
+    at existing rows, and is a follow-up.
+
+53. **YOURS TO CONFIRM. Forecasting on a settled prop is refused.** The old
+    code checked only the deadline, so a prop resolved or voided before its
+    deadline could still be forecast on by someone who knew the outcome.
+    The API now answers "This prop has been resolved; forecasts are closed".
+    This matches what you decided for issue 251 (a resolved prop is not
+    open), but it is a rule change, not a port. A resolution racing a
+    forecast is not closed by this; that needs a lock in the database.

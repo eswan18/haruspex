@@ -156,3 +156,10 @@ over memory. Agents do not commit; the coordinator commits after each report.
 - Then: replace `types.gen.ts` from the generator; a `db/` home for
   migrations + test helpers; smoke suite on the new binary; delete the Next
   app; CI + factory rules + README/CLAUDE.md for the new layout; review.
+- A security review of 2c found four issues. Dispatched a fix task limited
+  to `ops/{forecasts,resolutions,props,prop_options}.go`,
+  `store/{v_props,v_forecasts,sqlargs,resolutions}.go` and tests: forecast
+  range validation, no forecasting on settled props, member view for bearer
+  callers on all prop/forecast reads and before all prop-scoped writes. 2d
+  was told to apply the member view to scores too. Three agents are now in
+  the Go module at once (2d, MCP, fixes): commit carefully, by path.
