@@ -55,9 +55,8 @@ func roleIn(roles map[int64]string, competitionID int64) rules.CompetitionRole {
 // C/listCompetitions).
 //
 // Anyone may call it; an anonymous caller gets the public competitions. It
-// is one of the three reads with a view: a bearer caller (the member view)
-// does not get private competitions they are not a member of, even as a site
-// admin.
+// reads in the caller's view: a bearer caller (the member view) does not get
+// private competitions they are not a member of, even as a site admin.
 func (s *Service) ListCompetitions(ctx context.Context, caller *Caller) ([]CompetitionWithRole, error) {
 	const operation = "listCompetitions"
 	var competitions []store.Competition
@@ -91,7 +90,9 @@ func (s *Service) ListCompetitions(ctx context.Context, caller *Caller) ([]Compe
 // ListWritableCompetitions returns the competitions the caller could add a
 // prop to, in no particular order (E2, A/getWritableCompetitions): private
 // ones they administer, plus every public one if they are a site admin. It
-// has no view.
+// reads in the caller's view like ListCompetitions. (The rule already kept a
+// site admin's unjoined private competitions out: writing there takes a
+// membership.)
 func (s *Service) ListWritableCompetitions(ctx context.Context, caller *Caller) ([]Competition, error) {
 	const operation = "listWritableCompetitions"
 	if caller.Anonymous() {
@@ -101,7 +102,7 @@ func (s *Service) ListWritableCompetitions(ctx context.Context, caller *Caller) 
 	var roles map[int64]string
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
 		var err error
-		if competitions, err = store.ListCompetitions(ctx, tx, store.Visibility{}, store.CompetitionsUnordered); err != nil {
+		if competitions, err = store.ListCompetitions(ctx, tx, visibility(caller), store.CompetitionsUnordered); err != nil {
 			return err
 		}
 		roles, err = rolesByCompetition(ctx, tx, caller)
@@ -122,12 +123,16 @@ func (s *Service) ListWritableCompetitions(ctx context.Context, caller *Caller) 
 // GetCompetition returns one competition (E3, A/getCompetitionById). Anyone
 // may call it. A competition row-level security hides (private, and the
 // caller is neither a member nor a site admin) is NOT_FOUND, exactly like
-// one that does not exist. It has no view.
+// one that does not exist. So is a private competition outside a bearer
+// caller's member view, site admin or not.
 func (s *Service) GetCompetition(ctx context.Context, caller *Caller, id int64) (*Competition, error) {
 	const operation = "getCompetitionById"
 	var row *store.Competition
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
-		var err error
+		id, err := competitionInView(ctx, tx, caller, id)
+		if err != nil {
+			return err
+		}
 		row, err = store.GetCompetition(ctx, tx, id)
 		return err
 	})
@@ -144,6 +149,12 @@ func (s *Service) GetCompetition(ctx context.Context, caller *Caller, id int64) 
 // CreateCompetition creates a competition (E4, A/createCompetition). Site
 // admins only. The new id is not returned; the old operation did not return
 // it.
+//
+// The member view does not restrict it: creating is not scoped to an
+// existing competition, so there is nothing for the view to hide. A site
+// admin's bearer token may create a public or a private competition, as
+// their session may; of a private one they become a member, so it is in
+// their view from then on.
 //
 // created_by_user_id is always the caller. For a private competition the
 // caller also becomes its admin member, in the same transaction.
@@ -199,6 +210,10 @@ func (s *Service) CreateCompetition(ctx context.Context, caller *Caller, in Comp
 // competition a date, or nulling a public one's, reaches the CHECK
 // constraints and comes back as the generic DATABASE_ERROR. A body with no
 // recognised member is that same DATABASE_ERROR (the old empty SET).
+//
+// A competition outside a bearer caller's member view answers as an unknown
+// id does in every one of those branches, and is not changed: see
+// competitionInView.
 func (s *Service) UpdateCompetition(ctx context.Context, caller *Caller, id int64, in CompetitionUpdate) error {
 	const operation = "updateCompetition"
 	const failed = "Failed to update competition"
@@ -206,6 +221,10 @@ func (s *Service) UpdateCompetition(ctx context.Context, caller *Caller, id int6
 		return Unauthorized("You must be logged in")
 	}
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
+		id, err := competitionInView(ctx, tx, caller, id)
+		if err != nil {
+			return err
+		}
 		if !caller.IsAdmin() {
 			role, err := store.MemberRole(ctx, tx, id, caller.User.ID)
 			if err != nil {
@@ -271,6 +290,12 @@ func (s *Service) UpdateCompetition(ctx context.Context, caller *Caller, id int6
 // The count and the delete are two separate transactions, as before; a prop
 // added between them is caught by the foreign key and reported as the
 // generic DATABASE_ERROR.
+//
+// A site admin's bearer token deletes only what its member view shows: public
+// competitions and private ones the admin belongs to. One outside the view is
+// NOT_FOUND "Competition not found", as an unknown id is, whether or not it
+// has props (the count is not revealed). The view is checked in each of the
+// two transactions.
 func (s *Service) DeleteCompetition(ctx context.Context, caller *Caller, id int64) error {
 	const operation = "deleteCompetition"
 	const failed = "Failed to delete competition"
@@ -279,7 +304,10 @@ func (s *Service) DeleteCompetition(ctx context.Context, caller *Caller, id int6
 	}
 	var props int64
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
-		var err error
+		id, err := competitionInView(ctx, tx, caller, id)
+		if err != nil {
+			return err
+		}
 		props, err = store.CountPropsInCompetition(ctx, tx, id)
 		return err
 	})
@@ -295,7 +323,10 @@ func (s *Service) DeleteCompetition(ctx context.Context, caller *Caller, id int6
 	}
 	var deleted int64
 	err = s.withRLS(ctx, caller, func(tx pgx.Tx) error {
-		var err error
+		id, err := competitionInView(ctx, tx, caller, id)
+		if err != nil {
+			return err
+		}
 		deleted, err = store.DeleteCompetition(ctx, tx, id)
 		return err
 	})

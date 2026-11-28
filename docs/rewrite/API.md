@@ -32,7 +32,8 @@ must do itself · 8 Deliberate differences from the old behaviour.
   old operation returned nothing. There is no `{success, data}` wrapper and no
   `201`.
 - **Ids are JSON integers** (Postgres `integer`/`serial`). A path id that is
-  not a base-10 integer is a `400` (§1.4, generic errors).
+  not a base-10 integer, or is outside the int4 range, is a `400` (§1.4,
+  generic errors).
 
 ### 1.2 The error envelope
 
@@ -148,8 +149,8 @@ so their wording is new:
 | Condition | Status | `code` | `message` |
 |---|---|---|---|
 | fails the cross-site rule | 403 | `UNAUTHORIZED` | `Cross-site request refused` |
-| body is not valid JSON, is not an object, or a member has the wrong JSON type (e.g. a string where a number is required) | 400 | `VALIDATION_ERROR` | `Invalid request body` |
-| a path id, or a query parameter, is not of the stated type; or a required query parameter is missing | 400 | `VALIDATION_ERROR` | `Invalid request parameters` |
+| body is not valid JSON, is not an object, or a member has the wrong JSON type (e.g. a string where a number is required); a **required member is missing**; or a member is `null` where its type does not include null (top-level members only; endpoints that say otherwise: E16 `text`, E17, E22) | 400 | `VALIDATION_ERROR` | `Invalid request body` |
+| a path id, or a query parameter, is not of the stated type; a path id is outside the int4 range; a required query parameter is missing; or a query parameter that is not repeatable is given twice | 400 | `VALIDATION_ERROR` | `Invalid request parameters` |
 | unknown `sort` key or `order` value (§1.6) | 400 | `VALIDATION_ERROR` | `Unknown sort key` |
 | no such route under `/api/v1` | 404 | `NOT_FOUND` | `Not found` |
 | route exists, method does not | 405 (with `Allow`) | `VALIDATION_ERROR` | `Method not allowed` |
@@ -167,20 +168,34 @@ Request-body rules that hold everywhere unless an endpoint says otherwise:
 
 ### 1.5 The "view": `rls` and `member`
 
-Three core reads take a view (ops.md §5.1): `listCompetitions`, `listProps`
-and `getProp`. The API chooses it from how the caller authenticated:
+The API chooses a view from how the caller authenticated:
 
 | Caller | View |
 |---|---|
 | session cookie (or anonymous) | **`rls`** — whatever row-level security shows; for a site admin, everything |
-| bearer token | **`member`** — `rls` further narrowed to the caller's own personal props and to private competitions the caller is a member of, **even for a site admin** |
+| bearer token | **`member`** — `rls` further narrowed to public competitions, private competitions the caller is a member of, and (among personal props) the caller's own, **even for a site admin** |
 
-The view applies to exactly these endpoints: **E1, E14, E15**, and **E27**
-(which, for a bearer caller, first reads the prop in the member view and
-answers `NOT_FOUND` — "Proposition not found" if it is not visible there,
-mirroring the MCP tool's read-before-write). No other endpoint has a view;
-they are bounded by row-level security and their own checks alone, for both
-kinds of caller.
+**A bearer caller has the member view on every read and before every
+write.** Every competition, member, prop, forecast and resolution endpoint
+applies it (E1–E3, E5–E29; E4 creates and is scoped to nothing), and so do
+the score reads (E46, E47). A session caller is bounded by row-level security and each
+endpoint's own checks alone, exactly as in the old app.
+
+**Hidden answers as missing.** A competition or prop that the member view
+hides answers *exactly* what that endpoint answers for an id that does not
+exist — the same status, code and message, for every body — so a bearer
+caller cannot tell hidden from missing, and nothing is written. What that
+answer is differs per endpoint (an empty list, `null`, `0`, a silent 204, a
+403, a 404 or a 500) and is stated in each entry of §4.1–§4.6 under
+**View**.
+
+The two views differ only for a site admin: row-level security already
+hides from everyone else what the member view hides. A site admin's bearer
+token keeps its site-admin powers over what the view shows (public
+competitions; private ones the admin belongs to) and over things with no
+competition or prop behind them (E4). The cost is deliberate: a site admin
+cannot administer other people's private competitions, or read other
+people's personal props, through a token; only through the site.
 
 ### 1.6 Pagination and sorting
 
@@ -533,7 +548,7 @@ which is what the old code did on purpose (SURPRISE S5).
 
 | Member | Type | Req | Rules |
 |---|---|---|---|
-| `text` | string | req | `trim` length ≥ 8, else field error; no maximum; stored **untrimmed** |
+| `text` | string | opt | in effect required, but a **missing** `text` is E16's field error (as a too-short one is), not §1.4's "Invalid request body". `trim` length ≥ 8, else field error; no maximum; stored **untrimmed** |
 | `kind` | `PropKind` | opt | default `"binary"`; any other string ⇒ field error `kind` |
 | `category_id` | int \| null | opt | required in two cases, see E16 |
 | `notes` | string \| null | opt | stored as given |
@@ -610,11 +625,11 @@ sent).
 | Member | Type | Req | Rules |
 |---|---|---|---|
 | `prop_id` | int | req | |
-| `forecast` | number | req | no range check in the handler; the database decides (out of range ⇒ `DATABASE_ERROR`) |
+| `forecast` | number | req | must be a finite number from 0 to 1, else 400 `VALIDATION_ERROR` — "Forecast must be between 0 and 1" (the database column has no range check of its own) |
 
 No `user_id`: the forecast is always the caller's.
 
-**`ForecastUpdate`** (request, E22) `{ forecast: number }` — the body must have **exactly** this one member, see E22.
+**`ForecastUpdate`** (request, E22) `{ forecast: number }` — the body must have **exactly** this one member, see E22. The number must be a finite number from 0 to 1, else 400 `VALIDATION_ERROR` — "Forecast must be between 0 and 1".
 
 **`ChoiceForecastSave`** (request, E23) `{ probabilities: OptionProbability[] }` (req)
 
@@ -863,7 +878,8 @@ this."**
 #### E2 `GET /competitions/writable` — competitions the caller may add props to
 
 - **Implements:** `A/getWritableCompetitions`, `C/listWritableCompetitions`.
-- **Who:** signed in. **RLS:** caller.
+- **Who:** signed in. **RLS:** caller. **View:** §1.5 (it changes nothing
+  here: a private competition is listed only for its member-admins).
 - **Success:** 200 `Competition[]` (plain rows, no `role`), **order
   unspecified**: private competitions where the caller's role is `admin`, plus
   every public competition if the caller is a site admin.
@@ -874,18 +890,23 @@ this."**
 #### E3 `GET /competitions/{competition_id}` — one competition
 
 - **Implements:** `A/getCompetitionById`.
-- **Who:** anyone. **RLS:** caller (or nobody). No view (§1.5).
+- **Who:** anyone. **RLS:** caller (or nobody). **View:** §1.5.
 - **Success:** 200 `Competition`.
 - **Errors:**
   - 404 `NOT_FOUND` — "Competition not found" — no such row, **or** hidden by
     row-level security (private, and the caller is neither a member nor a site
-    admin, or is anonymous)
+    admin, or is anonymous), **or** hidden by the member view (private, and a
+    bearer caller is not a member, site admin or not)
   - 500 `DATABASE_ERROR` — "Failed to retrieve competition"
 
 #### E4 `POST /competitions` — create a competition
 
 - **Implements:** `A/createCompetition`.
-- **Who:** site admin. **RLS:** caller; one transaction.
+- **Who:** site admin. **RLS:** caller; one transaction. **View:** none.
+  Creating is not scoped to an existing competition, so the member view does
+  not restrict it: a site admin's bearer token may create a public or a
+  private competition, as their session may (and, as the creator, is a member
+  of the private one).
 - **Body:** `CompetitionCreate`.
 - **Behaviour:** date validation runs **only when all three dates are
   non-null**. Insert with `created_by_user_id = caller`. If `is_private` is
@@ -901,7 +922,8 @@ this."**
   - 400 `VALIDATION_ERROR` — "Close date must be before end date" —
     `close >= end`
   - 500 `DATABASE_ERROR` — "Failed to create competition" — any database
-    refusal. TRAP (SURPRISE S2–S4): a public competition missing a date, and a
+    refusal, including a **duplicate name** (`competitions.name` is unique).
+    TRAP (SURPRISE S2–S4): a public competition missing a date, and a
     private competition given dates, are **not** validation errors; they pass
     validation and are refused by the CHECK constraints with this message.
     TRAP (S3): an **absent** date is left out of the `INSERT`, so the column
@@ -917,6 +939,10 @@ this."**
 - **Who:** signed in; then a site admin may update any competition, anyone
   else only a **private** competition in which their membership role is
   `admin`. **RLS:** caller; one transaction, rolled back on any error.
+  **View:** §1.5 — a competition hidden from a bearer caller answers as an
+  unknown id does for the same body, and is not changed: for a site admin 404
+  "Competition not found", or the 500 below when the body has no recognised
+  member.
 - **Body:** `CompetitionUpdate` (PATCH semantics, §1.8).
 - **Behaviour, in order:**
   1. Authorization, read inside the transaction (membership role, then
@@ -938,7 +964,7 @@ this."**
   - 400 `VALIDATION_ERROR` — "Close date must be before end date"
   - 500 `DATABASE_ERROR` — "Failed to update competition" — a database
     refusal (SURPRISE S6: giving a private competition a date; nulling a
-    public competition's date), **and a body with no recognised member** (the
+    public competition's date; also a **duplicate name**), **and a body with no recognised member** (the
     old empty `SET`; e.g. a body of only `is_private`)
 - **Invalidates:** E1, E2, E3, E35.
 
@@ -947,7 +973,9 @@ this."**
 - **Implements:** `A/deleteCompetition`.
 - **Who:** site admin (a private competition's own admin is refused).
   **RLS:** caller. The count and the delete are two separate transactions, as
-  before.
+  before. **View:** §1.5 — a site admin's bearer token deletes only public
+  competitions and private ones the admin belongs to; a hidden one is 404
+  "Competition not found" whether or not it has props.
 - **Behaviour:** count the competition's props; if zero, delete it
   (memberships cascade); zero rows deleted ⇒ 404.
 - **Success:** 204.
@@ -966,7 +994,8 @@ this."**
 
 - **Implements:** `A/getCompetitionMembers`.
 - **Who:** anyone. **RLS:** caller (or nobody): only members of the
-  competition and site admins get rows.
+  competition and site admins get rows. **View:** §1.5 — a competition hidden
+  from a bearer caller gives `[]`, as an unknown id does.
 - **Success:** 200 `VCompetitionMember[]`, ordered `role ASC, user_name ASC`
   (admins first). A non-member, an anonymous caller, an unknown id and a
   public competition all get **`[]`**, not an error.
@@ -978,7 +1007,8 @@ this."**
 
 - **Implements:** `A/getCurrentUserRole`.
 - **Who:** anyone. **RLS:** caller. Anonymous ⇒ `{ "role": null }` with no
-  query.
+  query. **View:** §1.5 (it cannot change the answer: a hidden competition is
+  one the caller has no role in).
 - **Success:** 200 `RoleResponse`. `null` for non-members — including a site
   admin who is not a member, and everyone in a public competition.
 - **Errors:** 500 `DATABASE_ERROR` — "Failed to retrieve user role".
@@ -986,19 +1016,23 @@ this."**
 #### E9 `GET /competitions/{competition_id}/member-count`
 
 - **Implements:** `A/getMemberCount`.
-- **Who:** anyone. **RLS:** caller (or nobody).
-- **Success:** 200 `CountResponse`. `0` for anyone who cannot see the roster,
-  and for public competitions.
+- **Who:** anyone. **RLS:** caller (or nobody). **View:** §1.5.
+- **Success:** 200 `CountResponse`. `0` for anyone who cannot see the roster
+  (including a bearer site admin who is not a member), and for public
+  competitions.
 - **Errors:** 500 `DATABASE_ERROR` — "Failed to get member count".
 
 #### E10 `GET /competitions/{competition_id}/eligible-members` — who could be added
 
 - **Implements:** `A/getEligibleMembers`.
 - **Who:** signed in, and a site admin or a member of this competition with
-  role `admin`. **RLS:** caller.
+  role `admin`. **RLS:** caller. **View:** §1.5.
 - **Success:** 200 `EligibleMember[]`, ordered `name ASC`: every user with
   `deactivated_at IS NULL` who is not already a member. No limit (the whole
-  active directory).
+  active directory). TRAP: for a site admin an unknown competition id gives
+  **every** active user (nobody is a member of nothing); a competition hidden
+  from a site admin's bearer token gives that same full list, its own members
+  included.
 - **Errors:**
   - 401 `UNAUTHORIZED` — "You must be logged in"
   - 403 `UNAUTHORIZED` — "Only competition admins can view eligible members"
@@ -1008,7 +1042,10 @@ this."**
 
 - **Implements:** `A/addCompetitionMemberById`.
 - **Who:** signed in, and a site admin or a member-admin of this competition.
-  **RLS:** caller; one transaction.
+  **RLS:** caller; one transaction. **View:** §1.5 — a competition hidden
+  from a site admin's bearer token is treated as one that does not exist: 404
+  for an unknown `user_id`, otherwise the 500 below (never "already a
+  member"), and no row is written.
 - **Body:** `MemberAdd`.
 - **Success:** 200 `CompetitionMember` (the inserted row).
 - **Errors, in order:**
@@ -1031,7 +1068,8 @@ this."**
 - **Implements:** `A/removeCompetitionMember`.
 - **Who:** signed in, and the caller's **own membership role in this
   competition is `admin`**. TRAP: being a site admin does not count.
-  **RLS:** caller; one transaction.
+  **RLS:** caller; one transaction. **View:** §1.5 (a hidden competition is
+  one the caller is not a member of: the 403 below, as for an unknown id).
 - **Behaviour:** if `user_id` is the caller, count the competition's admins;
   one or fewer ⇒ refuse. TRAP (SURPRISE S7): the last-admin guard applies only
   to self-removal; an admin may remove any other admin. Then delete; zero rows
@@ -1049,7 +1087,7 @@ this."**
 
 - **Implements:** `A/updateMemberRole`.
 - **Who:** as E12 (own membership role `admin`; site admin alone is refused).
-  **RLS:** caller; one transaction.
+  **RLS:** caller; one transaction. **View:** §1.5, as E12.
 - **Body:** `MemberRoleUpdate`.
 - **Behaviour:** load the target's current role (404 if not a member). If the
   target is `admin` and the new role is not `admin`: count admins; one or
@@ -1132,7 +1170,10 @@ this."**
        `options: ["Yes/no propositions do not have options"]`
   3. `personal` true and the caller's `personal-props` flag is off ⇒ refuse.
   4. In one transaction as the caller, when `competition_id` is non-null:
-     load the competition (not found or hidden ⇒ 404); public and
+     load the competition in the caller's view (§1.5; not found, hidden by
+     row-level security, or hidden from a bearer caller by the member view ⇒
+     404 — so a site admin's token gets 404, not the 403 below, for a private
+     competition the admin is not in); public and
      `category_id` null ⇒ field error; `canCreateProps` false ⇒ refuse.
   5. Insert the prop; for a choice kind insert the options **trimmed**, with
      `position` = their 0-based index.
@@ -1148,7 +1189,9 @@ this."**
   - 403 `UNAUTHORIZED` — "Only competition admins can create props" — TRAP:
     the same text when the real rule is "site admins only" (public)
   - 400 `VALIDATION_ERROR` — "A proposition with this text already exists" —
-    the database error's message contains "duplicate"
+    any unique violation. Unreachable with the current schema: `props.text`
+    has no unique constraint, so two props with the same text are both
+    created
   - 500 `DATABASE_ERROR` — "Failed to create proposition" — anything else
     (e.g. `personal: true` together with a `competition_id`)
 - **Not checked** (TRAP): that a private-competition prop has both dates; the
@@ -1165,7 +1208,12 @@ this."**
 - **Implements:** `A/updateProp`.
 - **Who:** signed in; which rows can be touched is decided by row-level
   security alone (owner of a personal prop, admin of its competition, site
-  admin). **RLS:** caller.
+  admin). **RLS:** caller. **View:** §1.5, twice. A prop hidden from a bearer
+  caller is the silent 204 with nothing changed (or the 500 below where an
+  unknown id gives it: no recognised member, or a value the database cannot
+  take). And a non-null `competition_id` naming a competition hidden from a
+  bearer caller answers as a destination that does not exist: the 500 below
+  when the prop is one the caller can edit, and nothing is changed.
 - **Body:** `PropUpdate` (PATCH semantics, §1.8).
 - **Success:** 204. TRAP: **also when nothing was updated** — an unknown id,
   or a prop the caller may not edit, is a silent success (row count is not
@@ -1178,19 +1226,24 @@ this."**
     long" — with `fields: { "text": ["Text is too short"] }` — `text` is a
     non-empty string whose `trim` length is < 8
   - 500 `DATABASE_ERROR` — "Failed to update proposition" — a database
-    refusal, **and a body with no recognised member** (the old empty `SET`)
+    refusal (including a `competition_id` that does not exist), **and a body
+    with no recognised member** (the old empty `SET`)
 - **Invalidates:** E14, E15, E20, E25, E26 for that prop.
 
 #### E18 `DELETE /props/{prop_id}` — delete a prop
 
 - **Implements:** `A/deleteProp`. (No caller in the old web UI.)
 - **Who:** signed in; then row-level security alone. **RLS:** caller.
+  **View:** §1.5 — a prop hidden from a bearer caller is the silent 204 and
+  is not deleted.
 - **Success:** 204. TRAP: also when nothing was deleted (unknown id, or not
   allowed).
 - **Errors:**
   - 401 `UNAUTHORIZED` — "You've been signed out. Sign in again to send
     this." (the old function had no check; see the top of §4 and §8)
-  - 500 `DATABASE_ERROR` — "Failed to delete prop"
+  - 500 `DATABASE_ERROR` — "Failed to delete prop" — including a prop that
+    has a forecast or a resolution: those rows do not cascade from `props`
+    (its options do), so such a prop cannot be deleted
 - **Invalidates:** E14, E15, E20, E24, E25, E35.
 
 ### 4.4 Prop options (ops.md §2.4)
@@ -1200,6 +1253,7 @@ this."**
 - **Implements:** `A/updatePropOptions`.
 - **Who:** signed in; then row-level security (owner of the personal prop,
   admin of its competition, site admin). **RLS:** caller; one transaction.
+  **View:** §1.5 — a prop hidden from a bearer caller is the first 404 below.
 - **Body:** `PropOptionsUpdate`. The set of `id`s must be exactly the prop's
   existing option ids: nothing added, removed or repeated. Only labels change;
   ids and positions stay.
@@ -1220,7 +1274,9 @@ this."**
     labels can change"
   - 404 `NOT_FOUND` — "Proposition not found or you cannot edit it"
   - 400 `VALIDATION_ERROR` — "Options must be unique" — the commit violates
-    constraint `prop_options_prop_text_unique` (match on the constraint name)
+    constraint `prop_options_prop_text_unique` (match on the constraint
+    name). Unreachable through this endpoint: validation has already refused
+    duplicate trimmed labels and every option is renamed in the one call
   - 500 `DATABASE_ERROR` — "Failed to update options"
 - **Invalidates:** E15, E25, E26, E47 for that prop.
 
@@ -1230,13 +1286,26 @@ Every forecast write is refused once the prop's **effective deadline**
 (`competition_forecasts_close_date`) is reached: the test is
 `deadline <= now`, so a write at exactly the deadline fails. This holds for
 every caller, site admins included. TRAP: nothing checks
-`forecasts_open_date`, nor whether the prop is already resolved or voided.
+`forecasts_open_date`.
+
+Every forecast write (E21, E22, E23) is also refused once the prop is
+**settled** — it has a resolution, an answer or a void: 400
+`VALIDATION_ERROR` — "This prop has been resolved; forecasts are closed". It
+is checked right after the deadline, so a prop that is both past its deadline
+and settled answers with the deadline message. (Not closed: a resolution
+racing a forecast; both can commit.)
+
+A **binary forecast must be a finite number from 0 to 1** (E21, E22), else 400
+`VALIDATION_ERROR` — "Forecast must be between 0 and 1". It is checked after
+the prop's own refusals (deadline, settled, kind) and before the write.
 
 #### E20 `GET /forecasts` — list forecasts
 
 - **Implements:** `A/getForecasts`.
 - **Who:** anyone. **RLS:** caller (or nobody): every forecast on a prop the
-  caller can see is readable, whoever made it.
+  caller can see is readable, whoever made it. **View:** §1.5 — a bearer
+  caller gets no forecast on a prop outside the member view, whatever the
+  filters.
 - **Query** (all optional, ANDed):
 
   | Parameter | Type | Meaning |
@@ -1258,19 +1327,26 @@ every caller, site admins included. TRAP: nothing checks
   may forecast: their own personal prop, an ownerless or public-competition
   prop, or a prop of a competition they belong to). **RLS:** caller; one
   transaction.
+  **View:** §1.5 — a prop hidden from a bearer caller is the 500 below, as an
+  unknown prop is, and nothing is inserted.
 - **Body:** `ForecastCreate`. The row is inserted with `user_id = caller`.
-- **Behaviour:** read `prop_kind` and the effective deadline from `v_props`.
-  Deadline reached ⇒ refuse. Choice kind ⇒ refuse. TRAP: if the prop is not
-  found or not visible both checks are skipped and the insert goes ahead (and
-  fails in the database ⇒ 500).
+- **Behaviour:** read `prop_kind`, the effective deadline and the resolution
+  from `v_props`. Deadline reached ⇒ refuse. Settled ⇒ refuse. Choice kind ⇒
+  refuse. `forecast` not a finite number from 0 to 1 ⇒ refuse. TRAP: if the
+  prop is not found or not visible those checks are skipped and the insert
+  goes ahead (and fails in the database ⇒ 500).
 - **Success:** 200 `IdResponse` (the new forecast's id).
 - **Errors:**
   - 401 `UNAUTHORIZED` — "You've been signed out. Sign in again to send this."
   - 400 `VALIDATION_ERROR` — "Cannot create forecasts past the due date"
+  - 400 `VALIDATION_ERROR` — "This prop has been resolved; forecasts are
+    closed" — the prop has a resolution (an answer or a void)
   - 400 `VALIDATION_ERROR` — "Use the per-option form for this proposition"
+  - 400 `VALIDATION_ERROR` — "Forecast must be between 0 and 1" — `forecast`
+    is not finite, is below 0 or is above 1
   - 500 `DATABASE_ERROR` — "Failed to create forecast" — everything else: a
     prop the caller may not forecast, a second forecast on the same prop
-    (unique `(prop_id, user_id)`), an out-of-range value, an unknown prop
+    (unique `(prop_id, user_id)`), an unknown prop
 - **Invalidates:** E20, E24, E25, E35, E46 for that prop / competition.
 
 #### E22 `PATCH /forecasts/{forecast_id}` — change a binary forecast
@@ -1278,14 +1354,16 @@ every caller, site admins included. TRAP: nothing checks
 - **Implements:** `A/updateForecast`.
 - **Who:** signed in; then row-level security (own forecasts; site admins any
   — the `admin_all_access` policy is unchanged). **RLS:** caller; one
-  transaction.
+  transaction. **View:** §1.5 — a forecast on a prop hidden from a bearer
+  caller is "Forecast not found", as an unknown id is.
 - **Body:** `ForecastUpdate`. TRAP: the body must be an object with **exactly
   one member, `forecast`**; anything else — `{}`, an extra member — is an
   `UNAUTHORIZED` error, checked before any database access. (The handler must
   look at the raw member names; §1.4's "unknown members are ignored" does not
   apply here.)
-- **Behaviour:** read `prop_kind` and the effective deadline from
-  `v_forecasts` by id; then `UPDATE forecasts SET forecast WHERE id`. TRAP:
+- **Behaviour:** read `prop_kind`, the effective deadline and the resolution
+  from `v_forecasts` by id; a non-null `forecast` must be a finite number
+  from 0 to 1; then `UPDATE forecasts SET forecast WHERE id`. TRAP:
   the row count is not checked — a caller who can *see* someone else's
   forecast gets 204 and nothing changes.
 - **Success:** 204.
@@ -1296,15 +1374,22 @@ every caller, site admins included. TRAP: nothing checks
   - 400 `VALIDATION_ERROR` — "Forecast not found" — not visible or absent
     (TRAP: the code is `VALIDATION_ERROR`, not `NOT_FOUND`)
   - 400 `VALIDATION_ERROR` — "Cannot update forecasts past the due date"
+  - 400 `VALIDATION_ERROR` — "This prop has been resolved; forecasts are
+    closed" — the prop has a resolution (an answer or a void)
   - 400 `VALIDATION_ERROR` — "Use the per-option form for this proposition"
-  - 500 `DATABASE_ERROR` — "Failed to update forecast"
+  - 400 `VALIDATION_ERROR` — "Forecast must be between 0 and 1" — `forecast`
+    is a number that is not finite, is below 0 or is above 1
+  - 500 `DATABASE_ERROR` — "Failed to update forecast" — including
+    `{"forecast": null}` (the null reaches the database, whose kind trigger
+    refuses it)
 - **Invalidates:** E20, E25, E46.
 
 #### E23 `PUT /props/{prop_id}/choice-forecast` — forecast a choice prop (upsert)
 
 - **Implements:** `A/saveChoiceForecast`.
 - **Who:** signed in; always forecasts as the caller. **RLS:** caller; one
-  transaction (a failed save leaves the previous forecast intact).
+  transaction (a failed save leaves the previous forecast intact). **View:**
+  §1.5 — a prop hidden from a bearer caller is the 404 below.
 - **Body:** `ChoiceForecastSave`.
 - **Validation** (`validateChoiceForecast`, ops.md §3.2), messages joined with
   `"; "` into one `message`, in order of discovery: for each item given,
@@ -1324,6 +1409,8 @@ every caller, site admins included. TRAP: nothing checks
   - 400 `VALIDATION_ERROR` — "This is a yes/no proposition; submit a single
     probability instead"
   - 400 `VALIDATION_ERROR` — "Cannot save forecasts past the due date"
+  - 400 `VALIDATION_ERROR` — "This prop has been resolved; forecasts are
+    closed" — the prop has a resolution (an answer or a void)
   - 400 `VALIDATION_ERROR` — the joined validator messages (no `fields`)
   - 500 `DATABASE_ERROR` — "Failed to save forecast"
 - **Invalidates:** E15, E20, E24, E25, E35, E46.
@@ -1331,7 +1418,8 @@ every caller, site admins included. TRAP: nothing checks
 #### E24 `GET /competitions/{competition_id}/unforecasted-props` — props a user has not forecasted
 
 - **Implements:** `A/getUnforecastedProps`.
-- **Who:** anyone. **RLS:** caller (or nobody).
+- **Who:** anyone. **RLS:** caller (or nobody). **View:** §1.5 — `[]` for a
+  competition hidden from a bearer caller, as for an unknown id.
 - **Query:** `user_id` (int, **required**) — any user.
 - **Success:** 200 `VProp[]`, **order unspecified**: the competition's props
   that are not voided (`resolution_voided IS NOT TRUE`) and have no forecast
@@ -1341,7 +1429,9 @@ every caller, site admins included. TRAP: nothing checks
 #### E25 `GET /props/with-forecasts` — props with one user's forecasts and the community average
 
 - **Implements:** `A/getPropsWithUserForecasts`.
-- **Who:** anyone. **RLS:** caller (or nobody).
+- **Who:** anyone. **RLS:** caller (or nobody). **View:** §1.5 — a bearer
+  caller gets no prop outside the member view: `[]` for a hidden competition,
+  and for another user's personal props.
 - **Query** (both **required**):
 
   | Parameter | Type | Meaning |
@@ -1358,7 +1448,9 @@ every caller, site admins included. TRAP: nothing checks
 #### E26 `GET /forecasts/recently-resolved` — a user's latest settled forecasts
 
 - **Implements:** `A/getRecentlyResolvedForecasts`.
-- **Who:** anyone. **RLS:** caller (or nobody).
+- **Who:** anyone. **RLS:** caller (or nobody). **View:** §1.5 — applied
+  before `limit`, so a forecast hidden from a bearer caller does not use up a
+  place.
 - **Query:** `user_id` (int, **required**, any user); `limit` (positive int,
   optional, default **3**, no upper bound).
 - **Success:** 200 `ForecastWithOptions[]`: that user's forecasts with
@@ -1380,7 +1472,7 @@ the prop's owner, a competition admin or a site admin can {verb} it", with
 
 - **Implements:** `A/resolveProp`, `C/resolveProp`, `C/resolveRefusal`.
 - **Who:** signed in, then the rule above. **RLS:** caller; one transaction.
-  **View:** §1.5 (bearer callers only).
+  **View:** §1.5 — a prop hidden from a bearer caller is the 404 below.
 - **Body:** `ResolveRequest`.
 - **Checks, in order:**
   1. Signed in.
@@ -1436,7 +1528,8 @@ the prop's owner, a competition admin or a site admin can {verb} it", with
 
 - **Implements:** `A/unresolveProp`, `C/resolveRefusal`.
 - **Who:** signed in, then the rule above. **RLS:** caller; one transaction.
-  Works identically for answers and voids; option rows cascade.
+  Works identically for answers and voids; option rows cascade. **View:**
+  §1.5 — a prop hidden from a bearer caller is "Proposition not found".
 - **Success:** 204.
 - **Errors, in order:**
   - 401 `UNAUTHORIZED` — "You must be logged in to unresolve propositions"
@@ -1454,7 +1547,8 @@ the prop's owner, a competition admin or a site admin can {verb} it", with
   old web UI; the frontend uses E28.)
 - **Who:** signed in, then the rule above. **RLS:** caller; one transaction.
   The prop is found through the base tables (`resolutions JOIN props`), not
-  the view.
+  the view. **View:** §1.5 — a resolution of a prop hidden from a bearer
+  caller is "Resolution not found".
 - **Success:** 204.
 - **Errors, in order:**
   - 401 `UNAUTHORIZED` — "You must be logged in to delete resolutions"

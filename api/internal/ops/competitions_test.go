@@ -1,6 +1,7 @@
 package ops_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -97,9 +98,15 @@ func TestGetCompetitionById(t *testing.T) {
 		opstest.WantError(t, err, ops.CodeNotFound, "Competition not found")
 	})
 
-	t.Run("has no view: a bearer site admin still reads a private competition they are not in", func(t *testing.T) {
+	// CHANGED ON PURPOSE: this was "has no view: a bearer site admin still
+	// reads a private competition they are not in" and expected the row. A
+	// bearer caller now has the member view on every read, so it is
+	// NOT_FOUND, as a missing id is; the same admin's session still reads it.
+	t.Run("reads in the caller's view: a bearer site admin gets NOT_FOUND for a private competition they are not in", func(t *testing.T) {
 		admin := d.CreateAdminUser(t, testdb.UserOpts{})
-		got, err := svc.GetCompetition(ctx, opstest.BearerCaller(admin, ops.ScopeRead), private.ID)
+		_, err := svc.GetCompetition(ctx, opstest.BearerCaller(admin, ops.ScopeRead), private.ID)
+		opstest.WantError(t, err, ops.CodeNotFound, "Competition not found")
+		got, err := svc.GetCompetition(ctx, caller(admin), private.ID)
 		wantOK(t, err)
 		if got.ID != private.ID {
 			t.Errorf("got %+v", got)
@@ -710,5 +717,425 @@ func TestDeleteCompetition(t *testing.T) {
 	t.Run("a site admin deleting a competition that does not exist is told it was not found", func(t *testing.T) {
 		err := svc.DeleteCompetition(ctx, caller(admin), missingID)
 		opstest.WantError(t, err, ops.CodeNotFound, "Competition not found")
+	})
+}
+
+// The rule (DECISIONS.md 15): a bearer caller has the member view on every
+// competition and member read and before every write, even as a site admin,
+// and a competition the view hides answers exactly as a missing id does.
+//
+// The fixture is a site admin who is NOT a member of private competition P
+// and IS a member (an admin) of private competition Q.
+func TestBearerSiteAdminIsHeldToTheMemberViewOfCompetitions(t *testing.T) {
+	env := opstest.New(t)
+	d, svc := env.DB, env.Svc
+	siteAdmin := d.CreateAdminUser(t, testdb.UserOpts{})
+	pOwner := d.CreateUser(t, testdb.UserOpts{})
+	pMember := d.CreateUser(t, testdb.UserOpts{})
+	qMember := d.CreateUser(t, testdb.UserOpts{})
+	inNothing := d.CreateUser(t, testdb.UserOpts{})
+	p := privateRunBy(t, d, pOwner)
+	d.AddMember(t, p.ID, pMember.ID, testdb.RoleForecaster)
+	q := privateRunBy(t, d, siteAdmin)
+	d.AddMember(t, q.ID, qMember.ID, testdb.RoleForecaster)
+	public := d.CreateCompetition(t, testdb.CompetitionOpts{ForecastsCloseDate: time.Now().Add(7 * day)})
+	// P is not empty: a delete must not reveal that either.
+	propInP := d.CreateProp(t, testdb.PropOpts{CompetitionID: &p.ID})
+	propInPublic := d.CreateCompetitionProp(t, public.ID, testdb.PropOpts{})
+
+	bearer := opstest.BearerCaller(siteAdmin, ops.ScopeRead, ops.ScopeWrite)
+	session := caller(siteAdmin)
+
+	// snapshot is every row a write below could touch, read past row-level
+	// security.
+	snapshot := func(t *testing.T) string {
+		t.Helper()
+		var out string
+		for _, q := range []string{
+			`SELECT coalesce(json_agg(c ORDER BY c.id), '[]')::text FROM (SELECT * FROM competitions) c`,
+			`SELECT coalesce(json_agg(m ORDER BY m.id), '[]')::text FROM (SELECT * FROM competition_members) m`,
+			`SELECT coalesce(json_agg(x ORDER BY x.id), '[]')::text FROM (SELECT id, text, notes, competition_id, user_id FROM props) x`,
+		} {
+			var part string
+			if err := d.Owner.QueryRow(ctx, q).Scan(&part); err != nil {
+				t.Fatal(err)
+			}
+			out += part + "\n"
+		}
+		return out
+	}
+	// same fails unless the two errors are the same refusal (or both nil).
+	same := func(t *testing.T, what string, hiddenErr, missingErr error) {
+		t.Helper()
+		if got, want := outcome("", hiddenErr), outcome("", missingErr); got != want {
+			t.Errorf("%s: a hidden competition answers %q, a missing one %q", what, got, want)
+		}
+	}
+	eligibleIDs := func(list []ops.EligibleMember) map[int64]bool {
+		ids := map[int64]bool{}
+		for _, u := range list {
+			ids[u.ID] = true
+		}
+		return ids
+	}
+
+	t.Run("reads with the bearer token return nothing about P, as for a missing id", func(t *testing.T) {
+		_, hiddenErr := svc.GetCompetition(ctx, bearer, p.ID)
+		_, missingErr := svc.GetCompetition(ctx, bearer, missingID)
+		opstest.WantError(t, hiddenErr, ops.CodeNotFound, "Competition not found")
+		same(t, "GetCompetition", hiddenErr, missingErr)
+
+		list, err := svc.ListCompetitions(ctx, bearer)
+		wantOK(t, err)
+		if withRole(list, p.ID) != nil || withRole(list, q.ID) == nil || withRole(list, public.ID) == nil {
+			t.Errorf("ListCompetitions = %+v", list)
+		}
+		writable, err := svc.ListWritableCompetitions(ctx, bearer)
+		wantOK(t, err)
+		got := map[int64]bool{}
+		for _, c := range writable {
+			got[c.ID] = true
+		}
+		if got[p.ID] || !got[q.ID] || !got[public.ID] {
+			t.Errorf("ListWritableCompetitions = %v", got)
+		}
+
+		roster, err := svc.ListCompetitionMembers(ctx, bearer, p.ID)
+		wantOK(t, err)
+		missingRoster, err := svc.ListCompetitionMembers(ctx, bearer, missingID)
+		wantOK(t, err)
+		if roster == nil || len(roster) != 0 || len(missingRoster) != 0 {
+			t.Errorf("roster of P = %+v, of a missing id = %+v; want two empty lists", roster, missingRoster)
+		}
+
+		role, err := svc.GetCurrentUserRole(ctx, bearer, p.ID)
+		wantOK(t, err)
+		missingRole, err := svc.GetCurrentUserRole(ctx, bearer, missingID)
+		wantOK(t, err)
+		if role != nil || missingRole != nil {
+			t.Errorf("role in P = %v, in a missing id = %v", role, missingRole)
+		}
+
+		count, err := svc.GetMemberCount(ctx, bearer, p.ID)
+		wantOK(t, err)
+		missingCount, err := svc.GetMemberCount(ctx, bearer, missingID)
+		wantOK(t, err)
+		if count != 0 || missingCount != 0 {
+			t.Errorf("member count of P = %d, of a missing id = %d", count, missingCount)
+		}
+
+		// A site admin asking about a competition that is not there gets the
+		// whole active directory. P must give the same list, its own members
+		// included: leaving them out would name them.
+		eligible, err := svc.ListEligibleMembers(ctx, bearer, p.ID)
+		wantOK(t, err)
+		missingEligible, err := svc.ListEligibleMembers(ctx, bearer, missingID)
+		wantOK(t, err)
+		if fmt.Sprint(eligible) != fmt.Sprint(missingEligible) {
+			t.Errorf("eligible for P = %+v\nfor a missing id = %+v", eligible, missingEligible)
+		}
+		if ids := eligibleIDs(eligible); !ids[pOwner.ID] || !ids[pMember.ID] || !ids[inNothing.ID] {
+			t.Errorf("eligible for P leaves out its members: %v", ids)
+		}
+	})
+
+	t.Run("writes with the bearer token answer as for a missing competition and change no row", func(t *testing.T) {
+		before := snapshot(t)
+
+		// AddCompetitionMember: the foreign key's DATABASE_ERROR, whoever is
+		// added; never "already a member"; NOT_FOUND for an unknown user.
+		for name, in := range map[string]ops.MemberAdd{
+			"a user in nothing":         forecaster(inNothing.ID),
+			"someone already in P":      forecaster(pMember.ID),
+			"a role outside the enum":   {UserID: inNothing.ID, Role: "owner"},
+			"a user who is not there":   forecaster(missingID),
+			"the site admin themself":   {UserID: siteAdmin.ID, Role: ops.RoleAdmin},
+			"someone in P, as an admin": {UserID: pMember.ID, Role: ops.RoleAdmin},
+		} {
+			_, hiddenErr := svc.AddCompetitionMember(ctx, bearer, p.ID, in)
+			_, missingErr := svc.AddCompetitionMember(ctx, bearer, missingID, in)
+			if hiddenErr == nil {
+				t.Errorf("AddCompetitionMember (%s) into P succeeded", name)
+			}
+			same(t, "AddCompetitionMember ("+name+")", hiddenErr, missingErr)
+		}
+		_, err := svc.AddCompetitionMember(ctx, bearer, p.ID, forecaster(pMember.ID))
+		opstest.WantError(t, err, ops.CodeDatabase, "Failed to add member")
+		_, err = svc.AddCompetitionMember(ctx, bearer, p.ID, forecaster(missingID))
+		opstest.WantError(t, err, ops.CodeNotFound, "No active user found with that ID")
+
+		// RemoveCompetitionMember, UpdateMemberRole.
+		for name, userID := range map[string]int64{"a member": pMember.ID, "the only admin": pOwner.ID, "nobody": missingID, "self": siteAdmin.ID} {
+			hiddenErr := svc.RemoveCompetitionMember(ctx, bearer, p.ID, userID)
+			missingErr := svc.RemoveCompetitionMember(ctx, bearer, missingID, userID)
+			opstest.WantError(t, hiddenErr, ops.CodeUnauthorized, "Only competition admins can remove members")
+			same(t, "RemoveCompetitionMember ("+name+")", hiddenErr, missingErr)
+			for _, role := range []ops.CompetitionRole{ops.RoleAdmin, ops.RoleForecaster, "owner"} {
+				hiddenErr = svc.UpdateMemberRole(ctx, bearer, p.ID, userID, ops.MemberRoleUpdate{Role: role})
+				missingErr = svc.UpdateMemberRole(ctx, bearer, missingID, userID, ops.MemberRoleUpdate{Role: role})
+				opstest.WantError(t, hiddenErr, ops.CodeUnauthorized, "Only competition admins can update roles")
+				same(t, "UpdateMemberRole ("+name+")", hiddenErr, missingErr)
+			}
+		}
+
+		// UpdateCompetition: NOT_FOUND where the statement runs, and the
+		// same failures an unknown id has where it does not.
+		open, closeDate, end := at(day), at(2*day), at(3*day)
+		for name, in := range map[string]ops.CompetitionUpdate{
+			"a name":             {Name: ops.Some("Renamed through a token")},
+			"nothing to set":     {},
+			"a null name":        {Name: ops.Null[string]()},
+			"dates":              {ForecastsOpenDate: ops.Some(open), ForecastsCloseDate: ops.Some(closeDate), EndDate: ops.Some(end)},
+			"dates out of order": {ForecastsOpenDate: ops.Some(end), ForecastsCloseDate: ops.Some(closeDate), EndDate: ops.Some(open)},
+			"one date":           {EndDate: ops.Some(end)},
+			"a null date":        {EndDate: ops.Null[time.Time]()},
+			"a taken name":       {Name: ops.Some(q.Name)},
+		} {
+			hiddenErr := svc.UpdateCompetition(ctx, bearer, p.ID, in)
+			missingErr := svc.UpdateCompetition(ctx, bearer, missingID, in)
+			if hiddenErr == nil {
+				t.Errorf("UpdateCompetition (%s) on P succeeded", name)
+			}
+			same(t, "UpdateCompetition ("+name+")", hiddenErr, missingErr)
+		}
+		opstest.WantError(t, svc.UpdateCompetition(ctx, bearer, p.ID, ops.CompetitionUpdate{Name: ops.Some("Renamed through a token")}),
+			ops.CodeNotFound, "Competition not found")
+
+		// DeleteCompetition: NOT_FOUND, not "still has 1 prop".
+		hiddenErr := svc.DeleteCompetition(ctx, bearer, p.ID)
+		missingErr := svc.DeleteCompetition(ctx, bearer, missingID)
+		opstest.WantError(t, hiddenErr, ops.CodeNotFound, "Competition not found")
+		same(t, "DeleteCompetition", hiddenErr, missingErr)
+
+		// CreateProp into P: "Competition not found", whatever else is in the
+		// body (a missing category would be asked for only once the
+		// competition is known to be public).
+		for name, in := range map[string]ops.PropCreate{
+			"with a category": {Text: prText("Into P"), CategoryID: prCategory(), CompetitionID: &p.ID},
+			"without":         {Text: prText("Into P, bare"), CompetitionID: &p.ID},
+		} {
+			missing := in
+			missing.CompetitionID = testdb.Ptr(missingID)
+			_, hiddenErr := svc.CreateProp(ctx, bearer, in)
+			_, missingErr := svc.CreateProp(ctx, bearer, missing)
+			opstest.WantError(t, hiddenErr, ops.CodeNotFound, "Competition not found")
+			same(t, "CreateProp ("+name+")", hiddenErr, missingErr)
+		}
+
+		// UpdateProp moving a prop the token can edit INTO P: refused as for
+		// a destination that does not exist (the foreign key).
+		move := func(to int64) (ops.PropUpdate, []string) {
+			return ops.PropUpdate{CompetitionID: ops.Some(to)}, []string{"competition_id"}
+		}
+		toP, members := move(p.ID)
+		toMissing, _ := move(missingID)
+		hiddenErr = svc.UpdateProp(ctx, bearer, propInPublic.ID, toP, members)
+		missingErr = svc.UpdateProp(ctx, bearer, propInPublic.ID, toMissing, members)
+		opstest.WantError(t, hiddenErr, ops.CodeDatabase, "Failed to update proposition")
+		same(t, "UpdateProp into P", hiddenErr, missingErr)
+		// With other members beside it, the whole update is refused.
+		withNotes := ops.PropUpdate{CompetitionID: ops.Some(p.ID), Notes: ops.Some("smuggled")}
+		opstest.WantError(t, svc.UpdateProp(ctx, bearer, propInPublic.ID, withNotes, []string{"competition_id", "notes"}),
+			ops.CodeDatabase, "Failed to update proposition")
+		// A prop that is itself hidden (or missing) is the usual silent
+		// success, whatever the destination.
+		for name, propID := range map[string]int64{"a prop in P": propInP.ID, "a missing prop": missingID} {
+			hiddenErr = svc.UpdateProp(ctx, bearer, propID, toP, members)
+			missingErr = svc.UpdateProp(ctx, bearer, propID, toMissing, members)
+			wantOK(t, hiddenErr)
+			same(t, "UpdateProp of "+name+" into P", hiddenErr, missingErr)
+		}
+
+		if after := snapshot(t); after != before {
+			t.Errorf("a refused bearer write changed the database:\nbefore %s\nafter  %s", before, after)
+		}
+	})
+
+	t.Run("a member's bearer token still reads and runs their own private competition", func(t *testing.T) {
+		asOwner := opstest.BearerCaller(pOwner, ops.ScopeRead, ops.ScopeWrite)
+		got, err := svc.GetCompetition(ctx, asOwner, p.ID)
+		wantOK(t, err)
+		if got.ID != p.ID {
+			t.Errorf("got %+v", got)
+		}
+		roster, err := svc.ListCompetitionMembers(ctx, opstest.BearerCaller(pMember, ops.ScopeRead), p.ID)
+		wantOK(t, err)
+		if len(roster) != 2 {
+			t.Errorf("roster = %+v", roster)
+		}
+		newcomer := d.CreateUser(t, testdb.UserOpts{})
+		_, err = svc.AddCompetitionMember(ctx, asOwner, p.ID, forecaster(newcomer.ID))
+		wantOK(t, err)
+		wantOK(t, svc.RemoveCompetitionMember(ctx, asOwner, p.ID, newcomer.ID))
+	})
+
+	t.Run("the bearer token works as before on Q and on a public competition", func(t *testing.T) {
+		// Q: the admin is a member (an admin) of it.
+		got, err := svc.GetCompetition(ctx, bearer, q.ID)
+		wantOK(t, err)
+		if got.ID != q.ID {
+			t.Errorf("got %+v", got)
+		}
+		roster, err := svc.ListCompetitionMembers(ctx, bearer, q.ID)
+		wantOK(t, err)
+		if len(roster) != 2 || roster[0].UserID != siteAdmin.ID || roster[0].UserEmail == nil || roster[1].UserEmail == nil {
+			t.Errorf("roster of Q = %+v", roster)
+		}
+		role, err := svc.GetCurrentUserRole(ctx, bearer, q.ID)
+		wantOK(t, err)
+		if role == nil || *role != ops.RoleAdmin {
+			t.Errorf("role in Q = %v", role)
+		}
+		count, err := svc.GetMemberCount(ctx, bearer, q.ID)
+		wantOK(t, err)
+		if count != 2 {
+			t.Errorf("member count of Q = %d", count)
+		}
+		eligible, err := svc.ListEligibleMembers(ctx, bearer, q.ID)
+		wantOK(t, err)
+		if ids := eligibleIDs(eligible); ids[siteAdmin.ID] || ids[qMember.ID] || !ids[inNothing.ID] || !ids[pMember.ID] {
+			t.Errorf("eligible for Q = %v", ids)
+		}
+		newcomer := d.CreateUser(t, testdb.UserOpts{})
+		added, err := svc.AddCompetitionMember(ctx, bearer, q.ID, forecaster(newcomer.ID))
+		wantOK(t, err)
+		if added.CompetitionID != q.ID || roleOf(t, d, q.ID, newcomer.ID) != "forecaster" {
+			t.Errorf("added = %+v", added)
+		}
+		_, err = svc.AddCompetitionMember(ctx, bearer, q.ID, forecaster(newcomer.ID))
+		opstest.WantError(t, err, ops.CodeValidation, "User is already a member of this competition")
+		wantOK(t, svc.UpdateMemberRole(ctx, bearer, q.ID, newcomer.ID, ops.MemberRoleUpdate{Role: ops.RoleAdmin}))
+		if roleOf(t, d, q.ID, newcomer.ID) != "admin" {
+			t.Error("the role in Q did not change")
+		}
+		wantOK(t, svc.RemoveCompetitionMember(ctx, bearer, q.ID, newcomer.ID))
+		if roleOf(t, d, q.ID, newcomer.ID) != "" {
+			t.Error("the member of Q was not removed")
+		}
+		renamed := uniqueName("Q by token")
+		wantOK(t, svc.UpdateCompetition(ctx, bearer, q.ID, ops.CompetitionUpdate{Name: ops.Some(renamed)}))
+		if competitionByID(t, d, q.ID).Name != renamed {
+			t.Error("Q was not renamed")
+		}
+		created, err := svc.CreateProp(ctx, bearer, ops.PropCreate{Text: prText("Into Q"), CompetitionID: &q.ID})
+		wantOK(t, err)
+		if row := prPropByID(t, d, created.PropID); row == nil || row.CompetitionID == nil || *row.CompetitionID != q.ID {
+			t.Errorf("created prop = %+v", row)
+		}
+
+		// A public competition: site-admin powers stay.
+		got, err = svc.GetCompetition(ctx, bearer, public.ID)
+		wantOK(t, err)
+		if got.ID != public.ID {
+			t.Errorf("got %+v", got)
+		}
+		for name, read := range map[string]func() (int, error){
+			"roster": func() (int, error) { l, err := svc.ListCompetitionMembers(ctx, bearer, public.ID); return len(l), err },
+			"count":  func() (int, error) { n, err := svc.GetMemberCount(ctx, bearer, public.ID); return int(n), err },
+		} {
+			if n, err := read(); err != nil || n != 0 {
+				t.Errorf("public %s = %d, %v", name, n, err)
+			}
+		}
+		_, err = svc.AddCompetitionMember(ctx, bearer, public.ID, forecaster(inNothing.ID))
+		opstest.WantError(t, err, ops.CodeDatabase, "Failed to add member") // the trigger, as before
+		publicName := uniqueName("Public by token")
+		wantOK(t, svc.UpdateCompetition(ctx, bearer, public.ID, ops.CompetitionUpdate{Name: ops.Some(publicName)}))
+		if competitionByID(t, d, public.ID).Name != publicName {
+			t.Error("the public competition was not renamed")
+		}
+		// Moving a prop between two competitions the token can see.
+		movable := d.CreateCompetitionProp(t, public.ID, testdb.PropOpts{})
+		wantOK(t, svc.UpdateProp(ctx, bearer, movable.ID, ops.PropUpdate{CompetitionID: ops.Some(q.ID)}, []string{"competition_id"}))
+		if row := prPropByID(t, d, movable.ID); row.CompetitionID == nil || *row.CompetitionID != q.ID {
+			t.Errorf("the prop was not moved into Q: %+v", row)
+		}
+		wantOK(t, svc.UpdateProp(ctx, bearer, movable.ID, ops.PropUpdate{CompetitionID: ops.Null[int64]()}, []string{"competition_id"}))
+		if row := prPropByID(t, d, movable.ID); row.CompetitionID != nil {
+			t.Errorf("the prop was not moved out of every competition: %+v", row)
+		}
+
+		// Deleting: a public competition, and a private one the admin is in.
+		emptyPublic := d.CreateCompetition(t, testdb.CompetitionOpts{})
+		wantOK(t, svc.DeleteCompetition(ctx, bearer, emptyPublic.ID))
+		ownPrivate := privateRunBy(t, d, siteAdmin)
+		wantOK(t, svc.DeleteCompetition(ctx, bearer, ownPrivate.ID))
+		if competitionByID(t, d, emptyPublic.ID) != nil || competitionByID(t, d, ownPrivate.ID) != nil {
+			t.Error("a competition in the member view was not deleted")
+		}
+		withProp := d.CreateCompetition(t, testdb.CompetitionOpts{})
+		d.CreateCompetitionProp(t, withProp.ID, testdb.PropOpts{})
+		opstest.WantError(t, svc.DeleteCompetition(ctx, bearer, withProp.ID), ops.CodeValidation,
+			"This competition still has 1 prop. Delete or move them first.")
+	})
+
+	t.Run("CreateCompetition is not scoped to a competition: a bearer site admin may", func(t *testing.T) {
+		privateName, publicName := uniqueName("Token private"), uniqueName("Token public")
+		wantOK(t, svc.CreateCompetition(ctx, bearer, ops.CompetitionCreate{
+			Name: privateName, IsPrivate: true,
+			ForecastsOpenDate: ops.Null[time.Time](), ForecastsCloseDate: ops.Null[time.Time](), EndDate: ops.Null[time.Time](),
+		}))
+		wantOK(t, svc.CreateCompetition(ctx, bearer, ops.CompetitionCreate{
+			Name:              publicName,
+			ForecastsOpenDate: ops.Some(at(day)), ForecastsCloseDate: ops.Some(at(2 * day)), EndDate: ops.Some(at(3 * day)),
+		}))
+		made := competitionByName(t, d, privateName)
+		if made == nil || competitionByName(t, d, publicName) == nil {
+			t.Fatal("a competition was not created")
+		}
+		// The creator is its admin member, so it is in their view at once.
+		if _, err := svc.GetCompetition(ctx, bearer, made.ID); err != nil {
+			t.Errorf("the token cannot read the private competition it created: %v", err)
+		}
+		// A non-admin's token is refused, as their session is.
+		opstest.WantError(t, svc.CreateCompetition(ctx, opstest.BearerCaller(pOwner, ops.ScopeWrite), ops.CompetitionCreate{Name: uniqueName("No")}),
+			ops.CodeUnauthorized, "Only admins can create competitions")
+	})
+
+	t.Run("the same admin's session is unchanged: P is read and administered", func(t *testing.T) {
+		got, err := svc.GetCompetition(ctx, session, p.ID)
+		wantOK(t, err)
+		if got.ID != p.ID {
+			t.Errorf("got %+v", got)
+		}
+		list, err := svc.ListCompetitions(ctx, session)
+		wantOK(t, err)
+		if withRole(list, p.ID) == nil {
+			t.Error("the session's list has no P")
+		}
+		roster, err := svc.ListCompetitionMembers(ctx, session, p.ID)
+		wantOK(t, err)
+		if len(roster) != 2 || roster[0].UserEmail == nil {
+			t.Errorf("roster of P = %+v", roster)
+		}
+		count, err := svc.GetMemberCount(ctx, session, p.ID)
+		wantOK(t, err)
+		if count != 2 {
+			t.Errorf("member count of P = %d", count)
+		}
+		eligible, err := svc.ListEligibleMembers(ctx, session, p.ID)
+		wantOK(t, err)
+		if ids := eligibleIDs(eligible); ids[pOwner.ID] || ids[pMember.ID] || !ids[inNothing.ID] {
+			t.Errorf("eligible for P = %v", ids)
+		}
+		_, err = svc.AddCompetitionMember(ctx, session, p.ID, forecaster(pMember.ID))
+		opstest.WantError(t, err, ops.CodeValidation, "User is already a member of this competition")
+		_, err = svc.AddCompetitionMember(ctx, session, p.ID, forecaster(inNothing.ID))
+		wantOK(t, err)
+		if roleOf(t, d, p.ID, inNothing.ID) != "forecaster" {
+			t.Error("the session did not add a member to P")
+		}
+		renamed := uniqueName("P by session")
+		wantOK(t, svc.UpdateCompetition(ctx, session, p.ID, ops.CompetitionUpdate{Name: ops.Some(renamed)}))
+		if competitionByID(t, d, p.ID).Name != renamed {
+			t.Error("the session did not rename P")
+		}
+		// It sees P's prop count, and may move a prop into P.
+		opstest.WantError(t, svc.DeleteCompetition(ctx, session, p.ID), ops.CodeValidation,
+			"This competition still has 1 prop. Delete or move them first.")
+		wantOK(t, svc.UpdateProp(ctx, session, propInPublic.ID, ops.PropUpdate{CompetitionID: ops.Some(p.ID)}, []string{"competition_id"}))
+		if row := prPropByID(t, d, propInPublic.ID); row.CompetitionID == nil || *row.CompetitionID != p.ID {
+			t.Errorf("the session did not move the prop into P: %+v", row)
+		}
 	})
 }

@@ -59,8 +59,13 @@ func TestBearerScopeBackstop(t *testing.T) {
 			t.Error("a session site admin was not shown it")
 		}
 	})
-	t.Run("E3 has no view: the same bearer caller reads it by id", func(t *testing.T) {
-		object(t, h.do(opstest.BearerCaller(admin, ops.ScopeRead), "GET", "/competitions/"+id(private.ID), ""))
+	// CHANGED ON PURPOSE: this was "E3 has no view: the same bearer caller
+	// reads it by id" and expected 200. E3 now reads in the member view, so
+	// the bearer site admin gets the 404 of a missing id; the session is
+	// unchanged.
+	t.Run("E3 reads in the member view too: 404 for the bearer caller, 200 for the session", func(t *testing.T) {
+		wantError(t, h.do(opstest.BearerCaller(admin, ops.ScopeRead), "GET", "/competitions/"+id(private.ID), ""), 404, "NOT_FOUND", "Competition not found")
+		object(t, h.do(session(admin), "GET", "/competitions/"+id(private.ID), ""))
 	})
 }
 
@@ -233,5 +238,81 @@ func TestBearerThroughTheRealGate(t *testing.T) {
 
 	t.Run("an anonymous write is stopped by the cross-site check before the handler", func(t *testing.T) {
 		wantError(t, g.do("POST", "/competitions", "", createBody), 403, "UNAUTHORIZED", "Cross-site request refused")
+	})
+}
+
+// The member view on the competition and member endpoints, through the real
+// gate: a site admin's token against a private competition they are not in
+// (P), one they are in (Q), and an id that does not exist. P must be
+// byte-for-byte the missing id.
+func TestBearerMemberViewOfCompetitionsThroughTheRealGate(t *testing.T) {
+	g := newGate(t)
+	d := g.env.DB
+	admin := d.CreateAdminUser(t, testdb.UserOpts{})
+	owner := d.CreateUser(t, testdb.UserOpts{})
+	p := d.CreatePrivateCompetition(t, testdb.CompetitionOpts{})
+	d.AddMember(t, p.ID, owner.ID, testdb.RoleAdmin)
+	q := d.CreatePrivateCompetition(t, testdb.CompetitionOpts{})
+	d.AddMember(t, q.ID, admin.ID, testdb.RoleForecaster)
+	const missing = "2147483000"
+	read := "Bearer " + g.token(admin, "haruspex:read")
+	write := "Bearer " + g.token(admin, "haruspex:read haruspex:write")
+	// sameAsMissing fails unless the request answers for P exactly as for an
+	// id that does not exist, and returns that answer.
+	sameAsMissing := func(t *testing.T, method, suffix, authorization, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		hidden := g.do(method, "/competitions/"+id(p.ID)+suffix, authorization, body)
+		gone := g.do(method, "/competitions/"+missing+suffix, authorization, body)
+		if hidden.Code != gone.Code || hidden.Body.String() != gone.Body.String() {
+			t.Errorf("%s …%s: P answers %d %s, a missing id %d %s", method, suffix, hidden.Code, hidden.Body, gone.Code, gone.Body)
+		}
+		return hidden
+	}
+
+	t.Run("GET /competitions/{id}: 404 for P as for a missing id, 200 for Q", func(t *testing.T) {
+		wantError(t, sameAsMissing(t, "GET", "", read, ""), 404, "NOT_FOUND", "Competition not found")
+		got := object(t, g.do("GET", "/competitions/"+id(q.ID), read, ""))
+		if int64(got["id"].(float64)) != q.ID {
+			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("the roster, the count, the role: empty for P as for a missing id", func(t *testing.T) {
+		if list := array(t, sameAsMissing(t, "GET", "/members", read, "")); len(list) != 0 {
+			t.Errorf("roster of P = %v", list)
+		}
+		if got := object(t, sameAsMissing(t, "GET", "/member-count", read, "")); got["count"] != float64(0) {
+			t.Errorf("member count of P = %v", got)
+		}
+		if got := object(t, sameAsMissing(t, "GET", "/role", read, "")); got["role"] != nil {
+			t.Errorf("role in P = %v", got)
+		}
+		sameAsMissing(t, "GET", "/eligible-members", read, "")
+		// Q's roster comes, with the addresses a site admin is shown.
+		list := array(t, g.do("GET", "/competitions/"+id(q.ID)+"/members", read, ""))
+		if len(list) != 1 || list[0]["user_email"] != admin.Email {
+			t.Errorf("roster of Q = %v", list)
+		}
+	})
+	t.Run("writes on P answer as on a missing id and change nothing", func(t *testing.T) {
+		wantError(t, sameAsMissing(t, "PATCH", "", write, `{"name":"Renamed through the gate"}`), 404, "NOT_FOUND", "Competition not found")
+		wantError(t, sameAsMissing(t, "DELETE", "", write, ""), 404, "NOT_FOUND", "Competition not found")
+		wantError(t, sameAsMissing(t, "POST", "/members", write, `{"user_id":`+id(admin.ID)+`,"role":"admin"}`), 500, "DATABASE_ERROR", "Failed to add member")
+		wantError(t, sameAsMissing(t, "DELETE", "/members/"+id(owner.ID), write, ""), 403, "UNAUTHORIZED", "Only competition admins can remove members")
+		wantError(t, sameAsMissing(t, "PATCH", "/members/"+id(owner.ID), write, `{"role":"forecaster"}`), 403, "UNAUTHORIZED", "Only competition admins can update roles")
+		var name string
+		var members int
+		if err := d.Owner.QueryRow(ctx, `SELECT c.name, (SELECT count(*) FROM competition_members m WHERE m.competition_id = c.id AND m.role = 'admin')
+			FROM competitions c WHERE c.id = $1`, p.ID).Scan(&name, &members); err != nil {
+			t.Fatal(err)
+		}
+		if name != p.Name || members != 1 {
+			t.Errorf("P is now %q with %d admins", name, members)
+		}
+	})
+	t.Run("the owner's own token reads P", func(t *testing.T) {
+		object(t, g.do("GET", "/competitions/"+id(p.ID), "Bearer "+g.token(owner, "haruspex:read"), ""))
+		if list := array(t, g.do("GET", "/competitions/"+id(p.ID)+"/members", "Bearer "+g.token(owner, "haruspex:read"), "")); len(list) != 1 {
+			t.Errorf("roster = %v", list)
+		}
 	})
 }

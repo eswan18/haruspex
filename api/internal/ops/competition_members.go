@@ -23,7 +23,8 @@ func isCompetitionAdmin(ctx context.Context, tx pgx.Tx, competitionID, userID in
 // by name (E7, A/getCompetitionMembers). Anyone may call it, and row-level
 // security decides: only members and site admins get rows. A non-member, an
 // anonymous caller, an unknown id and a public competition all get an empty
-// list, not an error.
+// list, not an error. So does a private competition outside a bearer
+// caller's member view, site admin or not.
 //
 // Every user_email is withheld unless the caller is a site admin or their
 // own row in the result has role admin. That rule is applied here, after the
@@ -32,7 +33,10 @@ func (s *Service) ListCompetitionMembers(ctx context.Context, caller *Caller, co
 	const operation = "getCompetitionMembers"
 	var rows []store.VCompetitionMember
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
-		var err error
+		competitionID, err := competitionInView(ctx, tx, caller, competitionID)
+		if err != nil {
+			return err
+		}
 		rows, err = store.ListCompetitionMembers(ctx, tx, competitionID)
 		return err
 	})
@@ -62,7 +66,9 @@ func (s *Service) ListCompetitionMembers(ctx context.Context, caller *Caller, co
 // GetCurrentUserRole returns the caller's role in a competition, or nil
 // (E8, A/getCurrentUserRole). nil for an anonymous caller (with no query),
 // for a non-member including a site admin who is not one, and for everyone
-// in a public competition.
+// in a public competition. The member view is applied for uniformity; it
+// cannot change the answer, because a competition it hides is one the caller
+// has no membership in.
 func (s *Service) GetCurrentUserRole(ctx context.Context, caller *Caller, competitionID int64) (*CompetitionRole, error) {
 	const operation = "getCurrentUserRole"
 	id, ok := caller.UserID()
@@ -71,7 +77,10 @@ func (s *Service) GetCurrentUserRole(ctx context.Context, caller *Caller, compet
 	}
 	var role *string
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
-		var err error
+		competitionID, err := competitionInView(ctx, tx, caller, competitionID)
+		if err != nil {
+			return err
+		}
 		role, err = store.MemberRole(ctx, tx, competitionID, id)
 		return err
 	})
@@ -83,12 +92,16 @@ func (s *Service) GetCurrentUserRole(ctx context.Context, caller *Caller, compet
 
 // GetMemberCount counts a competition's members as the caller can see them
 // (E9, A/getMemberCount): zero for anyone who cannot see the roster, and for
-// every public competition.
+// every public competition. Zero too for a private competition outside a
+// bearer caller's member view, site admin or not.
 func (s *Service) GetMemberCount(ctx context.Context, caller *Caller, competitionID int64) (int64, error) {
 	const operation = "getMemberCount"
 	var count int64
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
-		var err error
+		competitionID, err := competitionInView(ctx, tx, caller, competitionID)
+		if err != nil {
+			return err
+		}
 		count, err = store.CountCompetitionMembers(ctx, tx, competitionID)
 		return err
 	})
@@ -102,6 +115,12 @@ func (s *Service) GetMemberCount(ctx context.Context, caller *Caller, competitio
 // of the competition, by name (E10, A/getEligibleMembers). The caller must
 // be a site admin or a member-admin of this competition. There is no limit:
 // it is the whole active directory.
+//
+// TRAP, reproduced: a site admin asking about a competition that does not
+// exist gets every active user (nobody is a member of nothing). A private
+// competition outside a bearer site admin's member view therefore answers
+// with every active user too, its own members included: taking them out
+// would reveal who they are.
 func (s *Service) ListEligibleMembers(ctx context.Context, caller *Caller, competitionID int64) ([]EligibleMember, error) {
 	const operation = "getEligibleMembers"
 	if caller.Anonymous() {
@@ -109,6 +128,10 @@ func (s *Service) ListEligibleMembers(ctx context.Context, caller *Caller, compe
 	}
 	var rows []store.UserName
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
+		competitionID, err := competitionInView(ctx, tx, caller, competitionID)
+		if err != nil {
+			return err
+		}
 		if !caller.IsAdmin() {
 			admin, err := isCompetitionAdmin(ctx, tx, competitionID, caller.User.ID)
 			if err != nil {
@@ -118,7 +141,6 @@ func (s *Service) ListEligibleMembers(ctx context.Context, caller *Caller, compe
 				return Unauthorized("Only competition admins can view eligible members")
 			}
 		}
-		var err error
 		rows, err = store.ListUsersNotInCompetition(ctx, tx, competitionID)
 		return err
 	})
@@ -141,6 +163,11 @@ func (s *Service) ListEligibleMembers(ctx context.Context, caller *Caller, compe
 // competition (trigger) are all refused by the database and come back as the
 // generic DATABASE_ERROR.
 //
+// A private competition outside a bearer caller's member view is treated as
+// one that does not exist (competitionInView): a site admin's token gets
+// NOT_FOUND for an unknown user and otherwise that DATABASE_ERROR, never
+// "already a member", and no row is written.
+//
 // After the commit the added user is told, if the competition is private and
 // they have not turned that mail off. The notification runs after this
 // method returns (Wait waits for it) and cannot fail the add.
@@ -155,6 +182,10 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
 		competition *store.Competition
 	)
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
+		competitionID, err := competitionInView(ctx, tx, caller, competitionID)
+		if err != nil {
+			return err
+		}
 		if !caller.IsAdmin() {
 			admin, err := isCompetitionAdmin(ctx, tx, competitionID, caller.User.ID)
 			if err != nil {
@@ -164,7 +195,6 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
 				return Unauthorized("Only competition admins can add members")
 			}
 		}
-		var err error
 		if added, err = store.GetActiveUserContact(ctx, tx, in.UserID); err != nil {
 			return err
 		}
@@ -210,12 +240,20 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
 // an admin may remove any other admin, even the only other one.
 //
 // The removed member's forecasts are untouched and nobody is notified.
+//
+// The member view is applied first; a competition it hides is one the caller
+// has no membership in, so the answer was and is "Only competition admins can
+// remove members", as for an unknown id.
 func (s *Service) RemoveCompetitionMember(ctx context.Context, caller *Caller, competitionID, userID int64) error {
 	const operation = "removeCompetitionMember"
 	if caller.Anonymous() {
 		return Unauthorized("You must be logged in")
 	}
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
+		competitionID, err := competitionInView(ctx, tx, caller, competitionID)
+		if err != nil {
+			return err
+		}
 		admin, err := isCompetitionAdmin(ctx, tx, competitionID, caller.User.ID)
 		if err != nil {
 			return err
@@ -251,13 +289,18 @@ func (s *Service) RemoveCompetitionMember(ctx context.Context, caller *Caller, c
 // with removal, the caller's own membership role must be admin and site-admin
 // status is irrelevant. Demoting the last admin is refused. The new role is
 // not validated: a value outside the enum is refused by the database.
-// updated_at is set from the application's clock.
+// updated_at is set from the application's clock. The member view is applied
+// first, as in RemoveCompetitionMember, with the same (unchanged) answer.
 func (s *Service) UpdateMemberRole(ctx context.Context, caller *Caller, competitionID, userID int64, in MemberRoleUpdate) error {
 	const operation = "updateMemberRole"
 	if caller.Anonymous() {
 		return Unauthorized("You must be logged in")
 	}
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
+		competitionID, err := competitionInView(ctx, tx, caller, competitionID)
+		if err != nil {
+			return err
+		}
 		admin, err := isCompetitionAdmin(ctx, tx, competitionID, caller.User.ID)
 		if err != nil {
 			return err

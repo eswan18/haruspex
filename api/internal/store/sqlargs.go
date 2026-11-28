@@ -47,3 +47,18 @@ func where(conditions []string) string {
 	}
 	return " WHERE " + strings.Join(conditions, " AND ")
 }
+
+// competitionVisible is the member view's filter on a competition: public,
+// or one vis.UserID has a membership row in. id and private are the SQL
+// expressions for the competition's id and its is_private, constants of this
+// package (never input). A NULL user id matches no membership, which leaves
+// the public competitions: the anonymous case.
+//
+// Every competition read with a view uses this one function. (The prop
+// filter, memberVisible, spells the same rule out against the views' own
+// columns.)
+func (a *sqlArgs) competitionVisible(id, private string, vis Visibility) string {
+	return `(` + private + ` = false OR EXISTS (
+		SELECT 1 FROM competition_members cm
+		WHERE cm.competition_id = ` + id + ` AND cm.user_id = ` + a.add(vis.UserID) + `::int4))`
+}

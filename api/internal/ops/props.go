@@ -182,7 +182,10 @@ func millisNotAfter(a, b time.Time) bool { return a.UnixMilli() <= b.UnixMilli()
 // competition admins can create props" although the rule is "site admins".
 // The dates are validated only when both are given, so a private
 // competition's prop with one or neither passes. A competition the caller
-// cannot see is NOT_FOUND. The text is stored untrimmed; the options are
+// cannot see is NOT_FOUND, and so is a private one outside a bearer caller's
+// member view (a site admin's token included; the old member-view code said
+// "Only competition admins can create props" there, which told hidden from
+// missing). The text is stored untrimmed; the options are
 // stored trimmed. Anything the database refuses (personal together with a
 // competition, a prop outside every competition by a non-admin) is the
 // generic DATABASE_ERROR, except a unique violation, which is "A proposition
@@ -260,8 +263,11 @@ func (s *Service) CreateProp(ctx context.Context, caller *Caller, in PropCreate)
 	var competition *store.Competition
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
 		if inCompetition {
-			var err error
-			if competition, err = store.GetCompetition(ctx, tx, *in.CompetitionID); err != nil {
+			id, err := competitionInView(ctx, tx, caller, *in.CompetitionID)
+			if err != nil {
+				return err
+			}
+			if competition, err = store.GetCompetition(ctx, tx, id); err != nil {
 				return err
 			}
 			if competition == nil {
@@ -347,6 +353,14 @@ func (s *Service) CreateProp(ctx context.Context, caller *Caller, in PropCreate)
 // or a value the database cannot take fails before any row is looked for. So
 // the same statement is run against an id no prop has (noSuchPropID): it
 // changes nothing and fails precisely when an unknown id would.
+//
+// The same goes for where the prop is moved TO. A non-null competition_id
+// that names a competition outside the member view is replaced by an id no
+// competition has (competitionInView), so the move answers as it does for a
+// destination that does not exist: the foreign key refuses it (the generic
+// DATABASE_ERROR) when the statement reaches a row, and it is the usual
+// silent success when it reaches none. A session's destination is not looked
+// at here, as before.
 func (s *Service) UpdateProp(ctx context.Context, caller *Caller, propID int64, in PropUpdate, members []string) error {
 	const operation = "updateProp"
 	if caller.Anonymous() {
@@ -371,9 +385,17 @@ func (s *Service) UpdateProp(ctx context.Context, caller *Caller, propID int64, 
 		if !visible {
 			target = noSuchPropID
 		}
+		destination := in.CompetitionID.column()
+		if destination.Set && destination.Value != nil {
+			id, err := competitionInView(ctx, tx, caller, *destination.Value)
+			if err != nil {
+				return err
+			}
+			destination.Value = &id
+		}
 		_, err = store.UpdateProp(ctx, tx, target, store.PropUpdate{
 			Text: in.Text.column(), Notes: in.Notes.column(), CategoryID: in.CategoryID.column(),
-			CompetitionID:    in.CompetitionID.column(),
+			CompetitionID:    destination,
 			ForecastsDueDate: in.ForecastsDueDate.column(), ResolutionDueDate: in.ResolutionDueDate.column(),
 		})
 		return err // includes store.ErrNoColumns: the old empty SET

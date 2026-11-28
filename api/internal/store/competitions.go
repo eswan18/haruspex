@@ -58,19 +58,16 @@ const (
 // matters for a site admin: row-level security already hides them from
 // everyone else.
 func ListCompetitions(ctx context.Context, q db.Querier, vis Visibility, order CompetitionOrder) ([]Competition, error) {
-	sql := `SELECT ` + competitionColumns + ` FROM competitions`
-	var args []any
+	var args sqlArgs
+	var conditions []string
 	if vis.MemberView {
-		// A NULL user id matches no membership, leaving "is_private = false".
-		sql += ` WHERE is_private = false OR EXISTS (
-			SELECT 1 FROM competition_members cm
-			WHERE cm.competition_id = competitions.id AND cm.user_id = $1)`
-		args = append(args, vis.UserID)
+		conditions = append(conditions, args.competitionVisible("competitions.id", "competitions.is_private", vis))
 	}
+	sql := `SELECT ` + competitionColumns + ` FROM competitions` + where(conditions)
 	if order == CompetitionsByNameDesc {
 		sql += ` ORDER BY name DESC`
 	}
-	rows, err := q.Query(ctx, sql, args...)
+	rows, err := q.Query(ctx, sql, args.values...)
 	if err != nil {
 		return nil, fmt.Errorf("listing competitions: %w", err)
 	}
@@ -92,6 +89,25 @@ func GetCompetition(ctx context.Context, q db.Querier, id int64) (*Competition, 
 		return nil, fmt.Errorf("getting competition %d: %w", id, err)
 	}
 	return &c, nil
+}
+
+// CompetitionInView reports whether a competition exists, the current actor
+// can see it, and (with vis.MemberView) it is in the member view: public, or
+// one vis.UserID is a member of. Without MemberView it is plain "row-level
+// security shows it". False does not say which of the three failed, on
+// purpose.
+func CompetitionInView(ctx context.Context, q db.Querier, vis Visibility, id int64) (bool, error) {
+	var args sqlArgs
+	conditions := []string{"competitions.id = " + args.add(id)}
+	if vis.MemberView {
+		conditions = append(conditions, args.competitionVisible("competitions.id", "competitions.is_private", vis))
+	}
+	var found bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM competitions`+where(conditions)+`)`, args.values...).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("checking competition %d against the view: %w", id, err)
+	}
+	return found, nil
 }
 
 // CompetitionInsert is a new competition. A date column that is not Set is

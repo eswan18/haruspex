@@ -122,13 +122,21 @@ what the frontend invalidates.
 ### 5. The view (`rls` / `member`)
 
 `ops/views.go`: `visibility(caller) store.Visibility`. It is the ONE place
-`caller.EffectiveView()` is read. A read that has a view (API.md §1.5: E1,
-E14, E15, and E27's read-before-write) passes `visibility(caller)` to its
-store function, which adds the narrowing `WHERE`. Reads without a view pass
-`store.Visibility{}`. Since the security fixes (below) EVERY prop and
-forecast read, and every prop-scoped write, is in the caller's view.
+`caller.EffectiveView()` is read. THE RULE (stated in full on `visibility`):
+a bearer caller has the member view on EVERY read and before EVERY write,
+and what the view hides answers exactly as a missing id does. A read passes
+`visibility(caller)` to its store function, which adds the narrowing
+`WHERE`; an operation scoped to one competition calls
+`competitionInView(ctx, tx, caller, id)` first and uses the id it returns;
+one scoped to one prop calls `propInView` (or reads the prop with the view).
+A new operation that takes a competition id or a prop id, in its path OR its
+body, must do one of these; `store.Visibility{}` is right only for something
+with no competition or prop behind it. See "Security fixes after review" and
+"The member view on competitions and members" below for the per-operation
+answers.
 `store.ListCompetitions` shows the SQL shape for
-competitions; `v_props` must add, under `vis.MemberView`:
+competitions (`sqlArgs.competitionVisible`); `v_props` adds, under
+`vis.MemberView` (`sqlArgs.memberVisible`):
 personal props only where `user_id = vis.UserID`, and competition props only
 where the competition is public or `vis.UserID` has a membership row
 (`memberVisible` in `lib/core/props.ts`). A nil `UserID` (anonymous) matches
@@ -299,7 +307,7 @@ Add `register<Domain>(mux, h)` to `api.Register`. `route` does the rest:
 | E28 | DELETE /props/{id}/resolution | `UnresolveProp` | `GetProp`, `MemberRole`, `DeleteResolutionOfProp` | TestUnresolvePropRemovesAResolution, matrix / `TestE28…` | done |
 | E29 | DELETE /resolutions/{id} | `DeleteResolution` | `GetPropOfResolution`, `MemberRole`, `DeleteResolution` | TestDeleteResolution, matrix / `TestE29…` | done |
 | — | scoring | none (the view scores) | `v_forecasts.score::float8` | `scoring_test.go` TestScoresMatchRulesViewScore (view = `rules.ViewScore` within 1e-12) | done |
-| E31–E50 | | | | | not started (later task) |
+| E31–E50 | | | | | see "Third slice" below |
 
 ## Wiring (`cmd/haruspex`)
 
@@ -447,8 +455,9 @@ No test in this area is named "SURPRISE" (S1–S11 are all elsewhere).
 `ListProps` attaches no options, ever; `GetProp` answers nil for missing or
 invisible; a site admin is refused in a private competition they do not
 administer ("Only competition admins can create props", the same text for a
-public one where the rule is "site admins"); a hidden competition is
-NOT_FOUND; prop dates are validated only when both are given; text stored
+public one where the rule is "site admins"; a site admin's BEARER token gets
+NOT_FOUND there instead, see "The member view on competitions and members");
+a hidden competition is NOT_FOUND; prop dates are validated only when both are given; text stored
 untrimmed, options trimmed; `competition_id: 0` skips the competition checks
 (the old truthiness test) and dies on the foreign key; the flag is read from
 the bare pool before the transaction and its failure is "Failed to create
@@ -534,17 +543,103 @@ a missing id, a snapshot of the tables, the session control),
 `TestForecastDeadlineBoundaries` (settled props); `resolutions_matrix_test.go`
 bearer cells; `api/bearer_props_test.go` (handlers and the real gate).
 
-Still open, same class, NOT fixed here (outside the files of this fix):
-the competition and member operations other than E1 (`GetCompetition`,
-`ListWritableCompetitions`, the roster, counts, eligible members, and the
-member/competition writes) pass no view, so a site admin's bearer token
-still reads and administers private competitions it is not a member of;
-`UpdateProp` lets a bearer caller move a visible prop INTO a competition
-outside their view (`competition_id` is not checked against the view);
-`ops/views.go`'s comment and API.md §1.5 / E20 / E24–E26 / E28 / E29 still
-describe the old "no view" behaviour.
+The competition and member operations, `UpdateProp`'s destination and the
+stale `ops/views.go` comment, listed here as "still open" when this fix was
+written, are done: next section.
+
+## The member view on competitions and members (2026-11-28)
+
+Completes decision 15 for E2, E3 and E5–E13, and for the competition ids
+that E16 and E17 take in their BODY. `ops` and `store` only; no schema
+change. Sessions are untouched: `visibility(caller)` is empty for them and
+`competitionInView` then asks nothing.
+
+**The technique.** `ops.competitionInView(ctx, tx, caller, id)` (in
+`views.go`) is called inside the operation's transaction before anything
+else. In the member view it asks `store.CompetitionInView` (public, or the
+caller has a membership row; `sqlArgs.competitionVisible`, which
+`ListCompetitions` now shares) and returns the id unchanged, or
+`noSuchCompetitionID` (-1, an id no competition has) when the competition is
+hidden or absent. The operation then runs UNCHANGED against that id. So a
+hidden competition answers what an unknown id answers by construction, in
+every branch and for every edge input, the way `noSuchPropID` does for
+`UpdateProp`: the same statements run, find nothing, and fail exactly where
+they would for an id that is not there. Nothing was decided per branch.
+
+The view differs from row-level security only for a site admin, so the
+"hidden" column below is what a site admin's bearer token gets for a private
+competition the admin is not a member of. (For anyone else the competition
+was already hidden by row-level security, with the same answer.)
+
+| Operation | Hidden by the member view (= unknown id) |
+|---|---|
+| E1 `ListCompetitions` | not in the list (already so) |
+| E2 `ListWritableCompetitions` | not in the list. Now passes the view; the rule itself already left it out (writing to a private competition takes a membership) |
+| E3 `GetCompetition` | NOT_FOUND "Competition not found" |
+| E4 `CreateCompetition` | no view: creating is not scoped to an existing competition. A bearer site admin may create public and private competitions, as a session may; of a private one they become the admin member, so it is in their view at once |
+| E5 `UpdateCompetition` | site admin: NOT_FOUND "Competition not found"; DATABASE_ERROR "Failed to update competition" for a body with nothing to set (as an unknown id). Non-admin: UNAUTHORIZED "Only admins can update competitions" (as before). No row changes |
+| E6 `DeleteCompetition` | NOT_FOUND "Competition not found", whether or not it has props (the prop count is not revealed). Checked in each of the two transactions |
+| E7 `ListCompetitionMembers` | `[]` |
+| E8 `GetCurrentUserRole` | `null`. Applied for uniformity; it cannot change the answer (hidden means no membership) |
+| E9 `GetMemberCount` | 0 |
+| E10 `ListEligibleMembers` | site admin: EVERY active user, the hidden competition's own members included, because that is what an unknown id gives a site admin (nobody is a member of nothing). Leaving its members out would name them. Non-admin: UNAUTHORIZED, as before |
+| E11 `AddCompetitionMember` | site admin: NOT_FOUND "No active user found with that ID" for an unknown user, otherwise DATABASE_ERROR "Failed to add member" (the foreign key, on the id no competition has); never "User is already a member". No row is written, no notification. Non-admin: UNAUTHORIZED, as before |
+| E12 `RemoveCompetitionMember` | UNAUTHORIZED "Only competition admins can remove members" (already so: it takes the caller's own admin membership, which a hidden competition cannot have) |
+| E13 `UpdateMemberRole` | UNAUTHORIZED "Only competition admins can update roles" (already so, same reason) |
+| E16 `CreateProp`, body `competition_id` | NOT_FOUND "Competition not found". CHANGED: a bearer site admin used to get UNAUTHORIZED "Only competition admins can create props" for a private competition they are not in, which told hidden from missing |
+| E17 `UpdateProp`, body `competition_id` (non-null) | the destination is replaced by the id no competition has, so: DATABASE_ERROR "Failed to update proposition" (foreign key) when the statement reaches a row; the usual silent success when it reaches none (prop unknown, hidden, or not the caller's to edit). The prop is not moved and no other member of the body is applied. `competition_id: null` (out of every competition) is not a destination and is not checked |
+
+**Site-admin powers for a bearer caller.** Kept over what the member view
+shows: any public competition (E5, E6, E16, and the prop writes), and
+private ones the admin belongs to (E6 deletes, E10/E11 list and add, E7
+shows addresses, without needing the admin role there). Kept where there is
+no competition dimension: E4. Lost, on purpose (DECISIONS.md 15):
+everything in a private competition the admin is not a member of. Sessions
+keep it all.
+
+**Other ids taken in a BODY, checked:** E21 `ForecastCreate.prop_id` is read
+with the view (security fix 17). E11 `MemberAdd.user_id` and the user ids in
+query strings are users, which have no view. E19, E22, E23, E27 take option
+ids and values that are checked against the path's prop, itself in the view.
+`GetCompetitionScores` / `GetUserScoreBreakdown` (another task's
+`ops/scores.go`) already pass `visibility(caller)`. Nothing else in E1–E30
+takes a competition or prop id.
+
+**Store.** New `store.CompetitionInView(ctx, q, vis, id)`, and
+`sqlArgs.competitionVisible` (in `sqlargs.go`). No existing store signature
+changed (`GetCompetition` and `MemberRole` are also used by
+`ops/resolutions.go`).
+
+Tests: `ops/competitions_test.go`
+`TestBearerSiteAdminIsHeldToTheMemberViewOfCompetitions` (a site admin
+outside private P and inside private Q: every read and write on P against
+the same call on a missing id, an owner-pool snapshot of `competitions`,
+`competition_members` and `props` around the writes, Q and a public
+competition still working, `CreateCompetition`, a member's own token, and
+the session control); `api/bearer_test.go`
+`TestBearerMemberViewOfCompetitionsThroughTheRealGate` (E3, E5–E13 through
+the real gate, P byte-for-byte equal to a missing id).
+
+Assertions CHANGED ON PURPOSE (both marked in the code):
+`ops/competitions_test.go` TestGetCompetitionById "has no view: a bearer
+site admin still reads a private competition they are not in" (now
+NOT_FOUND; the session half added) and `api/bearer_test.go`
+TestBearerScopeBackstop "E3 has no view: the same bearer caller reads it by
+id" (now 404; the session half added).
+
+API.md is updated for this and for security fixes 14–17: §1.1, §1.4, §1.5,
+§3.4 `PropCreate.text`, §3.5, §4.5's preamble and E2–E29.
+
+Not done, same class, outside this task's files: API.md's entries for E46
+and E47 do not carry a **View** line although the code applies the view
+(§1.5 says so); API.md §8 does not list the probability rule, the
+settled-prop rule or the member view as deliberate differences; the caller
+matrix (`matrix_test.go`) has no bearer column for competitions and members.
 
 ## For API.md / the inventories (the old code and this implementation agree)
+
+(Every API.md item below, and the three under "For API.md" in the first
+slice, has been applied to API.md. The inventories are unchanged.)
 
 - **E21 / §3.5 `ForecastCreate.forecast` / operations.md §2.5**: "out of
   range ⇒ DATABASE_ERROR" is wrong. `forecasts.forecast` is a bare `numeric`
@@ -570,3 +665,28 @@ describe the old "no view" behaviour.
   in the three matrix tests (e.g. a member of some private competition adding
   to a public one: U(10); someone else's forecast on a private prop: S gets VE
   "Forecast not found", M/CA a no-op, SA updates).
+
+---
+
+# Third slice: scores, flags, preferences, suggestions, users, stats, mail (E31–E50) and the session mirrors
+
+State (2026-11-28): in progress; the table says what is done. Work order:
+scores → flags and preferences → suggested props → users and stats → mail →
+session mirrors.
+
+## Status table
+
+| # | Endpoint | `ops.Service` method | `store` functions | Tests (ops / api) | Status |
+|---|---|---|---|---|---|
+| E46 | GET …/scores | `GetCompetitionScores(ctx, caller, competitionID, excludeIncomplete)` | `OverallScores`, `CategoryScores`, `CountUnvoidedProps`, `UnvoidedForecastCounts` (`scores.go`, member view via `competitionInMemberView`) | `scores_test.go` TestGetCompetitionScores, TestCompetitionScoresKeepTheOldQuerysRowOrder, TestScoresInPrivateCompetitionsAndBothViews, TestCallerMatrixScores / `TestE46…`, `TestBearerScores` | done |
+| E47 | GET …/scores/users/{user_id} | `GetUserScoreBreakdown` | `OverallScores`, `CategoryScores`, `ListScoredForecasts` + `attachOptions` | TestGetUserScoreBreakdown, matrix / `TestE47…`, `TestBearerScores` | done |
+| E40 | GET /me/feature-flags/{name} | `FeatureEnabled(ctx, caller, name)` | `FeatureEnabled` (bare pool) | `feature_flags_test.go` TestFeatureEnabled (evaluation table) / `TestE40…` | done |
+| E41 | GET /feature-flags | `ListFeatureFlags` | `ListFeatureFlags` (`v_feature_flags.go`, bare pool) | TestFeatureFlagAdministration / `TestE41ToE43…` | done |
+| E42 | POST /feature-flags | `CreateFeatureFlag` (returns the id) | `InsertFeatureFlag` | same | done |
+| E43 | PATCH /feature-flags/{id} | `UpdateFeatureFlag` | `SetFeatureFlagEnabled` (count ignored) | same | done |
+| E44 | GET /me/notification-preferences | `GetNotificationPreferences` | none: `notify.Preferences.Effective` | `notification_preferences_test.go` / `TestE44…` | done |
+| E45 | PUT /me/notification-preferences/{type} | `SetNotificationPreference(ctx, caller, type string, in)` | none: `notify.Preferences.Set` | same / `TestE45…` | done |
+| E36 | GET /suggested-props | `ListSuggestedProps` | `ListSuggestedProps` (`v_suggested_props.go`) | `suggested_props_test.go` TestGetSuggestedProps / `TestE36E37…` | done |
+| E37 | GET /suggested-props/{id} | `GetSuggestedProp` (nil, nil = null) | `GetSuggestedProp` | TestGetSuggestedPropById / same | done |
+| E38 | POST /suggested-props | `CreateSuggestedProp` | `InsertSuggestedProp` (no RETURNING) | TestCreateSuggestedProp (limits table) / `TestE38…` | done |
+| E39 | PUT /suggested-props/{id}/status | `SetSuggestedPropStatus` | `SetSuggestedPropStatus` (count ignored) | TestSetSuggestedPropStatus / `TestE39…` | done |
