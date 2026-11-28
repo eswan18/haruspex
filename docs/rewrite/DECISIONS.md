@@ -203,3 +203,36 @@ Collected from the inventories; each has a file and line there.
 
 31. **The "Not signed in" sheets some pages had are gone,** because the
     access guard sends a signed-out reader to the login page first.
+
+## Decisions made while building sign-in and sessions
+
+32. **`IDP_AUDIENCE` is now required.** Unset, the old app accepted any other
+    app's token as a haruspex session. The new one refuses to start a
+    session without it. It is set in both environments today, so nothing
+    changes in practice.
+
+33. **Session tokens must be ES256 and must carry an expiry and a subject.**
+    The old check accepted whatever the key allowed, and a token with no
+    expiry never expired.
+
+34. **YOURS TO CONFIRM. Parallel token refreshes are collapsed, and the
+    result is remembered for 60 seconds.** identity's refresh tokens are
+    single-use, and spending one twice revokes the whole sign-in; the old
+    app could do that under parallel requests. Now one refresh happens per
+    process, and late requests still carrying the spent token get the same
+    new cookies. *Cost:* for those 60 seconds, this process will hand the
+    new tokens to anyone presenting the old refresh token. Two replicas can
+    still race each other, as before.
+
+35. **The server never redirects a request to the login page.** The API
+    answers 401 and the frontend redirects. A token with under a minute left
+    and no refresh token works until it actually expires.
+
+36. **Reproduced on purpose, each one a known weakness to revisit:** sign-out
+    clears only the access-token cookie; the callback updates a deactivated
+    user's profile before refusing them (issue 253); the temporary sign-in
+    cookies are cleared only on success; stopping impersonation has no
+    authorization check; a bad impersonation cookie is ignored, not cleared.
+
+37. **Code exchange and userinfo calls now time out after 15 seconds.** The
+    old ones had no timeout.

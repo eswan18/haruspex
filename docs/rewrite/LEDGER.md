@@ -77,3 +77,14 @@ over memory. Agents do not commit; the coordinator commits after each report.
   the MCP gate, Dockerfile/k8s/CI, browser Sentry + bug reporter.
   Operations (`store`, `ops`, `api`) stay blocked until the foundation's
   database tests have run.
+- 2026-11-28 ~12:10: 2a (auth) DONE and committed: 362 cases, no database
+  needed; `userstore_pg.go` unverified. Signatures in `notes/auth.md`.
+  Dispatched two small tasks on the cheaper model: (i) align `httpx`,
+  `config` and server wiring with `API.md` §1 (unknown members ignored,
+  exact generic messages, bearer exemption covers only the origin half, JSON
+  envelope for mux 404/405, `IDP_AUDIENCE` required); (ii) `notify` package
+  (registry, preferences, Pub/Sub publisher behind a fake, four event
+  builders, unsubscribe tokens and handlers), note `notes/notify.md`.
+  Still Docker-free and not yet started: the MCP server shell and gate,
+  Dockerfile/k8s/Cloud Build, CI workflows, browser Sentry + bug reporter,
+  the Go -> TS type generator (needs API types in Go first).
