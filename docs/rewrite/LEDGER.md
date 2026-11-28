@@ -57,3 +57,8 @@ over memory. Agents do not commit; the coordinator commits after each report.
   6, 7, 8, 11, 12, 13, 15), on the cheaper model; note file
   `notes/frontend-pages-reader.md`. Remaining page batches: 3c = routes 3, 4,
   5, 9, 10, 14, 16, 17-21; 3d = admin, routes 22-31. Docker still down.
+- 2026-11-28 ~10:55: 3b (reader core, routes 1, 6, 7, 8, 11, 12, 13, 15) DONE
+  and committed; coordinator applied its patch to three scaffold tests; 602
+  tests pass. Dispatched 3c (routes 3, 4, 5, 9, 10, 14, 16, 17-21), note file
+  `notes/frontend-pages-reader2.md`. After it: 3d admin (22-31). Docker
+  still down, backend still blocked.
