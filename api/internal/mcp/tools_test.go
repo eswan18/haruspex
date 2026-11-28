@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -34,7 +33,7 @@ func newToolWorld(t *testing.T) *toolWorld {
 	w := newWorld(t, worldOpts{
 		users:       auth.NewPGUserStore(env.DB.App),
 		ops:         env.Svc,
-		suggestions: opsSuggestions(env.Svc),
+		suggestions: SuggestionsFrom(env.Svc), // as routes.go wires it
 		now:         env.Clock.Now,
 	})
 	return &toolWorld{world: w, env: env}
@@ -773,33 +772,6 @@ func TestTheServersToolsEndToEnd(t *testing.T) {
 	})
 }
 
-// opsSuggestions is the adapter the server needs once wired: ops'
-// ListSuggestedProps, each row through NewSuggestion. It is here, in a test,
-// because production wiring is the coordinator's (docs/rewrite/notes/mcp.md
-// has the same code); testing it proves it against the real operation.
-func opsSuggestions(svc *ops.Service) SuggestionLister {
-	return func(ctx context.Context, caller *ops.Caller) ([]Suggestion, error) {
-		rows, err := svc.ListSuggestedProps(ctx, caller)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]Suggestion, 0, len(rows))
-		for _, r := range rows {
-			var status *string
-			if r.Status != nil {
-				s := string(*r.Status)
-				status = &s
-			}
-			out = append(out, NewSuggestion(SuggestionRow{
-				ID: r.ID, PropText: r.PropText, Notes: r.Notes, CreatedAt: r.CreatedAt,
-				UserID: r.UserID, UserName: r.UserName, UserEmail: r.UserEmail,
-				Status: status, DecidedAt: r.DecidedAt, DecidedByName: r.DecidedByName,
-			}))
-		}
-		return out, nil
-	}
-}
-
 func TestListSuggestedPropsEndToEnd(t *testing.T) {
 	w := newToolWorld(t)
 	d := w.env.DB
@@ -869,9 +841,43 @@ func TestListSuggestedPropsEndToEnd(t *testing.T) {
 			t.Errorf("reply = %+v", r)
 		}
 	})
-	t.Run("the operation refuses a non-admin as well", func(t *testing.T) {
+	t.Run("the operation refuses a non-admin as well, and the tool shows its words", func(t *testing.T) {
 		member := d.CreateUser(t, testdb.UserOpts{})
-		_, err := opsSuggestions(w.env.Svc)(ctx, opstest.BearerCaller(member, "haruspex:read"))
+		caller := opstest.BearerCaller(member, "haruspex:read")
+		_, err := SuggestionsFrom(w.env.Svc)(ctx, caller)
 		opstest.WantError(t, err, ops.CodeUnauthorized, "Only admins can view suggested props")
+		// Even were the tool reached (it is never registered for them), the
+		// non-admin would get the old core's refusal as a tool error.
+		h := New(Options{Ops: w.env.Svc, Suggestions: SuggestionsFrom(w.env.Svc), Now: w.env.Clock.Now})
+		res := callDirect(t, h, caller, "list_suggested_props", map[string]any{}, "haruspex:read")
+		if !res.IsError || !reflect.DeepEqual(resultTexts(res), []string{"Only admins can view suggested props"}) {
+			t.Errorf("result = %v %q", res.IsError, resultTexts(res))
+		}
+	})
+	t.Run("the adapter maps every column of the real row", func(t *testing.T) {
+		decided := d.CreateSuggestedProp(t, suggester.ID, testdb.SuggestedPropOpts{Notes: &notes, Status: "accepted", DecidedBy: &admin.ID})
+		got, err := SuggestionsFrom(w.env.Svc)(ctx, opstest.BearerCaller(admin, "haruspex:read"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var createdAt, decidedAt time.Time
+		if err := d.Owner.QueryRow(ctx, `SELECT created_at, decided_at FROM suggested_props WHERE id = $1`, decided.ID).Scan(&createdAt, &decidedAt); err != nil {
+			t.Fatal(err)
+		}
+		want := Suggestion{
+			ID: decided.ID, Text: decided.Prop, Notes: &notes,
+			SuggestedBy: SuggestedBy{ID: suggester.ID, Name: suggester.Name, Email: suggester.Email},
+			SuggestedAt: createdAt.UTC().Format(isoFormat), Status: "accepted",
+			DecidedAt: ptrTo(decidedAt.UTC().Format(isoFormat)), DecidedBy: &admin.Name,
+		}
+		for _, s := range got {
+			if s.ID == decided.ID {
+				if !reflect.DeepEqual(s, want) {
+					t.Errorf("got  %+v\nwant %+v", s, want)
+				}
+				return
+			}
+		}
+		t.Error("not returned")
 	})
 }

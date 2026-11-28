@@ -49,8 +49,9 @@ type Options struct {
 	Ops Operations
 	// Auth is the bearer gate. Required.
 	Auth *auth.Service
-	// Suggestions lists suggested props for list_suggested_props. While it
-	// is nil the admin-only tool is offered to nobody. See SuggestionLister.
+	// Suggestions lists suggested props for list_suggested_props: in the
+	// server, SuggestionsFrom(the ops service). While it is nil the
+	// admin-only tool is offered to nobody.
 	Suggestions SuggestionLister
 	// Now is the clock prop and competition statuses are judged against.
 	// Defaults to time.Now.

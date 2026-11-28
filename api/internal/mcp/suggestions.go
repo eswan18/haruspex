@@ -14,14 +14,43 @@ import (
 // listSuggestedProps. It must refuse anyone but a site admin with
 // ops.Unauthorized("Only admins can view suggested props") and fail with
 // ops.Database("Failed to retrieve suggested props"); the tool shows either
-// message as it is. Build each Suggestion with NewSuggestion.
-//
-// It is a function and not a method of Operations so that this package does
-// not depend on the suggested-props types, which were still being written
-// when it was. The adapter over ops.Service.ListSuggestedProps is a loop
-// over its rows through NewSuggestion: docs/rewrite/notes/mcp.md has it, and
-// tools_test.go (opsSuggestions) runs it against the real operation.
+// message as it is. The server uses SuggestionsFrom; tests may pass a fake.
 type SuggestionLister func(ctx context.Context, caller *ops.Caller) ([]Suggestion, error)
+
+// SuggestedPropsSource is the ops method list_suggested_props reads.
+// *ops.Service satisfies it.
+type SuggestedPropsSource interface {
+	ListSuggestedProps(ctx context.Context, caller *ops.Caller) ([]ops.VSuggestedProp, error)
+}
+
+var _ SuggestedPropsSource = (*ops.Service)(nil)
+
+// SuggestionsFrom is the lister over ops: every v_suggested_props row the
+// operation returns, as the tool outputs it (NewSuggestion). The operation
+// makes the site-admin check itself, and its refusal and failure pass
+// through unchanged, so the tool shows the old core's two messages.
+func SuggestionsFrom(src SuggestedPropsSource) SuggestionLister {
+	return func(ctx context.Context, caller *ops.Caller) ([]Suggestion, error) {
+		rows, err := src.ListSuggestedProps(ctx, caller)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]Suggestion, 0, len(rows))
+		for _, r := range rows {
+			var status *string
+			if r.Status != nil {
+				s := string(*r.Status)
+				status = &s
+			}
+			out = append(out, NewSuggestion(SuggestionRow{
+				ID: r.ID, PropText: r.PropText, Notes: r.Notes, CreatedAt: r.CreatedAt,
+				UserID: r.UserID, UserName: r.UserName, UserEmail: r.UserEmail,
+				Status: status, DecidedAt: r.DecidedAt, DecidedByName: r.DecidedByName,
+			}))
+		}
+		return out, nil
+	}
+}
 
 // Suggestion is one suggested prop as list_suggested_props outputs it.
 type Suggestion struct {
