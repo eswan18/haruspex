@@ -18,6 +18,7 @@ import (
 	"github.com/eswan18/haruspex/api/internal/config"
 	"github.com/eswan18/haruspex/api/internal/db"
 	"github.com/eswan18/haruspex/api/internal/httpx"
+	"github.com/eswan18/haruspex/api/internal/notify"
 	"github.com/eswan18/haruspex/api/internal/schema"
 	"github.com/eswan18/haruspex/api/internal/web"
 )
@@ -45,6 +46,13 @@ func run() error {
 		return err
 	}
 	slog.SetDefault(slog.New(httpx.NewLogHandler(os.Stdout, os.Stderr, cfg.LogLevel)))
+
+	flushSentry, err := initSentry(cfg)
+	if err != nil {
+		// Error reporting is not worth refusing to serve for.
+		slog.Error("Sentry could not be initialised; carrying on without it", "error", err)
+	}
+	defer flushSentry()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -75,8 +83,22 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("listening on port %d: %w", cfg.Port, err)
 	}
+	// Built here, not left to fill, so they can be shut down in order once
+	// the server has stopped: first the notifications still in flight, then
+	// the Pub/Sub client they publish through. (Deferred calls run last in,
+	// first out.)
+	publisher := notify.NewPublisher(cfg.GCPProjectID, cfg.PubSubTopic, slog.Default())
+	defer func() {
+		if err := publisher.Close(); err != nil {
+			slog.Error("Closing the Pub/Sub publisher failed", "error", err)
+		}
+	}()
+	deps := Deps{Config: cfg, Pool: pool, Publisher: publisher}
+	deps.fill()
+	defer deps.Ops.Wait()
+
 	slog.Info("Haruspex is listening", "port", cfg.Port, "env", cfg.Env)
-	return serve(ctx, listener, newHandler(Deps{Config: cfg, Pool: pool}, frontend))
+	return serve(ctx, listener, newHandler(deps, frontend))
 }
 
 // serve runs the server until ctx is cancelled (SIGTERM), then stops

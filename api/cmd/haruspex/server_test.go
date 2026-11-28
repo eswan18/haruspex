@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,10 +17,14 @@ import (
 
 	"github.com/eswan18/haruspex/api/internal/auth"
 	"github.com/eswan18/haruspex/api/internal/config"
+	"github.com/eswan18/haruspex/api/internal/notify"
 	"github.com/eswan18/haruspex/api/internal/schema"
 	"github.com/eswan18/haruspex/api/internal/testdb"
 	"github.com/eswan18/haruspex/api/internal/web"
 )
+
+// testJWTSecret signs the unsubscribe tokens of the server under test.
+const testJWTSecret = "test-secret"
 
 // startServer runs the real handler and serve loop on a free port, against a
 // testdb database, after the same schema check main runs.
@@ -40,7 +45,7 @@ func startServer(t *testing.T) (baseURL string, shutdown func() error) {
 		t.Fatal(err)
 	}
 	baseURL = "http://" + listener.Addr().String()
-	handler := newHandler(Deps{Config: config.Config{AppBaseURL: baseURL}, Pool: d.App}, web.New(dist))
+	handler := newHandler(Deps{Config: config.Config{AppBaseURL: baseURL, JWTSecret: testJWTSecret}, Pool: d.App}, web.New(dist))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -152,10 +157,44 @@ func TestServer(t *testing.T) {
 		if resp.StatusCode != 404 || !strings.Contains(body, "NOT_FOUND") {
 			t.Errorf("same-origin POST: %d %s", resp.StatusCode, body)
 		}
-		// Outside /api/v1 the check does not apply.
-		resp, _ = do(t, "POST", base+"/api/unsubscribe", map[string]string{"Origin": "https://mail.example"})
-		if resp.StatusCode != 404 {
-			t.Errorf("POST outside /api/v1: %d, want the route's own 404", resp.StatusCode)
+		// Outside /api/v1 the check does not apply: a mail client's one-click
+		// POST reaches the unsubscribe handler, which answers for its token.
+		resp, body = do(t, "POST", base+"/api/unsubscribe", map[string]string{"Origin": "https://mail.example"})
+		if resp.StatusCode != 400 || strings.TrimSpace(body) != "This unsubscribe link is not valid." {
+			t.Errorf("POST outside /api/v1: %d %q, want the unsubscribe handler's own 400", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("the API routes are registered and answer an anonymous caller", func(t *testing.T) {
+		resp, body := do(t, "GET", base+"/api/v1/competitions", nil)
+		if resp.StatusCode != 200 || !strings.HasPrefix(strings.TrimSpace(body), "[") || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("GET /competitions: %d %q %s", resp.StatusCode, resp.Header.Get("Cache-Control"), body)
+		}
+		resp, body = do(t, "GET", base+"/api/v1/categories", nil)
+		if resp.StatusCode != 401 || strings.TrimSpace(body) != `{"error":{"code":"UNAUTHORIZED","message":"You must be logged in to view categories"}}` {
+			t.Errorf("GET /categories: %d %s", resp.StatusCode, body)
+		}
+		resp, body = do(t, "GET", base+"/api/v1/competitions/abc", nil)
+		if resp.StatusCode != 400 || strings.TrimSpace(body) != `{"error":{"code":"VALIDATION_ERROR","message":"Invalid request parameters"}}` {
+			t.Errorf("GET /competitions/abc: %d %s", resp.StatusCode, body)
+		}
+	})
+
+	// E56 sits under /api/v1 but must work with no session at all: it is
+	// what the /unsubscribe page calls for a reader who clicked a link in
+	// their mail.
+	t.Run("E56 unsubscribe-preview works with no session", func(t *testing.T) {
+		token, err := notify.NewSigner(testJWTSecret).Sign(42, notify.MemberAdded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body := do(t, "GET", base+"/api/v1/unsubscribe-preview?t="+url.QueryEscape(token), nil)
+		if resp.StatusCode != 200 || strings.TrimSpace(body) != `{"type":"competition.member_added"}` {
+			t.Errorf("valid token: %d %s", resp.StatusCode, body)
+		}
+		resp, body = do(t, "GET", base+"/api/v1/unsubscribe-preview?t=nonsense", nil)
+		if resp.StatusCode != 400 || strings.TrimSpace(body) != `{"error":{"code":"VALIDATION_ERROR","message":"This unsubscribe link is not valid."}}` {
+			t.Errorf("bad token: %d %s", resp.StatusCode, body)
 		}
 	})
 

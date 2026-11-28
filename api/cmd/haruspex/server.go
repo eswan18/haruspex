@@ -16,9 +16,7 @@ const apiPrefix = "/api/v1/"
 // newHandler builds the whole HTTP surface: the registered routes, the
 // frontend behind them, and the middleware around both.
 func newHandler(d Deps, frontend *web.Handler) http.Handler {
-	if d.Auth == nil {
-		d.Auth = auth.NewFromPool(d.Config, d.Pool)
-	}
+	d.fill()
 	mux := http.NewServeMux()
 	Routes(mux, d)
 	return assemble(mux, d, frontend)
@@ -46,7 +44,9 @@ func assemble(mux *http.ServeMux, d Deps, frontend http.Handler) http.Handler {
 		routed.ServeHTTP(w, r)
 	})
 
-	return httpx.Chain(top, httpx.WithRequestID, httpx.LogRequests, httpx.Recover)
+	// reportPanics is innermost so it sees the panic first, reports it and
+	// lets it carry on to httpx.Recover, which writes the response.
+	return httpx.Chain(top, httpx.WithRequestID, httpx.LogRequests, httpx.Recover, reportPanics)
 }
 
 // router sends a request to the mux when a route matches, and otherwise

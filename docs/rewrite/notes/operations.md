@@ -1,0 +1,355 @@
+# Operations task (first slice): running note, and the pattern to copy
+
+## State (2026-11-28)
+
+DONE for this slice: E1–E13 (competitions, members) and E30 (categories),
+with store, ops, handlers, wiring, the type generator, and tests. From `api/`:
+`gofmt -l .` prints nothing, `go build ./...`, `go vet ./...` and
+`go test -count=1 ./...` pass (also `-race` for `ops`, `api`, `cmd`). The
+database tests RAN (Docker up): 350 passing tests and subtests in `ops`, `api` and `cmd`, 0 skipped.
+
+Everything below "The pattern" is binding for the two tasks that add the
+remaining domains. Copy it; do not invent a second way.
+
+---
+
+## The pattern
+
+### 1. Layers and what each may contain
+
+| Package | Contains | Never contains |
+|---|---|---|
+| `internal/store` | SQL. One file per table or view. Functions take `db.Querier`, return typed rows. | Who may do what. Messages. JSON tags. |
+| `internal/ops` | `Service` and one method per operation; the wire types; every rule and every message. | SQL text. `net/http`. |
+| `internal/api` | One handler per endpoint: parse path/query/body, call ONE `ops` method, return the result. | Rules, messages (except the three generic ones), SQL. |
+| `internal/ops/opstest` | The test harness (a real `Service` on `testdb`, `FakeNotifier`, a settable clock). | Anything production imports. |
+
+`ops` imports `store`, `db`, `rules`, `notify`. `api` imports `ops` and
+`httpx`. `store` imports `db` only. `ops` must not import `httpx` or `auth`
+(both import `ops`).
+
+### 2. `ops.Service`
+
+```go
+type Options struct {
+    Pool     *db.Pool          // app_user pool: row-level security applies
+    Notifier Notifier          // see below; nil tolerated by operations that do not notify
+    Now      func() time.Time  // default time.Now
+    Config   Config            // {AppBaseURL}; add fields as operations need them
+    Log      *slog.Logger      // default slog.Default()
+}
+func New(o Options) *Service
+func (s *Service) Wait()       // waits for notifications still running after an operation returned
+```
+
+Need another long-lived dependency (E44/E45 need `*notify.Preferences`,
+i.e. `notifier.Prefs`)? Add a field to `Options` and to `Service`, set it in
+`cmd/haruspex/routes.go` `Deps.fill`, and in `opstest.NewWithNotifier`.
+
+`ops.Notifier` is an interface listing the `*notify.Notifier` methods
+operations call (all five, so the fake does not change again):
+`MemberAdded`, `PropAdded` (no error: a failed mail never fails the
+operation), `ManualEmail`, `Announce`, `AnnouncementAudienceSize` (report).
+
+An operation is a method:
+
+```go
+func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, competitionID int64, in MemberAdd) (*CompetitionMember, error)
+```
+
+- First parameter `ctx`, second the `*Caller` (nil = anonymous; every method
+  on it is nil-safe), then path ids, then the body type.
+- Returns the wire type (or a slice, never nil: `[]`), or just `error` where
+  the old operation returned nothing (the endpoint is then 204).
+- Every refusal is an `*ops.Error` built with `Unauthorized` / `NotFound` /
+  `Validation` / `Database` and the EXACT old message. Never invent a
+  message; never pass a driver error's text to the client.
+- The doc comment names the endpoint and the old function, and says "TRAP"
+  for every quirk reproduced on purpose.
+
+### 3. Transactions, row-level security, errors
+
+```go
+err := s.withRLS(ctx, caller, func(tx pgx.Tx) error { ... })   // ONE transaction, as the caller (or nobody)
+if err != nil { return s.failure(ctx, operation, "Failed to …", err) }
+```
+
+- `withRLS` is `pool.WithRLS(ctx, db.User(callerID) | db.Nobody, fn)`.
+  Anonymous callers run as nobody; that is the old `withRLS(undefined)`.
+- **One transaction per operation.** Exceptions must be deliberate and said
+  in the doc comment. Here: `DeleteCompetition` uses two (count, then
+  delete), because the old code did. `ListCategories` uses none: it queries
+  the bare pool (`store.ListCategories(ctx, s.pool)`), as the old code used
+  the bare `db` handle for tables with no row-level security (`users`,
+  `categories`, `feature_flags`).
+- **A refusal inside `fn` is returned as the error**, which rolls the
+  transaction back. That is the old `withRLSAction`. Checks the old code made
+  inside the transaction are made inside `fn`, in the same order.
+- **`s.failure(ctx, operation, message, err)`** is the old `catch` block: an
+  `*ops.Error` passes through; anything else is logged with the operation's
+  name and becomes `Database(message)` with the cause attached (the cause is
+  for logs only). So "a refused INSERT becomes DATABASE_ERROR"
+  (operations.md §1 item 14) needs no code: the row-level-security `WITH
+  CHECK` failure, the CHECK, the trigger and the foreign key are all just
+  errors from `fn`.
+- **Where the old code gave one database refusal its own message**
+  (`createProp`'s "A proposition with this text already exists",
+  `updateUser`'s duplicate email, `updatePropOptions`' constraint name), test
+  for it before `failure`: `if db.IsUniqueViolation(err) { return
+  Validation("…") }` or `db.AsViolation(err)` for the constraint name. The
+  old substring match on "duplicate" is a unique violation. None of E1–E13
+  has such a case.
+- **Silent no-ops** (item 13): `store` writes return the row count. An
+  operation the old code made check it turns zero into `NotFound`; one the
+  old code did not check ignores the count and returns success. Decide per
+  operation from operations.md, never "fix" it. (`UpdateMemberRole` ignores
+  it, as before.)
+- **Go checks vs database checks**: reproduce the old split exactly. If the
+  old code checked `is_admin` in JavaScript, check `caller.IsAdmin()` in Go
+  before the query; if it relied on a policy, do not add a Go check.
+
+### 4. Side effects after the commit
+
+```go
+s.after(ctx, "competition.member_added", func(ctx context.Context) { s.notifier.MemberAdded(ctx, notice) })
+```
+
+`after` runs it in a goroutine with a context that outlives the request, and
+recovers a panic. Call it only after `withRLS` returned nil. Tests call
+`svc.Wait()` before asserting. There is no `revalidatePath`: API.md lists
+what the frontend invalidates.
+
+### 5. The view (`rls` / `member`)
+
+`ops/views.go`: `visibility(caller) store.Visibility`. It is the ONE place
+`caller.EffectiveView()` is read. A read that has a view (API.md §1.5: E1,
+E14, E15, and E27's read-before-write) passes `visibility(caller)` to its
+store function, which adds the narrowing `WHERE`. Reads without a view pass
+`store.Visibility{}`. `store.ListCompetitions` shows the SQL shape for
+competitions; `v_props` must add, under `vis.MemberView`:
+personal props only where `user_id = vis.UserID`, and competition props only
+where the competition is public or `vis.UserID` has a membership row
+(`memberVisible` in `lib/core/props.ts`). A nil `UserID` (anonymous) matches
+no membership and no owner.
+
+### 6. Types (`ops/types_<domain>.go`)
+
+- One file per domain. Go type name = the API.md §3 name = the TypeScript
+  name (`CompetitionCreate`, not `CreateCompetitionInput`).
+- `json` tags are the API.md member names. Responses: every member always
+  present, so no `omitempty`; nullable = pointer; `time.Time` for datetimes.
+- Each file registers its types: `func init() { registerTypes("3.3
+  Competitions and members", Competition{}, …) }` (the section string must
+  start with the API.md section number; output is ordered by it). Enums are
+  string types with `Values() []string`. A different TS name:
+  `registerTypeAs`.
+- Row → wire: a small `xFromRow(store.X) X` function at the bottom of the
+  types file.
+- **Timestamps**: `store` scan helpers convert every `time.Time` to UTC
+  (pgx returns the session zone), so `encoding/json` writes
+  `2026-11-27T12:34:56.789Z`. Do this in every scan function.
+- **Numbers** (API.md §1.9): cast in SQL (`AVG(x)::float8`, `count(*)` scans
+  into `int64`; for `numeric` columns select `col::float8` and scan
+  `*float64`). A numeric string in a response is a bug.
+- **Request members, one rule read by both the handler and the generator:**
+  `omitempty` in the json tag means "may be absent". No `omitempty` =
+  required.
+- **Absent vs null**: `ops.Optional[T]` (`Set`, `Null`, `Value`; helpers
+  `Some`, `Null`, `Ptr()`), ONLY where API.md §1.8 says absent and null
+  differ (PATCH bodies, E4's dates, E27 `notes`). Everywhere else an optional
+  nullable member is `*T` with `omitempty`. `httpx.DecodeJSONMembers` is not
+  used for this; do not mix the two approaches. `Optional.column()` converts
+  to `store.Column[T]` for partial INSERT/UPDATE. Tag an Optional whose type
+  does not include null (`name` in a PATCH) `ts:"nonnull"`.
+  E27 `voided` ("absent = false, null is an error with its own message") is
+  an `Optional[bool]` checked in the operation; tag it so the handler lets
+  null through (leave `ts:"nonnull"` off).
+- The endpoints where the old code inspected raw keys (E17 `kind`, E22, E34)
+  still need the member names: for those the handler may call
+  `httpx.DecodeJSONMembers` itself and pass `Members` to the operation. That
+  is the only sanctioned use.
+
+### 7. Handlers (`api/<domain>.go`)
+
+```go
+func registerCompetitions(mux *http.ServeMux, h *Handlers) {
+    route(mux, "GET", "/competitions/{competition_id}", h.getCompetition)
+}
+func (h *Handlers) getCompetition(_ http.ResponseWriter, r *http.Request, caller *ops.Caller) (any, error) {
+    id, err := pathID(r, "competition_id")
+    if err != nil { return nil, err }
+    return h.svc.GetCompetition(r.Context(), caller, id)
+}
+```
+
+Add `register<Domain>(mux, h)` to `api.Register`. `route` does the rest:
+
+- gets the caller from `httpx.CallerFrom`;
+- result → 200 with the value as the whole body; `noContent` → 204; error →
+  `httpx.WriteError` (401 without a caller, 403 with one, for UNAUTHORIZED);
+  a nil slice is written `[]`;
+- re-checks a bearer caller's scope (GET/HEAD: `haruspex:read`; anything
+  else: `haruspex:write`). The real gate is `auth.Service.Middleware`, which
+  already refused the request with the `WWW-Authenticate` challenge; this is
+  a backstop with the same status, code and message.
+- `pathID`: a path id must match `^-?[0-9]+$` and fit int4, else 400
+  VALIDATION_ERROR "Invalid request parameters".
+- `decodeBody(w, r, &in)`: `httpx`'s rules (one JSON object, 1 MiB, wrong
+  type → 400 "Invalid request body"), plus: a required member missing → the
+  same 400; `null` for a member whose type does not include null → the same
+  400. Top-level members only.
+- Scalars are wrapped (`ops.CountResponse`, `ops.RoleResponse`; add
+  `IdResponse`, `EnabledResponse`, `PropCreated` to `types_shared.go`).
+- Query parameters: write `queryInt`/`queryBool` helpers in `api.go` beside
+  `pathID` when the first endpoint needs them (none of E1–E13 has any);
+  wrong type or missing-required → 400 "Invalid request parameters"; unknown
+  `sort`/`order` → 400 "Unknown sort key", from an allow-list in `store`
+  (see `store.CompetitionOrder`).
+- E18, E21, E22 anonymous → 401 "You've been signed out. Sign in again to
+  send this." (API.md §4 preamble); put that check in the operation.
+
+### 8. Tests
+
+- `ops` tests are in package `ops_test`, one file per domain, on
+  `opstest.New(t)` (fresh database per top-level test; subtests share it).
+  Seed and assert through `env.DB.Owner`; the service runs on `env.DB.App`.
+- Port every old test under its old name as `t.Run("<old name>", …)`,
+  "SURPRISE" ones character for character.
+- A SURPRISE about a request member the typed input cannot carry
+  (`created_by_user_id`, `is_private` in an update) is ported in the `api`
+  test file, where a body can send it; leave a comment in the `ops` test
+  saying where it went.
+- One caller-matrix table test per operations.md §4.x table
+  (`matrix_test.go`): a row per operation, a cell per caller kind, each cell
+  the exact `CODE: message` or `ok[:detail]`, a fresh fixture per cell.
+- `api` tests (package `api_test`, `helpers_test.go`): one success and the
+  main refusals per endpoint; `wantMembers` pins the exact JSON member set,
+  `wantError` the exact envelope, `wantUTC` the timestamp form. Callers are
+  injected with `httpx.WithCaller`; `bearer_test.go` has the real gate
+  (`newGate`: cross-site check + `auth` middleware + a stand-in key server)
+  for anything that must be seen through it.
+- Notifications: `env.Notifier` (`*opstest.FakeNotifier`) records calls and
+  can panic or fail; `opstest.RealNotifier(d)` gives the production notifier
+  with a `notify.Recording` publisher when the event itself is under test.
+
+### Worked example: E11 `POST /competitions/{competition_id}/members`
+
+1. **store** (`competition_members.go`, `users.go`, `competitions.go`):
+   `MemberRole`, `GetActiveUserContact`, `InsertCompetitionMember`,
+   `GetCompetition`. Plain SQL, no decisions.
+2. **types** (`types_competitions.go`): `MemberAdd{UserID int64
+   "user_id"; Role CompetitionRole "role"}` (both required: no `omitempty`),
+   `CompetitionMember`, registered; `competitionMemberFromRow`.
+3. **ops** (`competition_members.go`, `AddCompetitionMember`): anonymous →
+   `Unauthorized("You must be logged in")`. Then in ONE `withRLS`: non-admin
+   → read own role → `Unauthorized("Only competition admins can add
+   members")`; load the active target → `NotFound("No active user found with
+   that ID")`; already a member → `Validation("User is already a member of
+   this competition")`; insert; read the competition. Any other error →
+   `failure(…, "Failed to add member", err)`: that single line is what makes
+   a public competition (trigger), an unknown competition (foreign key) and a
+   bad role (CHECK) all come back as the old generic DATABASE_ERROR. After
+   the commit, if the competition is private: `s.after(…
+   s.notifier.MemberAdded(ctx, notice))`.
+4. **api** (`competition_members.go`): `pathID`, `decodeBody`, call, return
+   the row (200).
+5. **tests**: `ops/competition_members_test.go` ports the two "against the
+   database" tests with the real notifier, the refusals block, and adds the
+   fake-notifier cases; `matrix_test.go` has its two rows;
+   `api/competition_members_test.go` `TestE11AddMember` checks statuses in
+   check order, the body errors, the member names, and that the add survives
+   a notifier that panics.
+
+---
+
+## Status table
+
+| # | Endpoint | `ops.Service` method | `store` functions | Tests (ops / api) | Status |
+|---|---|---|---|---|---|
+| E1 | GET /competitions | `ListCompetitions` | `ListCompetitions`, `MembershipsOfUser` | `competitions_test.go` TestGetCompetitions, matrix / `TestE1ListCompetitions`, `bearer_test.go` | done |
+| E2 | GET /competitions/writable | `ListWritableCompetitions` | same | TestGetWritableCompetitions, matrix / `TestE2…` | done |
+| E3 | GET /competitions/{id} | `GetCompetition` | `GetCompetition` | TestGetCompetitionById, matrix / `TestE3…` | done |
+| E4 | POST /competitions | `CreateCompetition` | `InsertCompetition`, `InsertCompetitionMember` | TestCreateCompetition, matrix / `TestE4…` | done |
+| E5 | PATCH /competitions/{id} | `UpdateCompetition` | `MemberRole`, `GetCompetition`, `UpdateCompetition` | TestUpdateCompetition, matrix / `TestE5…` | done |
+| E6 | DELETE /competitions/{id} | `DeleteCompetition` | `CountPropsInCompetition` (`props.go`), `DeleteCompetition` | TestDeleteCompetition, matrix / `TestE6…` | done |
+| E7 | GET …/members | `ListCompetitionMembers` | `ListCompetitionMembers` (`v_competition_members.go`) | `competition_members_test.go` TestGetCompetitionMembers, matrix / `TestE7…` | done |
+| E8 | GET …/role | `GetCurrentUserRole` | `MemberRole` | TestGetCurrentUserRole, matrix / `TestE8…` | done |
+| E9 | GET …/member-count | `GetMemberCount` | `CountCompetitionMembers` | TestGetMemberCount, matrix / `TestE9…` | done |
+| E10 | GET …/eligible-members | `ListEligibleMembers` | `MemberRole`, `ListUsersNotInCompetition` (`users.go`) | TestGetEligibleMembers, matrix / `TestE10…` | done |
+| E11 | POST …/members | `AddCompetitionMember` | `MemberRole`, `GetActiveUserContact`, `InsertCompetitionMember`, `GetCompetition` | TestAddCompetitionMember*, matrix / `TestE11…` | done |
+| E12 | DELETE …/members/{user_id} | `RemoveCompetitionMember` | `MemberRole`, `CountCompetitionAdmins`, `DeleteCompetitionMember` | TestRemoveCompetitionMember, matrix / `TestE12…` | done |
+| E13 | PATCH …/members/{user_id} | `UpdateMemberRole` | `MemberRole`, `CountCompetitionAdmins`, `UpdateCompetitionMemberRole` | TestUpdateMemberRole, matrix / `TestE13…` | done |
+| E30 | GET /categories | `ListCategories` | `ListCategories` (bare pool) | `categories_test.go` / `TestE30…` | done |
+| E14–E29, E31–E50 | | | | | not started (later tasks) |
+
+## Wiring (`cmd/haruspex`)
+
+- `routes.go`: `Deps` gained `Publisher`, `Notifier`, `Ops`; `Deps.fill()`
+  builds whatever is nil (no network or database call). `Routes` registers
+  `notify`'s two handlers and `api.Register(mux, d.Ops)`.
+- `main.go`: builds the Pub/Sub publisher itself so it can, after the server
+  stops, `Ops.Wait()` then `publisher.Close()`; initialises Sentry.
+- `sentry.go`: `initSentry` (only with `SENTRY_DSN` set and `SENTRY_ENABLED`
+  not `false`), `sentryEnvironment` (port of `lib/sentry-utils.ts`, same
+  vectors), `var release` for `-ldflags "-X main.release=<sha>"`, and
+  `reportPanics`. `httpx.Recover` has no hook, so `reportPanics` is a
+  separate middleware placed inside it: it reports the panic (request
+  stripped of body, query, cookies, Authorization) and re-panics for
+  `httpx.Recover` to answer. Not reported to Sentry: 5xx responses that are
+  not panics. No traces are sent.
+- E56 needs no exemption: the session middleware never refuses a request
+  without a session. `server_test.go` checks it with no cookie.
+- MCP is still to be registered: `mcp.Register(mux, d.Config, d.Ops, d.Auth)`.
+
+## Type generator (`cmd/gentypes`)
+
+`go run ./cmd/gentypes [-o file | -check file]` from `api/`. Reads
+`ops.WireTypes()`. Rules are on `render` in `gen.go`. It has NOT overwritten
+`web/src/api/types.gen.ts`; the comparison is in `types-diff.md`.
+
+## Deviations from the old behaviour (for DECISIONS.md)
+
+1. **A required body member that is missing is 400 "Invalid request body"**
+   (old: reached the database as NULL/undefined → that endpoint's
+   DATABASE_ERROR, e.g. "Failed to add member" for a missing `role`).
+2. **`null` for a member whose type does not include null is 400 "Invalid
+   request body"** (old: NULL reached the database → DATABASE_ERROR; e.g.
+   `{"name": null}` on E4/E5). Calling `ops` directly with `ops.Null` still
+   reaches the database and gets the old DATABASE_ERROR.
+3. **A path id outside the int4 range is 400 "Invalid request parameters"**
+   (old: Postgres "out of range" → DATABASE_ERROR).
+4. **The member-added notification reads the preference after the commit**
+   (in `notify`, already recorded there): a failed preference read no longer
+   fails the add.
+5. The old "explicit `undefined` date means unchanged" (updateCompetition)
+   cannot be expressed in JSON; absent means unchanged.
+6. Operation log lines: one error line per failure with `operation` and the
+   cause; the old debug/info lines with durations are not reproduced (the
+   request log has the duration).
+
+## Quirks reproduced on purpose
+
+S1–S7 (all seven SURPRISE tests of this area, same names); non-admin gets
+UNAUTHORIZED not NOT_FOUND for a missing or public competition on update;
+empty PATCH body (or only `is_private`) → DATABASE_ERROR "Failed to update
+competition"; date validation skipped when any of the three is null, so the
+CHECK constraints answer; an absent date on create is left out of the INSERT
+and `forecasts_open_date` defaults to the epoch; delete is two transactions
+and site-admin only; site admin may add members and list eligible ones but
+not remove or change roles; the last-admin guard covers self-removal only;
+roles are not validated (CHECK → DATABASE_ERROR); roster emails nulled in
+application code; counts and rosters are empty, not errors, for callers who
+cannot see them; `updated_at` on a role change comes from the application
+clock, and `UpdateCompetition` does not touch `updated_at`; a duplicate
+competition name (`name_unique`) is the generic DATABASE_ERROR; unordered
+lists stay unordered.
+
+## For API.md (the old code and this implementation agree; the contract is silent or loose)
+
+- §1.4: say what a missing required member and a `null` for a non-nullable
+  member answer (deviations 1 and 2).
+- §1.1 / §1.4: "not a base-10 integer" should add "or outside the int4
+  range" (deviation 3).
+- E4, E5: the DATABASE_ERROR list should include a duplicate name
+  (`competitions.name` is unique).
+- No line of API.md §4.1, §4.2 or §4.7 was found to contradict the old code.
