@@ -16,7 +16,7 @@ over memory. Agents do not commit; the coordinator commits after each report.
 | 2a | Auth: token validation, session middleware, refresh, OAuth routes, impersonation, me/logout | `api/internal/auth` | after 1a |
 | 2b-2f | Operations + handlers by domain (competitions/members; props/options/forecasts/resolutions; users/admin/stats/scores; suggested props/flags/prefs/categories; notify + announcements/email + unsubscribe) | `api/internal/{store,ops,api,notify}` (one file set per domain) | after 1a, 1c |
 | 2g | MCP server | `api/internal/mcp` | after 2b-2f |
-| 3a | Frontend scaffold: Vite, CSS and design system, router, client, auth, shell | `web/` | RUNNING (dispatched 10:2x) |
+| 3a | Frontend scaffold: Vite, CSS and design system, router, client, auth, shell | `web/` | DONE: 205 tests; pattern in `notes/frontend-scaffold.md` |
 | 3b-3e | Frontend pages by area | `web/src/...` | after 3a |
 | 4a | Type generation Go -> TS, and its CI check | `api/cmd/gentypes`, `web/src/api/types.gen.ts` | after 2b-2f |
 | 4b | Dockerfile, k8s, Cloud Build, preview config | root | after 2, 3 |
@@ -46,3 +46,9 @@ over memory. Agents do not commit; the coordinator commits after each report.
   Open point from the foundation: bearer requests must be made exempt from
   the cross-site check (decision 16) via `CrossSite.Exempt`; the server needs
   a bind-address setting for the e2e harness.
+- 2026-11-28 ~11:00: frontend scaffold DONE and committed. Docker still not
+  answering; the owner has been asked to restart OrbStack. Dispatched 3a2,
+  the frontend data layer (all types, hooks, mocks for E1-E56; `web/src/api`,
+  `web/src/mocks`), on the cheaper model. Next Docker-free work after it:
+  frontend pages by area. Sentry in the browser, Storybook and the bug
+  reporter are still seams.

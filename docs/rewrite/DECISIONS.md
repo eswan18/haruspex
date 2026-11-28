@@ -163,3 +163,26 @@ Collected from the inventories; each has a file and line there.
     (`https://bücher.example/`) is refused with the usual message, where the
     old code accepted it. Supporting it needs one extra library call in the
     operation; not done yet. *Cost:* none unless you link to such a host.
+
+## Decisions made while scaffolding the frontend
+
+23. **The login redirect is encoded once.** The old double encoding was an
+    artefact of Next's middleware.
+
+24. **A signed-out reader who submits a form sees "You've been signed out.
+    Sign in again to send this."** and stays on the page with their input,
+    whichever endpoint refused. Same words as before.
+
+25. **An unknown URL sends a signed-out visitor to the login page** and shows
+    a signed-in one the 404 sheet, as the old proxy did.
+
+26. **The environment banner appears a moment after first paint,** once the
+    browser has asked the server which environment this is. One image serves
+    every environment, so it cannot be built in.
+
+27. **Dates arrive as text and are turned into dates in one place,** the API
+    client, by member name. Components keep receiving real dates, as they did.
+
+28. **Not yet wired, and the UI currently overstates it:** the two error
+    sheets say "The failure has been reported." Browser Sentry and the bug
+    report button are stubbed until that task is done.
