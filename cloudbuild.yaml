@@ -10,14 +10,27 @@ availableSecrets:
   secretManager:
     - versionName: projects/ethans-services/secrets/forecasting_sentry_auth_token/versions/latest
       env: 'SENTRY_AUTH_TOKEN'
-    # Pins server action IDs across builds; see the Dockerfile.
-    - versionName: projects/ethans-services/secrets/haruspex_server_actions_encryption_key/versions/latest
-      env: 'NEXT_SERVER_ACTIONS_ENCRYPTION_KEY'
+    # The Next app also read haruspex_server_actions_encryption_key here, to pin
+    # server action IDs across builds. The Go server has no server actions, so
+    # this build no longer asks for it. The Secret Manager secret itself (and
+    # its declaration and IAM grant in infra/__main__.py) can be deleted once
+    # the cutover is done and rolling back to a Next image is off the table;
+    # an old image already built does not need it at run time.
 
 steps:
-  # Single environment-agnostic image, consumed by both staging and prod.
-  # The IDP URL that used to differ per env is read at runtime from the K8s
-  # configmap (IDP_PUBLIC_URL), so there's no build-time difference between envs.
+  # Single environment-agnostic image, consumed by both staging and prod: the
+  # Go server, the Vite-built frontend it serves, and the migration runner.
+  # Everything that differs per environment is read at run time from the K8s
+  # configmaps, so there is no build-time difference between envs.
+  #
+  # Build args (see the head of the Dockerfile):
+  #   SENTRY_RELEASE     the short SHA, equal to the image tag. Stamped into
+  #                      the Go binary and the browser bundle.
+  #   SENTRY_AUTH_TOKEN  turns on source maps and their upload in the frontend
+  #                      build; SENTRY_ORG / SENTRY_PROJECT say where to.
+  #   SENTRY_VERBOSE     makes that upload log what it did.
+  # The browser's DSN (VITE_SENTRY_DSN) is the Dockerfile's default.
+  #
   # BuildKit layer cache persists to a `buildcache` tag (mode=max) since Cloud
   # Build workers are ephemeral and would otherwise start cold every time.
   - name: gcr.io/cloud-builders/docker
@@ -34,8 +47,7 @@ steps:
           --build-arg SENTRY_AUTH_TOKEN=$$SENTRY_AUTH_TOKEN \
           --build-arg SENTRY_RELEASE=${SHORT_SHA} \
           --build-arg SENTRY_VERBOSE=1 \
-          --build-arg NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=$$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY \
           -t ${_IMAGE}:${SHORT_SHA} \
           --push \
           .
-    secretEnv: ['SENTRY_AUTH_TOKEN', 'NEXT_SERVER_ACTIONS_ENCRYPTION_KEY']
+    secretEnv: ['SENTRY_AUTH_TOKEN']
