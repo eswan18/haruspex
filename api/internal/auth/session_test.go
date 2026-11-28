@@ -265,6 +265,18 @@ func TestImpersonationResolution(t *testing.T) {
 		}
 	})
 
+	t.Run("a target who has since become an admin is not impersonated", func(t *testing.T) {
+		a, adminUser, target, token := setup(t)
+		cookie := impersonateToken(t, testJWTSecret, target.ID, adminUser.ID, a.clock.Now())
+		// The cookie was issued while the target was an ordinary user.
+		a.users.Update(target.ID, func(u *ops.User) { u.IsAdmin = true })
+		body := a.echo(withCookie("token", token), withCookie("impersonate", cookie))
+		wantUser(t, body, adminUser.ID)
+		if body["impersonated"] != false {
+			t.Fatalf("caller = %v", body)
+		}
+	})
+
 	ignored := []struct {
 		name   string
 		cookie func(a *app, adminUser, target ops.User) string

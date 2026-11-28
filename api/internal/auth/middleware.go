@@ -153,7 +153,7 @@ func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Cal
 	if tokenNearExpiry(token, s.now(), refreshBuffer) {
 		refreshToken := cookieValue(r, cookieRefreshToken)
 		if refreshToken != "" && !hasCookie(r, cookieBackoff) {
-			result, ok := s.refresher.refresh(ctx, refreshToken)
+			result, ok := s.refresher.refreshFor(ctx, refreshToken, token)
 			switch {
 			case !ok:
 				// The request went away while waiting. Change nothing.

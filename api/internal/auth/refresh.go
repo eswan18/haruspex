@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -33,11 +34,13 @@ type refreshResult struct {
 // the browser had the new cookies: they get the same result, not a second
 // call that identity would read as theft and answer by revoking the sign-in.
 const (
-	// refreshMemory covers a page's burst of requests comfortably. It is
-	// also how long this process will hand the new tokens to anyone who
-	// presents the old refresh token, which identity itself would have
-	// refused; the window is kept short for that reason.
-	refreshMemory = 60 * time.Second
+	// refreshMemory covers the requests a page sent before the browser had
+	// the new cookies, and little more. While it lasts, this process answers
+	// a spent refresh token that identity itself would have refused, so it
+	// is short, and it only answers a request that also presents the same
+	// access token as the request that started the refresh (see refreshFor):
+	// a refresh token on its own gets nothing from the memory.
+	refreshMemory = 10 * time.Second
 	// refreshFailureMemory is the process-side twin of the 30 s
 	// refresh_backoff cookie: after a failure that says nothing about the
 	// session (which may have been a timeout on a refresh that identity did
@@ -77,8 +80,19 @@ func newRefresher(call func(context.Context, string) (tokenResponse, error), now
 // false when ctx ended before a result was available; the caller then
 // changes nothing.
 func (r *refresher) refresh(ctx context.Context, refreshToken string) (result refreshResult, ok bool) {
-	// The map is keyed by a digest so that it never holds refresh tokens.
-	key := sha256.Sum256([]byte(refreshToken))
+	return r.refreshFor(ctx, refreshToken, "")
+}
+
+// refreshFor is refresh for a request that also presented accessToken, the
+// expiring session cookie. A result is shared only between requests that
+// present the same pair, which is what one browser's burst of requests
+// looks like. Someone holding only a stolen refresh token cannot collect the
+// new tokens from the memory; they start their own call, and identity
+// answers a spent token as it always has.
+func (r *refresher) refreshFor(ctx context.Context, refreshToken, accessToken string) (result refreshResult, ok bool) {
+	// The map is keyed by a digest so that it never holds either token. The
+	// length prefix keeps two different pairs from running together.
+	key := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%s", len(refreshToken), refreshToken, accessToken)))
 
 	r.mu.Lock()
 	now := r.now()

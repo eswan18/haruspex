@@ -215,14 +215,16 @@ Collected from the inventories; each has a file and line there.
     The old check accepted whatever the key allowed, and a token with no
     expiry never expired.
 
-34. **YOURS TO CONFIRM. Parallel token refreshes are collapsed, and the
-    result is remembered for 60 seconds.** identity's refresh tokens are
-    single-use, and spending one twice revokes the whole sign-in; the old
-    app could do that under parallel requests. Now one refresh happens per
-    process, and late requests still carrying the spent token get the same
-    new cookies. *Cost:* for those 60 seconds, this process will hand the
-    new tokens to anyone presenting the old refresh token. Two replicas can
-    still race each other, as before.
+34. **Parallel token refreshes are collapsed, and the result is remembered
+    for 10 seconds.** identity's refresh tokens are single-use, and spending
+    one twice revokes the whole sign-in; the old app could do that under
+    parallel requests. Now one refresh happens per process, and a late
+    request from the same browser gets the same new cookies. A review
+    pointed out that remembering the result also meant answering anyone who
+    presented the spent refresh token, so the memory was cut from 60 seconds
+    to 10 and is shared only with a request that also presents the same
+    expiring access-token cookie. Two replicas can still race each other, as
+    before.
 
 35. **The server never redirects a request to the login page.** The API
     answers 401 and the frontend redirects. A token with under a minute left
@@ -233,6 +235,9 @@ Collected from the inventories; each has a file and line there.
     user's profile before refusing them (issue 253); the temporary sign-in
     cookies are cleared only on success; stopping impersonation has no
     authorization check; a bad impersonation cookie is ignored, not cleared.
+    One of these was NOT reproduced after a review: a user who becomes an
+    admin while an impersonation cookie for them is still valid is no longer
+    impersonated.
 
 37. **Code exchange and userinfo calls now time out after 15 seconds.** The
     old ones had no timeout.

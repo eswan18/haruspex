@@ -568,6 +568,32 @@ func TestRefresherDirectly(t *testing.T) {
 		}
 	})
 
+	t.Run("a remembered result is not shared with a request presenting a different access token", func(t *testing.T) {
+		var calls atomic.Int32
+		r := newRefresher(func(context.Context, string) (tokenResponse, error) {
+			calls.Add(1)
+			return tokenResponse{}, nil
+		}, time.Now)
+		// One browser's burst: same refresh token, same expiring cookie.
+		r.refreshFor(context.Background(), "rt", "access-a")
+		r.refreshFor(context.Background(), "rt", "access-a")
+		if calls.Load() != 1 {
+			t.Fatalf("same pair: calls = %d, want 1", calls.Load())
+		}
+		// Someone with the refresh token but not that cookie starts their own
+		// call, which identity then judges; they get nothing from the memory.
+		r.refreshFor(context.Background(), "rt", "access-b")
+		r.refreshFor(context.Background(), "rt", "")
+		if calls.Load() != 3 {
+			t.Fatalf("different access tokens: calls = %d, want 3", calls.Load())
+		}
+		// And a pair is not confused with another whose parts join the same way.
+		r.refreshFor(context.Background(), "r", "taccess-a")
+		if calls.Load() != 4 {
+			t.Fatalf("boundary: calls = %d, want 4", calls.Load())
+		}
+	})
+
 	t.Run("classifies the three outcomes", func(t *testing.T) {
 		for want, err := range map[refreshOutcome]error{
 			refreshSucceeded: nil,

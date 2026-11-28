@@ -70,7 +70,11 @@ func (s *Service) ResolveSession(ctx context.Context, subject, impersonateCookie
 			"error", err, "adminId", real.ID, "impersonatedUserId", imp.UserID)
 		return out, nil
 	}
-	if target == nil || target.Deactivated() {
+	// An admin is never a valid target. Starting an impersonation already
+	// refuses one, but the cookie lasts an hour and the target may have been
+	// made an admin since; acting as them would then carry their powers and
+	// not only their view.
+	if target == nil || target.Deactivated() || target.IsAdmin {
 		return out, nil
 	}
 	slog.DebugContext(ctx, "Admin impersonating user", "adminId", real.ID, "impersonatedUserId", target.ID)
