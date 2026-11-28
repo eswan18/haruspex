@@ -52,3 +52,8 @@ over memory. Agents do not commit; the coordinator commits after each report.
   `web/src/mocks`), on the cheaper model. Next Docker-free work after it:
   frontend pages by area. Sentry in the browser, Storybook and the bug
   reporter are still seams.
+- 2026-11-28 ~11:30: data layer (3a2) DONE and committed: 74 types, hooks
+  for E1-E56, mocks, 329 tests. Dispatched 3b, reader-core pages (routes 1,
+  6, 7, 8, 11, 12, 13, 15), on the cheaper model; note file
+  `notes/frontend-pages-reader.md`. Remaining page batches: 3c = routes 3, 4,
+  5, 9, 10, 14, 16, 17-21; 3d = admin, routes 22-31. Docker still down.
