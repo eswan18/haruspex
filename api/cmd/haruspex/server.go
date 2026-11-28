@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eswan18/haruspex/api/internal/auth"
 	"github.com/eswan18/haruspex/api/internal/httpx"
 	"github.com/eswan18/haruspex/api/internal/web"
 )
@@ -15,12 +16,19 @@ const apiPrefix = "/api/v1/"
 // newHandler builds the whole HTTP surface: the registered routes, the
 // frontend behind them, and the middleware around both.
 func newHandler(d Deps, frontend *web.Handler) http.Handler {
+	if d.Auth == nil {
+		d.Auth = auth.NewFromPool(d.Config, d.Pool)
+	}
 	mux := http.NewServeMux()
 	Routes(mux, d)
 	mux.Handle("/", frontend)
 
-	crossSite := httpx.CrossSite{AllowedOrigin: d.Config.AppBaseURL}
-	guarded := crossSite.Middleware(mux)
+	// A request with an Authorization header has its cookies ignored by the
+	// session middleware, so it cannot be a forged cross-site request and
+	// is let off the same-origin half of the check. Both sides use the one
+	// test, auth.HasAuthorization.
+	crossSite := httpx.CrossSite{AllowedOrigin: d.Config.AppBaseURL, Exempt: auth.HasAuthorization}
+	guarded := crossSite.Middleware(d.Auth.Middleware(mux))
 	routed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Applied here, by path, so no route under /api/v1/ can be
 		// registered without it. /api/unsubscribe (a mail client's

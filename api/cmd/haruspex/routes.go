@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 
+	"github.com/eswan18/haruspex/api/internal/auth"
 	"github.com/eswan18/haruspex/api/internal/config"
 	"github.com/eswan18/haruspex/api/internal/db"
 )
@@ -14,6 +15,9 @@ type Deps struct {
 	Config config.Config
 	// Pool connects as app_user. Row-level security applies to it.
 	Pool *db.Pool
+	// Auth is sign-in and sessions. newHandler builds it from Config and
+	// Pool when it is nil; tests may supply one with a fake user store.
+	Auth *auth.Service
 }
 
 // Routes registers every route on mux. This is the one place the packages
@@ -29,9 +33,9 @@ type Deps struct {
 func Routes(mux *http.ServeMux, d Deps) {
 	registerHealth(mux)
 
+	d.Auth.Register(mux)
+
 	// One line per package, for example:
-	//   auth.Register(mux, d.Config, d.Pool)
 	//   api.Register(mux, d.Config, d.Pool)
-	//   mcp.Register(mux, d.Config, d.Pool)
-	_ = d
+	//   mcp.Register(mux, d.Config, d.Pool, d.Auth)
 }
