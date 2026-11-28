@@ -179,3 +179,19 @@ over memory. Agents do not commit; the coordinator commits after each report.
   write flow; NEW: a mock-truth check (start the real server on testdb, make
   each request the frontend hooks make, compare response shape with
   `web/src/mocks` builders). Build these into phases 4c/4d.
+- 2d-rest DONE and committed (1575c66): E31-E50; ALL 50 operation
+  endpoints and all 74 wire types exist; whole module green.
+- Bearer member view extended to competitions/members and committed
+  (a8d6543); API.md updated to the code.
+- MCP DONE and committed; its agent was resumed once more to wire the
+  `list_suggested_props` adapter into `routes.go` itself.
+- Running, both on Opus: (i) generated types replace
+  `web/src/api/types.gen.ts`, generator quoting bug, `-check`, a
+  wire-shape test (`notes/types.md`); (ii) smoke suite on the new stack,
+  extended to every write flow, `HOST` setting, stale-bundle reload
+  (`notes/smoke.md`; findings go there as `test.fixme`).
+- Left: mock-truth check; a permanent home (`db/`) for migrations, runner
+  and the test helpers the smoke harness imports; delete the Next app; CI;
+  factory guard/tiers/prompts; README + CLAUDE.md; review pass (incl. the
+  ten resolve tests ported from names, and the E33 self-deactivation
+  answer in the last slice's deviation 2).
