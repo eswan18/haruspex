@@ -1,0 +1,107 @@
+// Command haruspex is the whole backend: the JSON API, MCP, sign-in and the
+// built frontend, in one process on one origin.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/eswan18/haruspex/api/internal/config"
+	"github.com/eswan18/haruspex/api/internal/db"
+	"github.com/eswan18/haruspex/api/internal/httpx"
+	"github.com/eswan18/haruspex/api/internal/schema"
+	"github.com/eswan18/haruspex/api/internal/web"
+)
+
+// Timeouts. The schema check must not hang a pod in a state the probes
+// cannot see; shutdown must finish inside Kubernetes' 30 s grace period.
+const (
+	schemaCheckTimeout = 30 * time.Second
+	shutdownTimeout    = 20 * time.Second
+	readHeaderTimeout  = 10 * time.Second
+)
+
+func main() {
+	if err := run(); err != nil {
+		// Written directly as well as logged: the schema check's message is
+		// many lines, and this is what `kubectl logs` should show last.
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(slog.New(httpx.NewLogHandler(os.Stdout, os.Stderr, cfg.LogLevel)))
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	pool, err := db.Open(ctx, cfg.DatabaseURL.Reveal())
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	// Fail closed: a build on the wrong schema must not serve, and must not
+	// look healthy. Exiting non-zero keeps the pod out of rotation while
+	// the old pods carry on.
+	checkCtx, cancel := context.WithTimeout(ctx, schemaCheckTimeout)
+	err = schema.Check(checkCtx, pool)
+	cancel()
+	if err != nil {
+		slog.Error("Refusing to start: the database schema does not match this build")
+		return err
+	}
+
+	frontend := web.New(cfg.WebDist)
+	if !frontend.Available() {
+		slog.Warn("No built frontend found; serving the API only", "webDist", cfg.WebDist)
+	}
+
+	listener, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(cfg.Port)))
+	if err != nil {
+		return fmt.Errorf("listening on port %d: %w", cfg.Port, err)
+	}
+	slog.Info("Haruspex is listening", "port", cfg.Port, "env", cfg.Env)
+	return serve(ctx, listener, newHandler(Deps{Config: cfg, Pool: pool}, frontend))
+}
+
+// serve runs the server until ctx is cancelled (SIGTERM), then stops
+// accepting connections and lets requests in flight finish.
+func serve(ctx context.Context, listener net.Listener, handler http.Handler) error {
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
+
+	failed := make(chan error, 1)
+	go func() {
+		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			failed <- fmt.Errorf("serving HTTP: %w", err)
+		}
+	}()
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+
+	slog.Info("Shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutting down: %w", err)
+	}
+	return nil
+}

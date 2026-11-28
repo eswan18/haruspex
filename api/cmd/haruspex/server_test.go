@@ -1,0 +1,190 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eswan18/haruspex/api/internal/config"
+	"github.com/eswan18/haruspex/api/internal/schema"
+	"github.com/eswan18/haruspex/api/internal/testdb"
+	"github.com/eswan18/haruspex/api/internal/web"
+)
+
+// startServer runs the real handler and serve loop on a free port, against a
+// testdb database, after the same schema check main runs.
+func startServer(t *testing.T) (baseURL string, shutdown func() error) {
+	t.Helper()
+	d := testdb.New(t)
+	if err := schema.Check(context.Background(), d.App); err != nil {
+		t.Fatalf("schema check: %v", err)
+	}
+
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html><title>Haruspex</title>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseURL = "http://" + listener.Addr().String()
+	handler := newHandler(Deps{Config: config.Config{AppBaseURL: baseURL}, Pool: d.App}, web.New(dist))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, listener, handler) }()
+	stopped := false
+	shutdown = func() error {
+		if stopped {
+			return nil
+		}
+		stopped = true
+		cancel()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second):
+			t.Fatal("server did not shut down")
+			return nil
+		}
+	}
+	t.Cleanup(func() { _ = shutdown() })
+	return baseURL, shutdown
+}
+
+func do(t *testing.T, method, url string, headers map[string]string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, string(body)
+}
+
+func TestServer(t *testing.T) {
+	base, shutdown := startServer(t)
+
+	t.Run("health", func(t *testing.T) {
+		resp, body := do(t, "GET", base+"/api/health", nil)
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/json" {
+			t.Fatalf("status %d, content type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+		var got map[string]string
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("body %q: %v", body, err)
+		}
+		if len(got) != 2 || got["status"] != "ok" || !regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`).MatchString(got["timestamp"]) {
+			t.Errorf("body = %s", body)
+		}
+		if !strings.HasPrefix(body, `{"status":"ok","timestamp":"`) {
+			t.Errorf("field order changed: %s", body)
+		}
+		for header, want := range map[string]string{
+			"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS", "Access-Control-Allow-Headers": "*",
+		} {
+			if resp.Header.Get(header) != want {
+				t.Errorf("%s = %q, want %q", header, resp.Header.Get(header), want)
+			}
+		}
+		if resp.Header.Get("X-Request-Id") == "" {
+			t.Error("no request id on the response")
+		}
+	})
+
+	t.Run("health preflight", func(t *testing.T) {
+		resp, body := do(t, "OPTIONS", base+"/api/health", nil)
+		if resp.StatusCode != 200 || body != "" || resp.Header.Get("Access-Control-Allow-Origin") != "*" {
+			t.Errorf("OPTIONS: %d %q %q", resp.StatusCode, body, resp.Header.Get("Access-Control-Allow-Origin"))
+		}
+	})
+
+	t.Run("SPA fallback", func(t *testing.T) {
+		for _, path := range []string{"/", "/competitions/3/standings", "/login"} {
+			resp, body := do(t, "GET", base+path, nil)
+			if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
+				!strings.Contains(body, "<title>Haruspex") || resp.Header.Get("Cache-Control") != "no-cache" {
+				t.Errorf("%s: %d %q %q", path, resp.StatusCode, resp.Header.Get("Content-Type"), body)
+			}
+		}
+	})
+
+	t.Run("unknown API paths are JSON 404s, never the page", func(t *testing.T) {
+		for _, path := range []string{"/api/v1/nope", "/api/nope", "/mcp", "/oauth/nope", "/.well-known/nope"} {
+			resp, body := do(t, "GET", base+path, nil)
+			if resp.StatusCode != 404 || resp.Header.Get("Content-Type") != "application/json" ||
+				strings.TrimSpace(body) != `{"error":{"code":"NOT_FOUND","message":"Not found"}}` {
+				t.Errorf("%s: %d %q %s", path, resp.StatusCode, resp.Header.Get("Content-Type"), body)
+			}
+		}
+	})
+
+	t.Run("cross-site check guards /api/v1 and nothing else", func(t *testing.T) {
+		resp, body := do(t, "POST", base+"/api/v1/anything", map[string]string{"Content-Type": "application/json", "Origin": "https://evil.example"})
+		if resp.StatusCode != 403 || !strings.Contains(body, "UNAUTHORIZED") {
+			t.Errorf("cross-site POST: %d %s", resp.StatusCode, body)
+		}
+		// Same-origin passes the check and reaches the (absent) route.
+		resp, body = do(t, "POST", base+"/api/v1/anything", map[string]string{"Content-Type": "application/json", "Origin": base})
+		if resp.StatusCode != 404 || !strings.Contains(body, "NOT_FOUND") {
+			t.Errorf("same-origin POST: %d %s", resp.StatusCode, body)
+		}
+		// Outside /api/v1 the check does not apply.
+		resp, _ = do(t, "POST", base+"/api/unsubscribe", map[string]string{"Origin": "https://mail.example"})
+		if resp.StatusCode != 404 {
+			t.Errorf("POST outside /api/v1: %d, want the route's own 404", resp.StatusCode)
+		}
+	})
+
+	t.Run("graceful shutdown", func(t *testing.T) {
+		if err := shutdown(); err != nil {
+			t.Fatalf("serve returned %v", err)
+		}
+		if _, err := http.Get(base + "/api/health"); err == nil {
+			t.Error("the server still answers after shutdown")
+		}
+	})
+}
+
+// Health must answer without a database: a nil pool would crash any handler
+// that touched it.
+func TestHealthTouchesNoDatabase(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, listener, newHandler(Deps{}, web.New(filepath.Join(t.TempDir(), "missing"))))
+	}()
+	resp, body := do(t, "GET", "http://"+listener.Addr().String()+"/api/health", nil)
+	if resp.StatusCode != 200 || !strings.Contains(body, `"status":"ok"`) {
+		t.Errorf("health without a database: %d %s", resp.StatusCode, body)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("serve returned %v", err)
+	}
+}

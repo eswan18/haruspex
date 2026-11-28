@@ -1,0 +1,37 @@
+package main
+
+import (
+	"net/http"
+
+	"github.com/eswan18/haruspex/api/internal/config"
+	"github.com/eswan18/haruspex/api/internal/db"
+)
+
+// Deps is everything a package needs to register its routes. Add a field
+// here when a new long-lived dependency appears (the IdP client, the
+// publisher); construct it in main.
+type Deps struct {
+	Config config.Config
+	// Pool connects as app_user. Row-level security applies to it.
+	Pool *db.Pool
+}
+
+// Routes registers every route on mux. This is the one place the packages
+// are wired together: a package that serves HTTP exports a
+// Register(mux, ...) function and gets ONE line here.
+//
+// Patterns use the standard library's method syntax ("GET /api/v1/props").
+// The frontend is mounted on "/" by newHandler after this returns, so
+// anything not registered here falls through to it: a JSON 404 under the
+// API prefixes, index.html elsewhere. Request id, panic recovery, request
+// logging and (for /api/v1/) the cross-site check are already applied
+// around the whole mux; do not add them again.
+func Routes(mux *http.ServeMux, d Deps) {
+	registerHealth(mux)
+
+	// One line per package, for example:
+	//   auth.Register(mux, d.Config, d.Pool)
+	//   api.Register(mux, d.Config, d.Pool)
+	//   mcp.Register(mux, d.Config, d.Pool)
+	_ = d
+}
