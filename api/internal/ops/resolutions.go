@@ -158,16 +158,17 @@ func (s *Service) ResolveProp(ctx context.Context, caller *Caller, propID int64,
 
 // UnresolveProp removes a prop's resolution, answer or void alike; its
 // option rows go with it (E28, A/unresolveProp). The same people who may
-// resolve may unresolve. It has no view: the prop is read as row-level
-// security shows it. A prop with nothing to remove is NOT_FOUND
-// "Proposition N has no resolution".
+// resolve may unresolve. Like ResolveProp it reads the prop in the caller's
+// view first: for a bearer caller a prop outside the member view is
+// "Proposition not found", as an unknown one is. A prop with nothing to
+// remove is NOT_FOUND "Proposition N has no resolution".
 func (s *Service) UnresolveProp(ctx context.Context, caller *Caller, propID int64) error {
 	const operation = "unresolveProp"
 	if caller.Anonymous() {
 		return Unauthorized("You must be logged in to unresolve propositions")
 	}
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
-		prop, err := store.GetProp(ctx, tx, store.Visibility{}, propID)
+		prop, err := store.GetProp(ctx, tx, visibility(caller), propID)
 		if err != nil {
 			return err
 		}
@@ -194,7 +195,8 @@ func (s *Service) UnresolveProp(ctx context.Context, caller *Caller, propID int6
 
 // DeleteResolution removes a resolution by its own id (E29,
 // A/deleteResolution). The prop is found through the base tables, not the
-// view.
+// view. For a bearer caller that prop must then be in the member view, or
+// the answer is "Resolution not found", as for an unknown id.
 //
 // TRAP: the refusal says "unresolve", as E28's does.
 func (s *Service) DeleteResolution(ctx context.Context, caller *Caller, resolutionID int64) error {
@@ -208,6 +210,13 @@ func (s *Service) DeleteResolution(ctx context.Context, caller *Caller, resoluti
 			return err
 		}
 		if prop == nil {
+			return NotFound("Resolution not found")
+		}
+		visible, err := propInView(ctx, tx, caller, prop.PropID)
+		if err != nil {
+			return err
+		}
+		if !visible {
 			return NotFound("Resolution not found")
 		}
 		if err := resolveRefusal(ctx, tx, caller, prop.PropUserID, prop.CompetitionID, "unresolve"); err != nil {

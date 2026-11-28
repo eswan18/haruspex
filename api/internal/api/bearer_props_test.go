@@ -11,8 +11,8 @@ import (
 )
 
 // Bearer callers on the prop, forecast and resolution endpoints: the scope
-// each method needs, and the member view on the reads that have one (E14,
-// E15) and on E27's read-before-write.
+// each method needs, and the member view on every prop and forecast read and
+// before every prop-scoped write.
 
 func TestBearerScopeBackstopPropsForecastsResolutions(t *testing.T) {
 	h := newHarness(t)
@@ -102,7 +102,10 @@ func TestBearerMemberViewOfProps(t *testing.T) {
 		wantNullBody(t, h.do(bearer, "GET", "/props/"+id(private.ID), ""))
 		object(t, h.do(bearer, "GET", "/props/"+id(public.ID), ""))
 	})
-	t.Run("E27 reads in the member view before writing; E28 has no view", func(t *testing.T) {
+	// CHANGED ON PURPOSE: this ended with the bearer token unresolving
+	// someone's personal prop (204, "E28 has no view"). E28 now reads in the
+	// member view too, so that is 404 and the resolution stays.
+	t.Run("E27 and E28 read in the member view before writing", func(t *testing.T) {
 		wantError(t, h.do(bearer, "PUT", "/props/"+id(someonesOwn.ID)+"/resolution", `{"resolution":true}`), 404, "NOT_FOUND", "Proposition not found")
 		wantError(t, h.do(bearer, "PUT", "/props/"+id(private.ID)+"/resolution", `{"resolution":true}`), 404, "NOT_FOUND", "Proposition not found")
 		if h.resolutionOf(t, someonesOwn.ID) != nil || h.resolutionOf(t, private.ID) != nil {
@@ -110,12 +113,26 @@ func TestBearerMemberViewOfProps(t *testing.T) {
 		}
 		wantNoContent(t, h.do(bearer, "PUT", "/props/"+id(public.ID)+"/resolution", `{"resolution":true}`))
 		wantNoContent(t, h.do(session(w.siteAdmin), "PUT", "/props/"+id(someonesOwn.ID)+"/resolution", `{"resolution":true}`))
-		wantNoContent(t, h.do(bearer, "DELETE", "/props/"+id(someonesOwn.ID)+"/resolution", ""))
+		wantError(t, h.do(bearer, "DELETE", "/props/"+id(someonesOwn.ID)+"/resolution", ""), 404, "NOT_FOUND", "Proposition not found")
+		if h.resolutionOf(t, someonesOwn.ID) == nil {
+			t.Fatal("a bearer site admin unresolved a prop outside their member view")
+		}
+		wantNoContent(t, h.do(session(w.siteAdmin), "DELETE", "/props/"+id(someonesOwn.ID)+"/resolution", ""))
 	})
-	t.Run("the other reads have no view: a bearer site admin lists the private competition's forecasts", func(t *testing.T) {
+	// CHANGED ON PURPOSE: this was "the other reads have no view", asserting
+	// the bearer site admin DID list the private competition's forecasts.
+	t.Run("E20 is in the member view: a bearer site admin does not list the private competition's forecasts", func(t *testing.T) {
 		f := d.CreateForecast(t, w.forecaster.ID, private.ID, 0.5)
-		if find(array(t, h.do(bearer, "GET", "/forecasts?prop_id="+id(private.ID), "")), "forecast_id", f.ID) == nil {
-			t.Error("E20 was narrowed to the member view")
+		path := "/forecasts?prop_id=" + id(private.ID)
+		if list := array(t, h.do(bearer, "GET", path, "")); len(list) != 0 {
+			t.Errorf("the bearer site admin lists %d forecasts of a competition they are not in", len(list))
+		}
+		if find(array(t, h.do(session(w.siteAdmin), "GET", path, "")), "forecast_id", f.ID) == nil {
+			t.Error("the site admin's session no longer lists it")
+		}
+		member := opstest.BearerCaller(w.forecaster, ops.ScopeRead)
+		if find(array(t, h.do(member, "GET", path, "")), "forecast_id", f.ID) == nil {
+			t.Error("a member's bearer token does not list their competition's forecasts")
 		}
 	})
 }
@@ -158,6 +175,35 @@ func TestBearerPropsThroughTheRealGate(t *testing.T) {
 		list := array(t, g.do("GET", "/props?competition_id="+id(private.ID), "Bearer "+g.token(member, "haruspex:read"), ""))
 		if find(list, "prop_id", privateProp.ID) == nil {
 			t.Errorf("list = %v", propIDs(list))
+		}
+	})
+	t.Run("GET /forecasts and the other forecast reads with a read token are the member view too", func(t *testing.T) {
+		onPrivate := d.CreateForecast(t, member.ID, privateProp.ID, 0.4)
+		onPersonal := d.CreateForecast(t, owner.ID, personal.ID, 0.6)
+		inView := d.CreateProp(t, testdb.PropOpts{})
+		onStandalone := d.CreateForecast(t, member.ID, inView.ID, 0.7)
+		list := array(t, g.do("GET", "/forecasts", read, ""))
+		if find(list, "forecast_id", onStandalone.ID) == nil || find(list, "forecast_id", onPrivate.ID) != nil || find(list, "forecast_id", onPersonal.ID) != nil {
+			t.Errorf("the site admin's token lists forecasts on props %v", propIDs(list))
+		}
+		for _, f := range list {
+			wantMembers(t, f, vForecastMembers...)
+		}
+		for _, path := range []string{
+			"/forecasts?prop_id=" + id(privateProp.ID),
+			"/forecasts?user_id=" + id(owner.ID),
+			"/props/with-forecasts?user_id=" + id(member.ID) + "&competition_id=" + id(private.ID),
+			"/props/with-forecasts?user_id=" + id(owner.ID) + "&competition_id=null",
+			"/competitions/" + id(private.ID) + "/unforecasted-props?user_id=" + id(siteAdmin.ID),
+		} {
+			if got := array(t, g.do("GET", path, read, "")); len(got) != 0 {
+				t.Errorf("GET %s with the site admin's token = %d rows, want none", path, len(got))
+			}
+		}
+		// The member's own token still reads their competition.
+		mine := array(t, g.do("GET", "/forecasts?prop_id="+id(privateProp.ID), "Bearer "+g.token(member, "haruspex:read"), ""))
+		if find(mine, "forecast_id", onPrivate.ID) == nil {
+			t.Errorf("the member's token lists %d forecasts", len(mine))
 		}
 	})
 	t.Run("GET with a write-only token is refused by the gate", func(t *testing.T) {

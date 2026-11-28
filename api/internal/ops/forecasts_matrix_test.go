@@ -47,7 +47,18 @@ type fcFixture struct {
 	publicOptions, privateOptions   []testdb.PropOption
 }
 
+// fcNewFixture is the fixture with other's three forecast props settled, as
+// the reads of resolved forecasts and the score tests want it.
 func fcNewFixture(t *testing.T, env *opstest.Env, kind string) *fcFixture {
+	t.Helper()
+	f := fcNewOpenFixture(t, env, kind)
+	f.settle(t)
+	return f
+}
+
+// fcNewOpenFixture is the fixture with nothing settled: a settled prop takes
+// no forecast writes, so the write rows of the matrix need the props open.
+func fcNewOpenFixture(t *testing.T, env *opstest.Env, kind string) *fcFixture {
 	t.Helper()
 	f := &fcFixture{matrixFixture: newMatrixFixture(t, env, kind)}
 	d := f.d
@@ -61,10 +72,15 @@ func fcNewFixture(t *testing.T, env *opstest.Env, kind string) *fcFixture {
 	f.onPersonal = d.CreateForecast(t, f.other.ID, f.othersPersonal.ID, 0.25)
 	f.publicChoice, f.publicOptions = d.CreateChoiceProp(t, testdb.KindOneOf, []string{"A", "B"}, testdb.PropOpts{CompetitionID: &f.open.ID})
 	f.privateChoice, f.privateOptions = d.CreateChoiceProp(t, testdb.KindOneOf, []string{"A", "B"}, testdb.PropOpts{CompetitionID: &f.private.ID})
-	d.CreateResolution(t, f.publicProp.ID, true, testdb.ResolutionOpts{})
-	d.CreateResolution(t, f.privateProp.ID, true, testdb.ResolutionOpts{})
-	d.CreateResolution(t, f.othersPersonal.ID, true, testdb.ResolutionOpts{})
 	return f
+}
+
+// settle resolves the three props other has forecast.
+func (f *fcFixture) settle(t *testing.T) {
+	t.Helper()
+	for _, p := range []testdb.Prop{f.publicProp, f.privateProp, f.othersPersonal} {
+		f.d.CreateResolution(t, p.ID, true, testdb.ResolutionOpts{})
+	}
 }
 
 // fcWhere says which of other's three forecasts a result holds.
@@ -155,6 +171,7 @@ func TestCallerMatrixForecasts(t *testing.T) {
 		{
 			"getRecentlyResolvedForecasts (another user's id)",
 			func(t *testing.T, f *fcFixture) string {
+				f.settle(t)
 				list, err := f.svc.ListRecentlyResolvedForecasts(ctx, f.caller, f.other.ID, 10)
 				if err != nil {
 					return outcome("", err)
@@ -290,7 +307,10 @@ func TestCallerMatrixForecasts(t *testing.T) {
 		t.Run(row.operation, func(t *testing.T) {
 			for i, kind := range kinds {
 				t.Run(kind, func(t *testing.T) {
-					f := fcNewFixture(t, env, kind)
+					// Unsettled (the fixture used to settle the three props
+					// for every row): the create and update rows are about
+					// who may write, and a settled prop refuses everyone.
+					f := fcNewOpenFixture(t, env, kind)
 					if got := row.run(t, f); got != row.want[i] {
 						t.Errorf("got  %s\nwant %s", got, row.want[i])
 					}

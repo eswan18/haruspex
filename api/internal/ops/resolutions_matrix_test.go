@@ -139,8 +139,10 @@ func TestCallerMatrixResolutions(t *testing.T) {
 
 	// The same site admin through a bearer token (the member view): another
 	// user's personal prop, and a private competition they are not in, do
-	// not exist for resolveProp, which reads before it writes. The other two
-	// operations have no view and answer as they do for a session.
+	// not exist for any of the three: each reads the prop in the caller's
+	// view before it writes. CHANGED ON PURPOSE: the four unresolve/delete
+	// cells on props outside the view were "ok" (those operations had no
+	// view); they now answer as for a prop or resolution that does not exist.
 	t.Run("site admin with a bearer token (member view)", func(t *testing.T) {
 		cells := []struct {
 			name string
@@ -152,10 +154,14 @@ func TestCallerMatrixResolutions(t *testing.T) {
 			{"resolveProp (private-competition prop)", rsPrivateProp, rsMatrixResolve, rsNFProp},
 			{"resolveProp (public-competition prop)", rsPublicProp, rsMatrixResolve, "ok"},
 			{"resolveProp (own personal)", rsOwnPersonal, rsMatrixResolve, "ok"},
-			{"unresolveProp (other's personal prop)", rsOthersPersonal, rsMatrixUnresolve, "ok"},
-			{"deleteResolution (other's personal prop)", rsOthersPersonal, rsMatrixDelete, "ok"},
-			{"unresolveProp (private-competition prop)", rsPrivateProp, rsMatrixUnresolve, "ok"},
-			{"deleteResolution (private-competition prop)", rsPrivateProp, rsMatrixDelete, "ok"},
+			{"unresolveProp (other's personal prop)", rsOthersPersonal, rsMatrixUnresolve, rsNFProp},
+			{"deleteResolution (other's personal prop)", rsOthersPersonal, rsMatrixDelete, rsNFResolution},
+			{"unresolveProp (private-competition prop)", rsPrivateProp, rsMatrixUnresolve, rsNFProp},
+			{"deleteResolution (private-competition prop)", rsPrivateProp, rsMatrixDelete, rsNFResolution},
+			{"unresolveProp (public-competition prop)", rsPublicProp, rsMatrixUnresolve, "ok"},
+			{"deleteResolution (public-competition prop)", rsPublicProp, rsMatrixDelete, "ok"},
+			{"unresolveProp (own personal)", rsOwnPersonal, rsMatrixUnresolve, "ok"},
+			{"deleteResolution (own personal)", rsOwnPersonal, rsMatrixDelete, "ok"},
 		}
 		for _, c := range cells {
 			t.Run(c.name, func(t *testing.T) {

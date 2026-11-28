@@ -21,7 +21,8 @@ const propOptionsTextUnique = "prop_options_prop_text_unique"
 // positions stay. One transaction.
 //
 // The caller must be signed in; row-level security decides the rest. A prop
-// the caller cannot see, a binary prop and an unknown prop are all
+// the caller cannot see (for a bearer caller, any prop outside the member
+// view), a binary prop and an unknown prop are all
 // "Proposition not found or has no options"; options the caller can see but
 // not write are "Proposition not found or you cannot edit it".
 //
@@ -43,6 +44,13 @@ func (s *Service) UpdatePropOptions(ctx context.Context, caller *Caller, propID 
 		return ValidationFields("Please fix the validation errors", map[string][]string{"options": labelErrors})
 	}
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
+		visible, err := propInView(ctx, tx, caller, propID)
+		if err != nil {
+			return err
+		}
+		if !visible {
+			return NotFound("Proposition not found or has no options")
+		}
 		existingIDs, err := store.PropOptionIDs(ctx, tx, propID)
 		if err != nil {
 			return err

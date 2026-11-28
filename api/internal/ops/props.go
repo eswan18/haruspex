@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,35 @@ const personalPropsFlag = "personal-props"
 // before any operation ran. The three operations that had no check of their
 // own (E18, E21, E22) refuse an anonymous caller with it.
 const msgSignedOut = "You've been signed out. Sign in again to send this."
+
+// errPropNotInView stops a write to a prop outside the caller's member view
+// where the old code let the database refuse an unknown prop. It is not an
+// *Error on purpose: failure turns it into the operation's generic
+// DATABASE_ERROR, which is what an unknown prop answers.
+var errPropNotInView = errors.New("ops: the prop is not in the caller's member view")
+
+// noSuchPropID is an id no prop has (ids are generated from 1). See
+// UpdateProp.
+const noSuchPropID int64 = -1
+
+// propInView reports whether a prop-scoped write may go ahead in the
+// caller's view. In the rls view (browser sessions) it is always true and
+// asks nothing: row-level security alone decides, as before. In the member
+// view (bearer callers) the prop must be one store.GetProp returns in that
+// view; a site admin's token is thereby held to what they are part of. Each
+// write decides for itself what "not in view" answers: whatever it already
+// answers for a prop that does not exist.
+func propInView(ctx context.Context, tx pgx.Tx, caller *Caller, propID int64) (bool, error) {
+	vis := visibility(caller)
+	if !vis.MemberView {
+		return true, nil
+	}
+	prop, err := store.GetProp(ctx, tx, vis, propID)
+	if err != nil {
+		return false, err
+	}
+	return prop != nil, nil
+}
 
 // idFilter turns a list of "an id or null" into the store's filter. An empty
 // list filters nothing.
@@ -311,6 +341,12 @@ func (s *Service) CreateProp(ctx context.Context, caller *Caller, in PropCreate)
 // only to a non-empty string, so "" is not caught. A body with no recognised
 // member is the generic DATABASE_ERROR (the old empty SET), and so is a null
 // text. There is no date validation on update.
+//
+// In the member view (a bearer caller) a prop outside the view must answer
+// exactly as an unknown id does, and that is not always success: an empty SET
+// or a value the database cannot take fails before any row is looked for. So
+// the same statement is run against an id no prop has (noSuchPropID): it
+// changes nothing and fails precisely when an unknown id would.
 func (s *Service) UpdateProp(ctx context.Context, caller *Caller, propID int64, in PropUpdate, members []string) error {
 	const operation = "updateProp"
 	if caller.Anonymous() {
@@ -327,7 +363,15 @@ func (s *Service) UpdateProp(ctx context.Context, caller *Caller, propID int64, 
 		})
 	}
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
-		_, err := store.UpdateProp(ctx, tx, propID, store.PropUpdate{
+		visible, err := propInView(ctx, tx, caller, propID)
+		if err != nil {
+			return err
+		}
+		target := propID
+		if !visible {
+			target = noSuchPropID
+		}
+		_, err = store.UpdateProp(ctx, tx, target, store.PropUpdate{
 			Text: in.Text.column(), Notes: in.Notes.column(), CategoryID: in.CategoryID.column(),
 			CompetitionID:    in.CompetitionID.column(),
 			ForecastsDueDate: in.ForecastsDueDate.column(), ResolutionDueDate: in.ResolutionDueDate.column(),
@@ -344,7 +388,8 @@ func (s *Service) UpdateProp(ctx context.Context, caller *Caller, propID int64, 
 // is row-level security alone.
 //
 // TRAP: the row count is not checked, so an unknown id, or a prop the caller
-// may not delete, is a silent success.
+// may not delete, is a silent success. So is a prop outside a bearer
+// caller's member view, which is not deleted.
 //
 // Deviation: the old function had no session check at all (an anonymous
 // call "succeeded" and deleted nothing); here an anonymous caller gets the
@@ -355,7 +400,11 @@ func (s *Service) DeleteProp(ctx context.Context, caller *Caller, propID int64) 
 		return Unauthorized(msgSignedOut)
 	}
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
-		_, err := store.DeleteProp(ctx, tx, propID)
+		visible, err := propInView(ctx, tx, caller, propID)
+		if err != nil || !visible {
+			return err
+		}
+		_, err = store.DeleteProp(ctx, tx, propID)
 		return err
 	})
 	if err != nil {

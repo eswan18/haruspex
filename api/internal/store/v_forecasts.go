@@ -135,10 +135,14 @@ type ForecastFilter struct {
 }
 
 // ListForecasts returns the v_forecasts rows the current actor can see that
-// match f. Without an order the result is in no particular order.
-func ListForecasts(ctx context.Context, q db.Querier, f ForecastFilter) ([]VForecast, error) {
+// match f. Without an order the result is in no particular order. With
+// vis.MemberView only forecasts on props in the member view are returned.
+func ListForecasts(ctx context.Context, q db.Querier, vis Visibility, f ForecastFilter) ([]VForecast, error) {
 	var args sqlArgs
 	var conditions []string
+	if vis.MemberView {
+		conditions = append(conditions, args.memberVisible("v_forecasts", vis))
+	}
 	if f.UserID != nil {
 		conditions = append(conditions, "user_id = "+args.add(*f.UserID))
 	}
@@ -186,9 +190,15 @@ func ListForecasts(ctx context.Context, q db.Querier, f ForecastFilter) ([]VFore
 }
 
 // GetForecast returns one v_forecasts row, or nil when there is none the
-// current actor can see.
-func GetForecast(ctx context.Context, q db.Querier, forecastID int64) (*VForecast, error) {
-	f, err := scanVForecast(q.QueryRow(ctx, `SELECT `+vForecastColumns+` FROM v_forecasts WHERE forecast_id = $1`, forecastID))
+// current actor can see (or, with vis.MemberView, when its prop is not in the
+// member view).
+func GetForecast(ctx context.Context, q db.Querier, vis Visibility, forecastID int64) (*VForecast, error) {
+	var args sqlArgs
+	conditions := []string{"v_forecasts.forecast_id = " + args.add(forecastID)}
+	if vis.MemberView {
+		conditions = append(conditions, args.memberVisible("v_forecasts", vis))
+	}
+	f, err := scanVForecast(q.QueryRow(ctx, `SELECT `+vForecastColumns+` FROM v_forecasts`+where(conditions), args.values...))
 	if none(err) {
 		return nil, nil
 	}
@@ -200,10 +210,20 @@ func GetForecast(ctx context.Context, q db.Querier, forecastID int64) (*VForecas
 
 // ListRecentlyResolvedForecasts returns userID's forecasts on props settled
 // with an answer (not voided), most recently resolved first, at most limit.
-func ListRecentlyResolvedForecasts(ctx context.Context, q db.Querier, userID int64, limit int64) ([]VForecast, error) {
-	rows, err := q.Query(ctx, `SELECT `+vForecastColumns+` FROM v_forecasts
-		WHERE user_id = $1 AND resolution_id IS NOT NULL AND resolution_voided = false
-		ORDER BY resolution_updated_at DESC LIMIT $2`, userID, limit)
+// With vis.MemberView the member view's narrowing is applied before the
+// ordering and the limit, so a hidden forecast never uses up a place.
+func ListRecentlyResolvedForecasts(ctx context.Context, q db.Querier, vis Visibility, userID int64, limit int64) ([]VForecast, error) {
+	var args sqlArgs
+	conditions := []string{
+		"v_forecasts.user_id = " + args.add(userID),
+		"v_forecasts.resolution_id IS NOT NULL",
+		"v_forecasts.resolution_voided = false",
+	}
+	if vis.MemberView {
+		conditions = append(conditions, args.memberVisible("v_forecasts", vis))
+	}
+	rows, err := q.Query(ctx, `SELECT `+vForecastColumns+` FROM v_forecasts`+where(conditions)+
+		` ORDER BY v_forecasts.resolution_updated_at DESC LIMIT `+args.add(limit), args.values...)
 	if err != nil {
 		return nil, fmt.Errorf("listing recently resolved forecasts: %w", err)
 	}

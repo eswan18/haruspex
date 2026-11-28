@@ -125,7 +125,9 @@ what the frontend invalidates.
 `caller.EffectiveView()` is read. A read that has a view (API.md §1.5: E1,
 E14, E15, and E27's read-before-write) passes `visibility(caller)` to its
 store function, which adds the narrowing `WHERE`. Reads without a view pass
-`store.Visibility{}`. `store.ListCompetitions` shows the SQL shape for
+`store.Visibility{}`. Since the security fixes (below) EVERY prop and
+forecast read, and every prop-scoped write, is in the caller's view.
+`store.ListCompetitions` shows the SQL shape for
 competitions; `v_props` must add, under `vis.MemberView`:
 personal props only where `user_id = vis.UserID`, and competition props only
 where the competition is public or `vis.UserID` has a membership row
@@ -458,7 +460,7 @@ time so the deferred `(prop_id, text)` constraint lets swaps and rotations
 commit; `CreateForecast` skips both checks for an invisible prop and lets the
 insert fail; forecast deadline is `<=` on the view's effective close date, at
 millisecond precision, for site admins too, and nothing checks the open date
-or a resolution; `UpdateForecast`'s wrong-shape body is UNAUTHORIZED
+(a resolution now closes forecasting: security fix 2); `UpdateForecast`'s wrong-shape body is UNAUTHORIZED
 "Unauthorized" and a missing forecast is VALIDATION_ERROR; a null forecast
 value reaches the kind trigger (DATABASE_ERROR); a site admin really updates
 anyone's forecast; `ListForecasts`' `resolution` filter is the boolean column
@@ -468,16 +470,87 @@ what the caller can see and null for choice props; reads take any `user_id`;
 `ResolveProp` keeps the original resolver and (when `notes` is absent) the old
 notes unless the overwrite switches between void and answer; a void counts as
 "already has a resolution" (VALIDATION_ERROR); deadlines are not checked when
-resolving; `DeleteResolution` refuses with the verb "unresolve"; only E27
-reads in the member view (a bearer site admin can still unresolve what they
-are not part of).
+resolving; `DeleteResolution` refuses with the verb "unresolve".
+
+NO LONGER TRUE (security fixes below): "nothing checks a resolution" on
+forecast writes; "a value out of range is stored"; "only E27 reads in the
+member view (a bearer site admin can still unresolve what they are not part
+of)"; "reads have no view" for E20, E24, E25, E26.
+
+## Security fixes after review (2026-11-28)
+
+Four deliberate departures from the old behaviour, all in `ops` and `store`
+(no schema change, no trigger, no lock). For DECISIONS.md.
+
+14. **A yes/no forecast must be a probability** (E21, E22). Not finite, or
+    outside [0, 1] → VALIDATION_ERROR "Forecast must be between 0 and 1"
+    (`ops.probabilityRefusal`). The old browser form has no message for this
+    (it clamps or ignores the keystroke), so the wording is new. Checked
+    inside the transaction after the prop's own refusals (deadline, settled,
+    kind; for E22 also "Forecast not found") and before the write. E22's
+    null value is untouched: still the kind trigger's DATABASE_ERROR. Choice
+    forecasts (E23) were already checked by `rules.ValidateChoiceForecast`
+    ("Probabilities must be between 0 and 1", NaN and infinities included);
+    now pinned by a test. The column still has no CHECK: the owner role, or
+    any future writer that skips `ops`, can store anything.
+15. **A settled prop takes no forecasts** (E21, E22, E23). A visible prop
+    with a `resolution_id` (an answer or a void) → VALIDATION_ERROR "This prop
+    has been resolved; forecasts are closed". Checked right after the deadline
+    check, so a prop that is closed AND settled still answers with the
+    deadline and no refusal for an unsettled prop moved. **Not closed: a
+    resolution racing a forecast.** Both transactions can read "unsettled"
+    and commit (READ COMMITTED, no lock, no trigger), so a forecast can land
+    a moment after the resolution it did not see. Closing that needs a
+    trigger on `forecasts`/`forecast_options` or a row lock on the prop.
+16. **Bearer callers get the member view on every prop and forecast read**:
+    E20, E24, E25, E26 now pass `visibility(caller)` like E14/E15. The filter
+    is in SQL before ORDER BY and LIMIT. `store.sqlArgs.memberVisible(rel,
+    vis)` is the one implementation, used with `v_props` and with
+    `v_forecasts` (whose `prop_user_id`, `competition_id`,
+    `competition_is_private` describe the forecast's prop). Sessions pass an
+    empty visibility: their SQL is unchanged.
+17. **Bearer callers get the member view before every prop-scoped write.**
+    A prop outside the view answers exactly what that operation answers for
+    an id that is not there:
+
+    | Operation | Outside the member view (= unknown id) |
+    |---|---|
+    | E17 `UpdateProp` | silent success, nothing changed; an empty SET or a value the database cannot take is still DATABASE_ERROR (the statement is run against `noSuchPropID`, so it fails exactly when an unknown id would) |
+    | E18 `DeleteProp` | silent success, nothing deleted |
+    | E19 `UpdatePropOptions` | NOT_FOUND "Proposition not found or has no options" |
+    | E21 `CreateForecast` | DATABASE_ERROR "Failed to create forecast" (the insert is not attempted; row-level security would have let a site admin's through) |
+    | E22 `UpdateForecast` | VALIDATION_ERROR "Forecast not found" |
+    | E23 `SaveChoiceForecast` | NOT_FOUND "Proposition not found" |
+    | E27 `ResolveProp` | NOT_FOUND "Proposition not found" (already so) |
+    | E28 `UnresolveProp` | NOT_FOUND "Proposition not found" |
+    | E29 `DeleteResolution` | NOT_FOUND "Resolution not found" |
+
+    `ops.propInView` (in `props.go`) is the check for the writes that had no
+    prop read of their own; in the rls view it asks nothing.
+
+Tests: `forecasts_test.go` `TestForecastValuesMustBeProbabilities`,
+`TestBearerSiteAdminIsHeldToTheMemberView` (reads, LIMIT, every write against
+a missing id, a snapshot of the tables, the session control),
+`TestForecastDeadlineBoundaries` (settled props); `resolutions_matrix_test.go`
+bearer cells; `api/bearer_props_test.go` (handlers and the real gate).
+
+Still open, same class, NOT fixed here (outside the files of this fix):
+the competition and member operations other than E1 (`GetCompetition`,
+`ListWritableCompetitions`, the roster, counts, eligible members, and the
+member/competition writes) pass no view, so a site admin's bearer token
+still reads and administers private competitions it is not a member of;
+`UpdateProp` lets a bearer caller move a visible prop INTO a competition
+outside their view (`competition_id` is not checked against the view);
+`ops/views.go`'s comment and API.md §1.5 / E20 / E24–E26 / E28 / E29 still
+describe the old "no view" behaviour.
 
 ## For API.md / the inventories (the old code and this implementation agree)
 
 - **E21 / §3.5 `ForecastCreate.forecast` / operations.md §2.5**: "out of
   range ⇒ DATABASE_ERROR" is wrong. `forecasts.forecast` is a bare `numeric`
-  with no CHECK: 1.5, −0.25 and NaN are stored. Only `forecast_options` has
-  the 0..1 CHECK.
+  with no CHECK: the old code stored 1.5, −0.25 and NaN. Only
+  `forecast_options` has the 0..1 CHECK. The rewrite now refuses them as a
+  VALIDATION_ERROR (security fix 14); API.md should say so.
 - **E16 "A proposition with this text already exists" / operations.md §2.3,
   §6.4 item 44**: unreachable with the current schema; `props.text` has no
   unique constraint, so two props with the same text are both created. The

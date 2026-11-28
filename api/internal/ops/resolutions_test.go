@@ -881,11 +881,20 @@ func TestUnresolvePropRemovesAResolution(t *testing.T) {
 		}
 	})
 
-	t.Run("it has no view: a bearer site admin may unresolve what they are not part of", func(t *testing.T) {
+	// CHANGED ON PURPOSE (was "it has no view: a bearer site admin may
+	// unresolve what they are not part of", which pinned the resolution
+	// being removed): the prop is read in the caller's view first.
+	t.Run("it reads in the caller's view: a bearer site admin cannot unresolve what they are not part of", func(t *testing.T) {
 		owner := d.CreateUser(t, testdb.UserOpts{})
 		personal := d.CreatePersonalProp(t, owner.ID, testdb.PropOpts{})
 		d.CreateResolution(t, personal.ID, true, testdb.ResolutionOpts{})
-		wantOK(t, svc.UnresolveProp(ctx, rsBearer(admin), personal.ID))
+		err := svc.UnresolveProp(ctx, rsBearer(admin), personal.ID)
+		opstest.WantError(t, err, ops.CodeNotFound, "Proposition not found")
+		if rsHeader(t, d, personal.ID) == nil {
+			t.Fatal("the resolution was removed")
+		}
+		// The same admin's session still may.
+		wantOK(t, svc.UnresolveProp(ctx, caller(admin), personal.ID))
 		if rsHeader(t, d, personal.ID) != nil {
 			t.Error("the resolution is still there")
 		}

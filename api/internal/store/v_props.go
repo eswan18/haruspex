@@ -73,16 +73,23 @@ func scanVProp(row pgx.Row) (VProp, error) {
 	return p, nil
 }
 
-// memberVisible is the member view's filter on v_props (lib/core/props.ts
-// memberVisible): the caller's own personal props or nobody's, and props
-// outside private competitions the caller has no membership row in. A NULL
-// user id matches no owner and no membership, which is the anonymous case.
-func (a *sqlArgs) memberVisible(vis Visibility) string {
+// memberVisible is the member view's filter (lib/core/props.ts
+// memberVisible) on a relation that exposes a prop's prop_user_id,
+// competition_id and competition_is_private: the caller's own personal props
+// or nobody's, and props outside private competitions the caller has no
+// membership row in. A NULL user id matches no owner and no membership, which
+// is the anonymous case.
+//
+// rel is the relation's name, a constant of this package (never input):
+// v_props for prop reads, v_forecasts for forecast reads, where the three
+// columns describe the prop the forecast belongs to. Every read with a view
+// uses this one function, so the two relations cannot drift apart.
+func (a *sqlArgs) memberVisible(rel string, vis Visibility) string {
 	u := a.add(vis.UserID)
-	return `(v_props.prop_user_id IS NULL OR v_props.prop_user_id = ` + u + `::int4)
-		AND (v_props.competition_id IS NULL OR v_props.competition_is_private = false OR EXISTS (
+	return `(` + rel + `.prop_user_id IS NULL OR ` + rel + `.prop_user_id = ` + u + `::int4)
+		AND (` + rel + `.competition_id IS NULL OR ` + rel + `.competition_is_private = false OR EXISTS (
 			SELECT 1 FROM competition_members cm
-			WHERE cm.competition_id = v_props.competition_id AND cm.user_id = ` + u + `::int4))`
+			WHERE cm.competition_id = ` + rel + `.competition_id AND cm.user_id = ` + u + `::int4))`
 }
 
 // ListProps returns the props the current actor can see, by prop id. The two
@@ -98,7 +105,7 @@ func ListProps(ctx context.Context, q db.Querier, vis Visibility, competitionIDs
 		conditions = append(conditions, args.idFilter("v_props.prop_user_id", userIDs))
 	}
 	if vis.MemberView {
-		conditions = append(conditions, args.memberVisible(vis))
+		conditions = append(conditions, args.memberVisible("v_props", vis))
 	}
 	rows, err := q.Query(ctx, `SELECT `+vPropColumns+` FROM v_props`+where(conditions)+` ORDER BY v_props.prop_id ASC`, args.values...)
 	if err != nil {
@@ -117,7 +124,7 @@ func GetProp(ctx context.Context, q db.Querier, vis Visibility, propID int64) (*
 	var args sqlArgs
 	conditions := []string{"v_props.prop_id = " + args.add(propID)}
 	if vis.MemberView {
-		conditions = append(conditions, args.memberVisible(vis))
+		conditions = append(conditions, args.memberVisible("v_props", vis))
 	}
 	p, err := scanVProp(q.QueryRow(ctx, `SELECT `+vPropColumns+` FROM v_props`+where(conditions), args.values...))
 	if none(err) {
@@ -133,13 +140,19 @@ func GetProp(ctx context.Context, q db.Querier, vis Visibility, propID int64) (*
 // and have no forecasts row by userID, in no particular order (the old query
 // had no ORDER BY). A choice prop's header row counts as a forecast. The
 // forecasts subquery is subject to row-level security like everything else.
-func ListUnforecastedProps(ctx context.Context, q db.Querier, competitionID, userID int64) ([]VProp, error) {
-	rows, err := q.Query(ctx, `SELECT `+vPropColumns+` FROM v_props
-		WHERE v_props.competition_id = $1
-		  AND v_props.resolution_voided IS NOT TRUE
-		  AND NOT EXISTS (SELECT forecasts.id FROM forecasts
-		                  WHERE forecasts.user_id = $2 AND forecasts.prop_id = v_props.prop_id)`,
-		competitionID, userID)
+// With vis.MemberView the member view's narrowing is added.
+func ListUnforecastedProps(ctx context.Context, q db.Querier, vis Visibility, competitionID, userID int64) ([]VProp, error) {
+	var args sqlArgs
+	conditions := []string{
+		"v_props.competition_id = " + args.add(competitionID),
+		"v_props.resolution_voided IS NOT TRUE",
+		`NOT EXISTS (SELECT forecasts.id FROM forecasts
+		             WHERE forecasts.user_id = ` + args.add(userID) + ` AND forecasts.prop_id = v_props.prop_id)`,
+	}
+	if vis.MemberView {
+		conditions = append(conditions, args.memberVisible("v_props", vis))
+	}
+	rows, err := q.Query(ctx, `SELECT `+vPropColumns+` FROM v_props`+where(conditions), args.values...)
 	if err != nil {
 		return nil, fmt.Errorf("listing unforecasted props: %w", err)
 	}
@@ -169,21 +182,27 @@ type VPropWithUserForecast struct {
 // that competition's props; with nil it is userID's personal props
 // (competition_id IS NULL AND prop_user_id = userID), which is deliberately
 // not left to row-level security: a site admin would otherwise get
-// everyone's.
-func ListPropsWithUserForecast(ctx context.Context, q db.Querier, userID int64, competitionID *int64) ([]VPropWithUserForecast, error) {
+// everyone's. With vis.MemberView the member view's narrowing is added, so
+// the props (and with them the forecast and the average) of a competition the
+// caller is not part of, or of another user's personal props, are left out.
+func ListPropsWithUserForecast(ctx context.Context, q db.Querier, vis Visibility, userID int64, competitionID *int64) ([]VPropWithUserForecast, error) {
+	var args sqlArgs
+	user := args.add(userID)
 	sql := `SELECT ` + vPropColumns + `, forecasts.forecast::float8, forecasts.id, community_stats.avg_forecast::float8
 		FROM v_props
-		LEFT JOIN forecasts ON v_props.prop_id = forecasts.prop_id AND forecasts.user_id = $1
+		LEFT JOIN forecasts ON v_props.prop_id = forecasts.prop_id AND forecasts.user_id = ` + user + `
 		LEFT JOIN (SELECT prop_id, AVG(forecast) AS avg_forecast FROM forecasts GROUP BY prop_id) community_stats
 		       ON v_props.prop_id = community_stats.prop_id`
-	args := []any{userID}
+	var conditions []string
 	if competitionID == nil {
-		sql += ` WHERE v_props.competition_id IS NULL AND v_props.prop_user_id = $1`
+		conditions = append(conditions, "v_props.competition_id IS NULL", "v_props.prop_user_id = "+user)
 	} else {
-		sql += ` WHERE v_props.competition_id = $2`
-		args = append(args, *competitionID)
+		conditions = append(conditions, "v_props.competition_id = "+args.add(*competitionID))
 	}
-	rows, err := q.Query(ctx, sql, args...)
+	if vis.MemberView {
+		conditions = append(conditions, args.memberVisible("v_props", vis))
+	}
+	rows, err := q.Query(ctx, sql+where(conditions), args.values...)
 	if err != nil {
 		return nil, fmt.Errorf("listing props with user forecasts: %w", err)
 	}

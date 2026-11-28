@@ -2,6 +2,7 @@ package ops_test
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sort"
 	"testing"
@@ -35,6 +36,8 @@ const (
 	fcMustSumTo100  = "Probabilities for a pick-one prop must sum to 100%"
 	fcBetween0And1  = "Probabilities must be between 0 and 1"
 	fcLoggedInToSay = "You must be logged in to forecast"
+	fcOutOfRange    = "Forecast must be between 0 and 1"
+	fcSettled       = "This prop has been resolved; forecasts are closed"
 )
 
 // fcOpenCompetition is a public competition whose forecasts close in a week.
@@ -1137,22 +1140,20 @@ func TestCreateForecastRefusals(t *testing.T) {
 		opstest.WantError(t, err, ops.CodeValidation, fcPastCreate)
 	})
 
-	t.Run("a value outside 0 to 1 is not checked here; the database decides", func(t *testing.T) {
-		// operations.md 6.3 item 21. forecasts.forecast is a bare numeric
-		// column with no CHECK, so the database in fact accepts anything.
+	// CHANGED ON PURPOSE (was "a value outside 0 to 1 is not checked here;
+	// the database decides", which pinned 1.5, -0.25 and NaN being stored):
+	// the column has no CHECK, so the operation refuses them itself. The
+	// full table is TestForecastValuesMustBeProbabilities.
+	t.Run("a value outside 0 to 1 is refused before the database sees it", func(t *testing.T) {
 		user := d.CreateUser(t, testdb.UserOpts{})
-		for _, value := range []float64{1.5, -0.25} {
+		for _, value := range []float64{1.5, -0.25, math.NaN()} {
 			prop := d.CreateProp(t, testdb.PropOpts{})
-			id, err := svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: prop.ID, Forecast: value})
-			wantOK(t, err)
-			if h := fcStoredHeader(t, d, id); *h.Forecast != value {
-				t.Errorf("stored = %v, want %v", *h.Forecast, value)
+			_, err := svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: prop.ID, Forecast: value})
+			opstest.WantError(t, err, ops.CodeValidation, fcOutOfRange)
+			if n := fcCountForecasts(t, d, prop.ID); n != 0 {
+				t.Errorf("%v: %d rows were written", value, n)
 			}
-			wantOK(t, svc.UpdateForecast(ctx, caller(user), id, fcValue(value*2), fcOnlyForecast))
 		}
-		prop := d.CreateProp(t, testdb.PropOpts{})
-		_, err := svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: prop.ID, Forecast: math.NaN()})
-		wantOK(t, err) // numeric has a NaN
 	})
 }
 
@@ -1370,10 +1371,16 @@ func TestForecastsOfAPrivateCompetitionAreHiddenFromNonMembers(t *testing.T) {
 			t.Errorf("%s sees %+v, want nothing", name, got)
 		}
 	}
-	// No view applies to these reads: a bearer caller (the member view) who
-	// is a site admin still sees what row-level security shows.
-	if got := look(t, opstest.BearerCaller(siteAdmin, ops.ScopeRead)); got != everything {
-		t.Errorf("a site admin's bearer token sees %+v, want %+v", got, everything)
+	// CHANGED ON PURPOSE (was: "no view applies to these reads", with the
+	// bearer site admin seeing everything): every one of these reads is now
+	// in the caller's view, so a site admin's bearer token (the member view)
+	// gets nothing from a private competition they are not a member of,
+	// while a member's bearer token still gets it all.
+	if got := look(t, opstest.BearerCaller(siteAdmin, ops.ScopeRead)); got != (seen{}) {
+		t.Errorf("a site admin's bearer token sees %+v, want nothing", got)
+	}
+	if got := look(t, opstest.BearerCaller(member, ops.ScopeRead)); got != everything {
+		t.Errorf("a member's bearer token sees %+v, want %+v", got, everything)
 	}
 
 	t.Run("a non-member cannot forecast", func(t *testing.T) {
@@ -1812,7 +1819,7 @@ func TestForecastDeadlineBoundaries(t *testing.T) {
 		opstest.WantError(t, err, ops.CodeValidation, fcPastUpdate)
 	})
 
-	t.Run("TRAP: nothing but the close date gates forecasting", func(t *testing.T) {
+	t.Run("TRAP: the opening date does not gate forecasting; a settlement does", func(t *testing.T) {
 		user := d.CreateUser(t, testdb.UserOpts{})
 		t.Run("a season that has not opened yet takes forecasts", func(t *testing.T) {
 			comp := d.CreateCompetition(t, testdb.CompetitionOpts{
@@ -1822,7 +1829,11 @@ func TestForecastDeadlineBoundaries(t *testing.T) {
 			env.Clock.Set(deadline.Add(-5 * day)) // before the opening date
 			wantAllowed(t, s)
 		})
-		t.Run("a resolved prop, and a voided one, take forecasts until the deadline", func(t *testing.T) {
+		// CHANGED ON PURPOSE (was "a resolved prop, and a voided one, take
+		// forecasts until the deadline", which pinned all three writes
+		// succeeding): a settled prop's outcome is known, so it takes no
+		// forecasts. Past the deadline the deadline still answers first.
+		t.Run("a resolved prop, and a voided one, take no forecasts even before the deadline", func(t *testing.T) {
 			for _, settle := range []string{"resolved", "voided"} {
 				s := build(t, user, func() testdb.PropOpts { return testdb.PropOpts{ForecastsDueDate: &deadline} })
 				for _, propID := range []int64{s.create.ID, s.update.PropID} {
@@ -1838,11 +1849,479 @@ func TestForecastDeadlineBoundaries(t *testing.T) {
 					d.CreateChoiceResolution(t, s.choice.ID, fcOutcomes(s.choiceOptions, true, false), testdb.ResolutionOpts{})
 				}
 				env.Clock.Set(deadline.Add(-time.Hour))
-				wantAllowed(t, s)
+				_, err := svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: s.create.ID, Forecast: 0.3})
+				opstest.WantError(t, err, ops.CodeValidation, fcSettled)
+				err = svc.UpdateForecast(ctx, caller(user), s.update.ID, fcValue(0.9), fcOnlyForecast)
+				opstest.WantError(t, err, ops.CodeValidation, fcSettled)
+				_, err = svc.SaveChoiceForecast(ctx, caller(user), s.choice.ID, fcSave(s.choiceOptions, 0.5, 0.5))
+				opstest.WantError(t, err, ops.CodeValidation, fcSettled)
+				if n := fcCountForecasts(t, d, s.create.ID) + fcCountForecasts(t, d, s.choice.ID); n != 0 {
+					t.Errorf("%s: %d rows were written", settle, n)
+				}
+				if h := fcStoredHeader(t, d, s.update.ID); *h.Forecast != 0.5 {
+					t.Errorf("%s: the forecast changed to %v", settle, *h.Forecast)
+				}
 				env.Clock.Set(deadline)
-				_, err := svc.SaveChoiceForecast(ctx, caller(user), s.choice.ID, fcSave(s.choiceOptions, 0.5, 0.5))
-				opstest.WantError(t, err, ops.CodeValidation, fcPastSave)
+				wantRefused(t, s)
+			}
+			// The control: the same arrangement, not settled, still accepts.
+			open := build(t, user, func() testdb.PropOpts { return testdb.PropOpts{ForecastsDueDate: &deadline} })
+			env.Clock.Set(deadline.Add(-time.Hour))
+			wantAllowed(t, open)
+		})
+	})
+}
+
+// A yes/no forecast must be a probability. forecasts.forecast is a bare
+// numeric with no CHECK, so without this 1.5, -0.25 and NaN are stored and
+// then scored. NaN and the infinities cannot arrive as JSON; they can only be
+// tried by calling the operation.
+func TestForecastValuesMustBeProbabilities(t *testing.T) {
+	env := opstest.New(t)
+	d, svc := env.DB, env.Svc
+	user := d.CreateUser(t, testdb.UserOpts{})
+	bad := []struct {
+		name  string
+		value float64
+	}{
+		{"above one", 1.5},
+		{"just above one", math.Nextafter(1, 2)},
+		{"a percentage", 55},
+		{"below zero", -0.25},
+		{"just below zero", -math.SmallestNonzeroFloat64},
+		{"NaN", math.NaN()},
+		{"plus infinity", math.Inf(1)},
+		{"minus infinity", math.Inf(-1)},
+	}
+
+	for _, c := range bad {
+		t.Run("create: "+c.name, func(t *testing.T) {
+			prop := d.CreateProp(t, testdb.PropOpts{})
+			_, err := svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: prop.ID, Forecast: c.value})
+			opstest.WantError(t, err, ops.CodeValidation, fcOutOfRange)
+			if n := fcCountForecasts(t, d, prop.ID); n != 0 {
+				t.Errorf("%d rows were written", n)
 			}
 		})
+		t.Run("update: "+c.name, func(t *testing.T) {
+			forecast := d.CreateForecast(t, user.ID, d.CreateProp(t, testdb.PropOpts{}).ID, 0.5)
+			err := svc.UpdateForecast(ctx, caller(user), forecast.ID, fcValue(c.value), fcOnlyForecast)
+			opstest.WantError(t, err, ops.CodeValidation, fcOutOfRange)
+			if h := fcStoredHeader(t, d, forecast.ID); *h.Forecast != 0.5 {
+				t.Errorf("the forecast changed to %v", *h.Forecast)
+			}
+		})
+		// Choice forecasts were already checked, by
+		// rules.ValidateChoiceForecast; this pins it.
+		t.Run("choice save: "+c.name, func(t *testing.T) {
+			for _, kind := range []string{testdb.KindAnyOf, testdb.KindOneOf} {
+				prop, options := d.CreateChoiceProp(t, kind, []string{"A", "B"}, testdb.PropOpts{})
+				before := d.CreateChoiceForecast(t, user.ID, prop.ID, fcSeedProbs(options, 0.5, 0.5))
+				_, err := svc.SaveChoiceForecast(ctx, caller(user), prop.ID, fcSave(options, c.value, 0.5))
+				opstest.WantError(t, err, ops.CodeValidation, fcBetween0And1)
+				if got := fcStoredOptions(t, d, before.ID); !fcSameOptions(got, options, 0.5, 0.5) {
+					t.Errorf("%s: stored = %+v", kind, got)
+				}
+			}
+		})
+	}
+
+	t.Run("0, 1 and what lies between are accepted", func(t *testing.T) {
+		for _, value := range []float64{0, 1, 0.5, math.SmallestNonzeroFloat64} {
+			prop := d.CreateProp(t, testdb.PropOpts{})
+			id, err := svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: prop.ID, Forecast: 0.25})
+			wantOK(t, err)
+			wantOK(t, svc.UpdateForecast(ctx, caller(user), id, fcValue(value), fcOnlyForecast))
+			other := d.CreateProp(t, testdb.PropOpts{})
+			_, err = svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: other.ID, Forecast: value})
+			wantOK(t, err)
+		}
+		prop, options := d.CreateChoiceProp(t, testdb.KindAnyOf, []string{"A", "B"}, testdb.PropOpts{})
+		_, err := svc.SaveChoiceForecast(ctx, caller(user), prop.ID, fcSave(options, 0, 1))
+		wantOK(t, err)
+	})
+
+	t.Run("the prop's own refusals come first", func(t *testing.T) {
+		closed := d.CreateProp(t, testdb.PropOpts{ForecastsDueDate: testdb.Ptr(time.Now().Add(-day))})
+		_, err := svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: closed.ID, Forecast: 1.5})
+		opstest.WantError(t, err, ops.CodeValidation, fcPastCreate)
+		choice, _ := d.CreateChoiceProp(t, testdb.KindAnyOf, []string{"A", "B"}, testdb.PropOpts{})
+		_, err = svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: choice.ID, Forecast: 1.5})
+		opstest.WantError(t, err, ops.CodeValidation, fcUsePerOption)
+		err = svc.UpdateForecast(ctx, caller(user), missingID, fcValue(1.5), fcOnlyForecast)
+		opstest.WantError(t, err, ops.CodeValidation, fcNotFound)
+		// An unknown prop with a bad value is the value's refusal: nothing
+		// about the prop was learned.
+		_, err = svc.CreateForecast(ctx, caller(user), ops.ForecastCreate{PropID: missingID, Forecast: 1.5})
+		opstest.WantError(t, err, ops.CodeValidation, fcOutOfRange)
+	})
+
+	t.Run("a null value on update is still the recorded quirk: the database refuses it", func(t *testing.T) {
+		forecast := d.CreateForecast(t, user.ID, d.CreateProp(t, testdb.PropOpts{}).ID, 0.5)
+		err := svc.UpdateForecast(ctx, caller(user), forecast.ID, ops.ForecastUpdate{Forecast: ops.Null[float64]()}, fcOnlyForecast)
+		opstest.WantError(t, err, ops.CodeDatabase, fcUpdateFailed)
+	})
+}
+
+// A site admin's bearer token is held to the member view everywhere: on
+// every prop and forecast read, and before every prop-scoped write. The site
+// admin here is NOT a member of the private competition and does NOT own the
+// personal props. With the token, those do not exist: each read returns
+// nothing from them and each write answers exactly as it does for an id that
+// is not there, and changes no row. With a session the same person keeps
+// everything row-level security gives a site admin.
+func TestBearerSiteAdminIsHeldToTheMemberView(t *testing.T) {
+	env := opstest.New(t)
+	d, svc := env.DB, env.Svc
+	siteAdmin := d.CreateAdminUser(t, testdb.UserOpts{})
+	owner := d.CreateUser(t, testdb.UserOpts{})
+	member := d.CreateUser(t, testdb.UserOpts{})
+	private := d.CreatePrivateCompetition(t, testdb.CompetitionOpts{})
+	d.AddMember(t, private.ID, member.ID, testdb.RoleForecaster)
+	public := fcOpenCompetition(t, d)
+	due := testdb.Ptr(time.Now().Add(7 * day))
+	inPrivate := func() testdb.PropOpts { return testdb.PropOpts{CompetitionID: &private.ID, ForecastsDueDate: due} }
+
+	// Public: what the token may still see.
+	pubOpen := d.CreateCompetitionProp(t, public.ID, testdb.PropOpts{})
+	pubResolved := d.CreateCompetitionProp(t, public.ID, testdb.PropOpts{})
+	pubForecast := d.CreateForecast(t, member.ID, pubOpen.ID, 0.6)
+	pubResolvedForecast := d.CreateForecast(t, member.ID, pubResolved.ID, 0.6)
+	d.CreateResolution(t, pubResolved.ID, true, testdb.ResolutionOpts{})
+
+	// Hidden from the member view: the private competition's and owner's.
+	privBinary := d.CreateProp(t, inPrivate())
+	privEmpty := d.CreateProp(t, inPrivate())
+	privResolved := d.CreateProp(t, inPrivate())
+	privChoice, privOptions := d.CreateChoiceProp(t, testdb.KindAnyOf, []string{"A", "B"}, inPrivate())
+	privForecast := d.CreateForecast(t, member.ID, privBinary.ID, 0.2)
+	d.CreateChoiceForecast(t, member.ID, privChoice.ID, fcSeedProbs(privOptions, 0.25, 0.75))
+	d.CreateForecast(t, member.ID, privResolved.ID, 0.2)
+	// Settled after the public one, so it is the most recent.
+	privResolution := d.CreateResolution(t, privResolved.ID, true, testdb.ResolutionOpts{})
+
+	persBinary := d.CreatePersonalProp(t, owner.ID, testdb.PropOpts{ForecastsDueDate: due})
+	persEmpty := d.CreatePersonalProp(t, owner.ID, testdb.PropOpts{ForecastsDueDate: due})
+	persResolved := d.CreatePersonalProp(t, owner.ID, testdb.PropOpts{ForecastsDueDate: due})
+	persChoice, persOptions := d.CreateChoiceProp(t, testdb.KindAnyOf, []string{"A", "B"}, testdb.PropOpts{UserID: &owner.ID, ForecastsDueDate: due})
+	persForecast := d.CreateForecast(t, owner.ID, persBinary.ID, 0.3)
+	d.CreateForecast(t, owner.ID, persResolved.ID, 0.3)
+	persResolution := d.CreateResolution(t, persResolved.ID, false, testdb.ResolutionOpts{})
+
+	hidden := map[int64]bool{
+		privBinary.ID: true, privEmpty.ID: true, privResolved.ID: true, privChoice.ID: true,
+		persBinary.ID: true, persEmpty.ID: true, persResolved.ID: true, persChoice.ID: true,
+	}
+	bearer := opstest.BearerCaller(siteAdmin, ops.ScopeRead, ops.ScopeWrite)
+	session := caller(siteAdmin)
+
+	// reads runs every one of the four reads, in every shape that could
+	// reach the hidden props, and returns the prop ids that came back.
+	type result struct {
+		name    string
+		propIDs []int64
+	}
+	reads := func(t *testing.T, who *ops.Caller) []result {
+		t.Helper()
+		var out []result
+		forecasts := func(name string, filter ops.ForecastFilter) {
+			list, err := svc.ListForecasts(ctx, who, filter)
+			wantOK(t, err)
+			r := result{name: "ListForecasts " + name}
+			for _, f := range list {
+				r.propIDs = append(r.propIDs, f.PropID)
+			}
+			out = append(out, r)
+		}
+		sorted, ok := ops.ParseForecastSort("forecast_id", "desc")
+		if !ok {
+			t.Fatal("forecast_id is not a sort key")
+		}
+		forecasts("(no filter)", ops.ForecastFilter{})
+		forecasts("(sorted)", ops.ForecastFilter{Sort: sorted})
+		forecasts("(the private competition)", ops.ForecastFilter{Competition: testdb.Ptr(ops.ID(private.ID))})
+		forecasts("(no competition)", ops.ForecastFilter{Competition: testdb.Ptr(ops.NullID)})
+		forecasts("(the member)", ops.ForecastFilter{UserID: &member.ID})
+		forecasts("(the owner)", ops.ForecastFilter{UserID: &owner.ID})
+		forecasts("(a private prop)", ops.ForecastFilter{PropID: &privBinary.ID})
+		forecasts("(a personal prop)", ops.ForecastFilter{PropID: &persBinary.ID})
+		forecasts("(unresolved)", ops.ForecastFilter{Resolution: []*bool{nil}})
+
+		for _, userID := range []int64{siteAdmin.ID, member.ID, owner.ID} {
+			for _, competitionID := range []int64{private.ID, public.ID} {
+				list, err := svc.ListUnforecastedProps(ctx, who, competitionID, userID)
+				wantOK(t, err)
+				out = append(out, result{name: fmt.Sprintf("ListUnforecastedProps(competition %d, user %d)", competitionID, userID), propIDs: prIDs(list)})
+			}
+			for _, competition := range []ops.NullableID{ops.ID(private.ID), ops.ID(public.ID), ops.NullID} {
+				list, err := svc.ListPropsWithUserForecasts(ctx, who, userID, competition)
+				wantOK(t, err)
+				r := result{name: fmt.Sprintf("ListPropsWithUserForecasts(user %d, %+v)", userID, competition)}
+				for _, p := range list {
+					r.propIDs = append(r.propIDs, p.PropID)
+				}
+				out = append(out, r)
+			}
+			for _, limit := range []int64{1, 10} {
+				list, err := svc.ListRecentlyResolvedForecasts(ctx, who, userID, limit)
+				wantOK(t, err)
+				r := result{name: fmt.Sprintf("ListRecentlyResolvedForecasts(user %d, limit %d)", userID, limit)}
+				for _, f := range list {
+					r.propIDs = append(r.propIDs, f.PropID)
+				}
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	seen := func(results []result) (visible, leaked map[int64]bool) {
+		visible, leaked = map[int64]bool{}, map[int64]bool{}
+		for _, r := range results {
+			for _, id := range r.propIDs {
+				if hidden[id] {
+					leaked[id] = true
+				} else {
+					visible[id] = true
+				}
+			}
+		}
+		return visible, leaked
+	}
+
+	t.Run("reads with the bearer token return nothing from what the admin is not part of", func(t *testing.T) {
+		results := reads(t, bearer)
+		for _, r := range results {
+			for _, id := range r.propIDs {
+				if hidden[id] {
+					t.Errorf("%s returned hidden prop %d", r.name, id)
+				}
+			}
+		}
+		// It is a narrowing, not a blackout: the public props still come.
+		visible, _ := seen(results)
+		if !visible[pubOpen.ID] || !visible[pubResolved.ID] {
+			t.Errorf("the public props are missing: saw %v", visible)
+		}
+	})
+
+	t.Run("the member view is applied before LIMIT: a hidden forecast does not use up a place", func(t *testing.T) {
+		// The member's most recently resolved forecast is in the private
+		// competition. With limit 1 the token must get the public one, not
+		// an empty page.
+		list, err := svc.ListRecentlyResolvedForecasts(ctx, bearer, member.ID, 1)
+		wantOK(t, err)
+		if len(list) != 1 || list[0].ForecastID != pubResolvedForecast.ID {
+			t.Errorf("limit 1 with the token = %+v, want the public forecast %d", list, pubResolvedForecast.ID)
+		}
+		list, err = svc.ListRecentlyResolvedForecasts(ctx, session, member.ID, 1)
+		wantOK(t, err)
+		if len(list) != 1 || list[0].PropID != privResolved.ID {
+			t.Errorf("limit 1 with the session = %+v, want the private prop %d", list, privResolved.ID)
+		}
+	})
+
+	t.Run("reads with the same admin's session are unchanged: everything", func(t *testing.T) {
+		_, leaked := seen(reads(t, session))
+		// privEmpty and persEmpty have no forecast but are listed by the
+		// prop-based reads; every hidden prop must appear somewhere.
+		for id := range hidden {
+			if !leaked[id] {
+				t.Errorf("the session never saw prop %d", id)
+			}
+		}
+	})
+
+	t.Run("a member's bearer token still reads their private competition", func(t *testing.T) {
+		list, err := svc.ListForecasts(ctx, opstest.BearerCaller(member, ops.ScopeRead), ops.ForecastFilter{PropID: &privBinary.ID})
+		wantOK(t, err)
+		if len(list) != 1 || list[0].ForecastID != privForecast.ID {
+			t.Errorf("list = %+v", list)
+		}
+		mine, err := svc.ListForecasts(ctx, opstest.BearerCaller(owner, ops.ScopeRead), ops.ForecastFilter{PropID: &persBinary.ID})
+		wantOK(t, err)
+		if len(mine) != 1 || mine[0].ForecastID != persForecast.ID {
+			t.Errorf("the owner's list = %+v", mine)
+		}
+	})
+
+	// snapshot is every row a write below could touch, read past row-level
+	// security.
+	snapshot := func(t *testing.T) string {
+		t.Helper()
+		var out string
+		for _, q := range []string{
+			`SELECT coalesce(json_agg(p ORDER BY p.id), '[]')::text FROM (SELECT id, text, notes, competition_id, user_id FROM props) p`,
+			`SELECT coalesce(json_agg(o ORDER BY o.id), '[]')::text FROM (SELECT id, prop_id, text FROM prop_options) o`,
+			`SELECT coalesce(json_agg(f ORDER BY f.id), '[]')::text FROM (SELECT id, prop_id, user_id, forecast FROM forecasts) f`,
+			`SELECT coalesce(json_agg(fo ORDER BY fo.forecast_id, fo.option_id), '[]')::text FROM (SELECT forecast_id, option_id, probability FROM forecast_options) fo`,
+			`SELECT coalesce(json_agg(r ORDER BY r.id), '[]')::text FROM (SELECT id, prop_id, resolution, voided, notes FROM resolutions) r`,
+		} {
+			var part string
+			if err := d.Owner.QueryRow(ctx, q).Scan(&part); err != nil {
+				t.Fatal(err)
+			}
+			out += part + "\n"
+		}
+		return out
+	}
+	// same fails unless the two errors are the same refusal (or both nil).
+	same := func(t *testing.T, what string, hiddenErr, missingErr error) {
+		t.Helper()
+		if got, want := outcome("", hiddenErr), outcome("", missingErr); got != want {
+			t.Errorf("%s: a hidden prop answers %q, a missing one %q", what, got, want)
+		}
+	}
+	notes := func(text string) (ops.PropUpdate, []string) {
+		return ops.PropUpdate{Notes: ops.Some(text)}, []string{"notes"}
+	}
+
+	t.Run("writes with the bearer token answer as for a missing prop and change no row", func(t *testing.T) {
+		before := snapshot(t)
+		for _, target := range []struct {
+			name          string
+			binary, empty testdb.Prop
+			choice        testdb.Prop
+			options       []testdb.PropOption
+			forecast      testdb.Forecast
+			resolved      testdb.Prop
+			resolution    testdb.Resolution
+		}{
+			{"the private competition", privBinary, privEmpty, privChoice, privOptions, privForecast, privResolved, privResolution},
+			{"another user's personal props", persBinary, persEmpty, persChoice, persOptions, persForecast, persResolved, persResolution},
+		} {
+			t.Run(target.name, func(t *testing.T) {
+				// CreateForecast: an unknown prop is the generic database error.
+				_, hiddenErr := svc.CreateForecast(ctx, bearer, ops.ForecastCreate{PropID: target.empty.ID, Forecast: 0.5})
+				_, missingErr := svc.CreateForecast(ctx, bearer, ops.ForecastCreate{PropID: missingID, Forecast: 0.5})
+				opstest.WantError(t, hiddenErr, ops.CodeDatabase, fcCreateFailed)
+				same(t, "CreateForecast", hiddenErr, missingErr)
+
+				// UpdateForecast: "Forecast not found".
+				hiddenErr = svc.UpdateForecast(ctx, bearer, target.forecast.ID, fcValue(0.9), fcOnlyForecast)
+				missingErr = svc.UpdateForecast(ctx, bearer, missingID, fcValue(0.9), fcOnlyForecast)
+				opstest.WantError(t, hiddenErr, ops.CodeValidation, fcNotFound)
+				same(t, "UpdateForecast", hiddenErr, missingErr)
+
+				// SaveChoiceForecast: "Proposition not found".
+				_, hiddenErr = svc.SaveChoiceForecast(ctx, bearer, target.choice.ID, fcSave(target.options, 0.5, 0.5))
+				_, missingErr = svc.SaveChoiceForecast(ctx, bearer, missingID, fcSave(target.options, 0.5, 0.5))
+				opstest.WantError(t, hiddenErr, ops.CodeNotFound, fcPropNotFound)
+				same(t, "SaveChoiceForecast", hiddenErr, missingErr)
+
+				// UpdateProp: a silent success by design...
+				in, members := notes("written through a bearer token")
+				hiddenErr = svc.UpdateProp(ctx, bearer, target.binary.ID, in, members)
+				missingErr = svc.UpdateProp(ctx, bearer, missingID, in, members)
+				wantOK(t, hiddenErr)
+				same(t, "UpdateProp", hiddenErr, missingErr)
+				// ...except where an unknown id fails too: the empty SET,
+				hiddenErr = svc.UpdateProp(ctx, bearer, target.binary.ID, ops.PropUpdate{}, nil)
+				missingErr = svc.UpdateProp(ctx, bearer, missingID, ops.PropUpdate{}, nil)
+				opstest.WantError(t, hiddenErr, ops.CodeDatabase, "Failed to update proposition")
+				same(t, "UpdateProp with nothing to set", hiddenErr, missingErr)
+				// and a value the database cannot take, whatever the row.
+				tooBig := ops.PropUpdate{CategoryID: ops.Some(int64(math.MaxInt32) + 1)}
+				hiddenErr = svc.UpdateProp(ctx, bearer, target.binary.ID, tooBig, []string{"category_id"})
+				missingErr = svc.UpdateProp(ctx, bearer, missingID, tooBig, []string{"category_id"})
+				same(t, "UpdateProp with a value outside int4", hiddenErr, missingErr)
+
+				// DeleteProp: a silent success by design.
+				hiddenErr = svc.DeleteProp(ctx, bearer, target.empty.ID)
+				missingErr = svc.DeleteProp(ctx, bearer, missingID)
+				wantOK(t, hiddenErr)
+				same(t, "DeleteProp", hiddenErr, missingErr)
+
+				// UpdatePropOptions: "not found or has no options".
+				hiddenErr = svc.UpdatePropOptions(ctx, bearer, target.choice.ID, prLabels(target.options, "X", "Y"))
+				missingErr = svc.UpdatePropOptions(ctx, bearer, missingID, prLabels(target.options, "X", "Y"))
+				opstest.WantError(t, hiddenErr, ops.CodeNotFound, prOptionsNoneFound)
+				same(t, "UpdatePropOptions", hiddenErr, missingErr)
+
+				// ResolveProp, UnresolveProp: "Proposition not found".
+				hiddenErr = svc.ResolveProp(ctx, bearer, target.binary.ID, rsYes())
+				missingErr = svc.ResolveProp(ctx, bearer, missingID, rsYes())
+				opstest.WantError(t, hiddenErr, ops.CodeNotFound, fcPropNotFound)
+				same(t, "ResolveProp", hiddenErr, missingErr)
+				hiddenErr = svc.UnresolveProp(ctx, bearer, target.resolved.ID)
+				missingErr = svc.UnresolveProp(ctx, bearer, missingID)
+				opstest.WantError(t, hiddenErr, ops.CodeNotFound, fcPropNotFound)
+				same(t, "UnresolveProp", hiddenErr, missingErr)
+
+				// DeleteResolution: "Resolution not found".
+				hiddenErr = svc.DeleteResolution(ctx, bearer, target.resolution.ID)
+				missingErr = svc.DeleteResolution(ctx, bearer, missingID)
+				opstest.WantError(t, hiddenErr, ops.CodeNotFound, "Resolution not found")
+				same(t, "DeleteResolution", hiddenErr, missingErr)
+			})
+		}
+		if after := snapshot(t); after != before {
+			t.Errorf("a refused bearer write changed the database:\nbefore %s\nafter  %s", before, after)
+		}
+	})
+
+	t.Run("the bearer token still writes what the admin is part of", func(t *testing.T) {
+		in, members := notes("a public prop, by token")
+		wantOK(t, svc.UpdateProp(ctx, bearer, pubOpen.ID, in, members))
+		if row := prPropByID(t, d, pubOpen.ID); row.Notes == nil || *row.Notes != "a public prop, by token" {
+			t.Errorf("notes = %v", row.Notes)
+		}
+		wantOK(t, svc.UpdateForecast(ctx, bearer, pubForecast.ID, fcValue(0.9), fcOnlyForecast))
+		if h := fcStoredHeader(t, d, pubForecast.ID); *h.Forecast != 0.9 {
+			t.Errorf("the public forecast is %v", *h.Forecast)
+		}
+		wantOK(t, svc.UnresolveProp(ctx, bearer, pubResolved.ID))
+		_, err := svc.CreateForecast(ctx, bearer, ops.ForecastCreate{PropID: pubResolved.ID, Forecast: 0.5})
+		wantOK(t, err)
+	})
+
+	t.Run("writes with the same admin's session are unchanged: they go through", func(t *testing.T) {
+		for _, target := range []struct {
+			binary, empty testdb.Prop
+			choice        testdb.Prop
+			options       []testdb.PropOption
+			forecast      testdb.Forecast
+			resolved      testdb.Prop
+			resolution    testdb.Resolution
+		}{
+			{privBinary, privEmpty, privChoice, privOptions, privForecast, privResolved, privResolution},
+			{persBinary, persEmpty, persChoice, persOptions, persForecast, persResolved, persResolution},
+		} {
+			id, err := svc.CreateForecast(ctx, session, ops.ForecastCreate{PropID: target.empty.ID, Forecast: 0.5})
+			wantOK(t, err)
+			if h := fcStoredHeader(t, d, id); h == nil || h.UserID != siteAdmin.ID {
+				t.Errorf("stored %+v", h)
+			}
+			wantOK(t, svc.UpdateForecast(ctx, session, target.forecast.ID, fcValue(0.9), fcOnlyForecast))
+			if h := fcStoredHeader(t, d, target.forecast.ID); *h.Forecast != 0.9 {
+				t.Errorf("a site admin's session did not update the forecast: %v", *h.Forecast)
+			}
+			_, err = svc.SaveChoiceForecast(ctx, session, target.choice.ID, fcSave(target.options, 0.5, 0.5))
+			wantOK(t, err)
+			in, members := notes("by session")
+			wantOK(t, svc.UpdateProp(ctx, session, target.binary.ID, in, members))
+			if row := prPropByID(t, d, target.binary.ID); row.Notes == nil || *row.Notes != "by session" {
+				t.Errorf("notes = %v", row.Notes)
+			}
+			wantOK(t, svc.UpdatePropOptions(ctx, session, target.choice.ID, prLabels(target.options, "X", "Y")))
+			if got := prOptionTexts(prStoredOptions(t, d, target.choice.ID)); len(got) != 2 || got[0] != "X" || got[1] != "Y" {
+				t.Errorf("options = %v", got)
+			}
+			wantOK(t, svc.DeleteResolution(ctx, session, target.resolution.ID))
+			if rsHeader(t, d, target.resolved.ID) != nil {
+				t.Error("the resolution is still there")
+			}
+			wantOK(t, svc.ResolveProp(ctx, session, target.resolved.ID, rsYes()))
+			wantOK(t, svc.UnresolveProp(ctx, session, target.resolved.ID))
+			if rsHeader(t, d, target.resolved.ID) != nil {
+				t.Error("the resolution is still there after unresolve")
+			}
+			// privResolved / persResolved carry a forecast, which blocks a
+			// delete; a fresh prop of the same sort shows the delete works.
+			gone := d.CreateProp(t, testdb.PropOpts{CompetitionID: target.binary.CompetitionID, UserID: target.binary.UserID, ForecastsDueDate: due})
+			wantOK(t, svc.DeleteProp(ctx, session, gone.ID))
+			if prPropByID(t, d, gone.ID) != nil {
+				t.Error("a site admin's session did not delete the prop")
+			}
+		}
 	})
 }
