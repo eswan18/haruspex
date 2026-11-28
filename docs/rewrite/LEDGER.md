@@ -8,11 +8,11 @@ over memory. Agents do not commit; the coordinator commits after each report.
 
 | # | Task | Directories | State |
 |---|---|---|---|
-| 0a | Inventories of the old app | `docs/rewrite/inventory/` | database, operations, platform, integrations DONE; frontend RUNNING |
+| 0a | Inventories of the old app | `docs/rewrite/inventory/` | all five DONE |
 | 0b | Design, decisions, conventions | `docs/rewrite/` | DONE |
 | 1a | Go foundation: config, db+WithRLS, schema snapshot + testdb, startup check, ops types, httpx, web, main | `api/cmd`, `api/internal/{config,db,schema,httpx,ops,web,testdb}`, `scripts/dump-test-schema.ts` | RUNNING |
 | 1b | Pure rules in Go | `api/internal/rules` | RUNNING |
-| 1c | API contract | `docs/rewrite/API.md` | RUNNING |
+| 1c | API contract | `docs/rewrite/API.md` | DONE: 56 endpoints, 74 types |
 | 2a | Auth: token validation, session middleware, refresh, OAuth routes, impersonation, me/logout | `api/internal/auth` | after 1a |
 | 2b-2f | Operations + handlers by domain (competitions/members; props/options/forecasts/resolutions; users/admin/stats/scores; suggested props/flags/prefs/categories; notify + announcements/email + unsubscribe) | `api/internal/{store,ops,api,notify}` (one file set per domain) | after 1a, 1c |
 | 2g | MCP server | `api/internal/mcp` | after 2b-2f |
@@ -33,3 +33,8 @@ over memory. Agents do not commit; the coordinator commits after each report.
 - 2026-11-28 04:52: limit reset; all four resumed with instructions to save
   work in stages. Usage is the binding constraint now: fan out less, and
   prefer finishing the foundation and contract over starting more.
+- 2026-11-28 ~05:50: usage limit hit a second time, about an hour after the
+  reset. Machine sleep also killed one agent; `caffeinate` now running.
+- 2026-11-28 09:52: limit reset. API contract and frontend inventory are on
+  disk and committed. Foundation (web, cmd left) and rules (nearly done)
+  resumed; nothing else started, pending the owner's word on pace.
