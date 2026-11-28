@@ -1,12 +1,14 @@
-import { PagePlaceholder } from "@/components/pages/page-placeholder";
+import { SuggestedPropsReview } from "./suggested-props-review";
 
 /**
- * `/admin/suggested-props` (frontend.md §2.2, page 29; was `app/admin/suggested-props/page.tsx`).
+ * `/admin/suggested-props` (frontend.md §2.2, page 29; was
+ * `app/admin/suggested-props/page.tsx`).
  *
- * PLACEHOLDER: the scaffold declares the route and this file; the page's own
- * task replaces the body. The route, its guard and its loading state are in
- * `@/routes/route-table`.
+ * The review queue reads its filter (`?reviewed=`) from the URL. The old
+ * server page only wrapped the client component in `Suspense` for
+ * `useSearchParams`; nothing needs that here. The queue loads its own data and
+ * prints its own "Loading suggestions…" line, as it did.
  */
 export default function SuggestedPropsPage() {
-  return <PagePlaceholder name="Suggested props" pattern="/admin/suggested-props" />;
+  return <SuggestedPropsReview />;
 }

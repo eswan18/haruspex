@@ -34,3 +34,11 @@ export const sendManualEmail = (input: {
 }) =>
   api.post<ManualEmailResult>(`/users/${input.user_id}/email`, input.email);
 export const sendManualEmailInvalidates = [] as const;
+
+/**
+ * E48 as a plain call, for a caller that wants the count fresh at one moment
+ * (the announcement form counts when it asks "send to everyone?" so the
+ * number in the dialog is the real one) rather than from a cache.
+ */
+export const getAnnouncementAudienceSize = () =>
+  api.get<CountResponse>("/announcements/audience-size");

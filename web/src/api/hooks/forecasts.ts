@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { api } from "../client";
 import { keys } from "../keys";
@@ -163,4 +163,47 @@ export function useRecentlyResolvedForecasts(
       }),
     enabled: userId !== undefined && (options.enabled ?? true),
   });
+}
+
+/**
+ * E24 and E20 for every one of several users in one competition: the inputs
+ * of the admin forecast-progress board, which the old page fetched with one
+ * action pair per user. `unforecasted[i]` and `forecasts[i]` belong to
+ * `userIds[i]`. The keys and requests are those of `useUnforecastedProps` and
+ * `useForecasts`, so a cached answer from either is shared. No retries: a
+ * user whose read fails is shown as "no data" at once, as the old page did.
+ */
+export function useUserProgressQueries(
+  competitionId: number | undefined,
+  userIds: readonly number[],
+) {
+  const unforecasted = useQueries({
+    queries: userIds.map((userId) => ({
+      queryKey: keys.competitions.unforecastedProps(competitionId ?? -1, userId),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<VProp[]>(`/competitions/${competitionId}/unforecasted-props`, {
+          query: { user_id: userId },
+          signal,
+        }),
+      enabled: competitionId !== undefined,
+      retry: false,
+    })),
+  });
+  const forecasts = useQueries({
+    queries: userIds.map((userId) => {
+      const query = {
+        user_id: userId,
+        competition_id: competitionId,
+        resolution: toArray(undefined),
+      };
+      return {
+        queryKey: keys.forecasts.list(query),
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          api.get<VForecast[]>("/forecasts", { query, signal }),
+        enabled: competitionId !== undefined,
+        retry: false,
+      };
+    }),
+  });
+  return { unforecasted, forecasts };
 }

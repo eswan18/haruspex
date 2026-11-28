@@ -1,12 +1,13 @@
-import { PagePlaceholder } from "@/components/pages/page-placeholder";
+import AnnouncementForm from "./announcement-form";
 
 /**
- * `/admin/announcements` (frontend.md §2.2, page 27; was `app/admin/announcements/page.tsx`).
+ * `/admin/announcements` (frontend.md §2.2, page 27; was
+ * `app/admin/announcements/page.tsx`).
  *
- * PLACEHOLDER: the scaffold declares the route and this file; the page's own
- * task replaces the body. The route, its guard and its loading state are in
- * `@/routes/route-table`.
+ * One message to everyone. The admin guard keeps non-admins off the page, and
+ * the API behind the form checks again. The page reads nothing itself: the
+ * form counts its own audience when asked to send.
  */
 export default function AnnouncementsPage() {
-  return <PagePlaceholder name="Send an announcement" pattern="/admin/announcements" />;
+  return <AnnouncementForm />;
 }
