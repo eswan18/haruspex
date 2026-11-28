@@ -1,0 +1,29 @@
+# Build ledger
+
+The coordinator's record of what has been handed out and what came back. If
+you are picking this up after losing context: trust this file and `git log`
+over memory. Agents do not commit; the coordinator commits after each report.
+
+## Phases
+
+| # | Task | Directories | State |
+|---|---|---|---|
+| 0a | Inventories of the old app | `docs/rewrite/inventory/` | database, operations, platform, integrations DONE; frontend RUNNING |
+| 0b | Design, decisions, conventions | `docs/rewrite/` | DONE |
+| 1a | Go foundation: config, db+WithRLS, schema snapshot + testdb, startup check, ops types, httpx, web, main | `api/cmd`, `api/internal/{config,db,schema,httpx,ops,web,testdb}`, `scripts/dump-test-schema.ts` | RUNNING |
+| 1b | Pure rules in Go | `api/internal/rules` | RUNNING |
+| 1c | API contract | `docs/rewrite/API.md` | RUNNING |
+| 2a | Auth: token validation, session middleware, refresh, OAuth routes, impersonation, me/logout | `api/internal/auth` | after 1a |
+| 2b-2f | Operations + handlers by domain (competitions/members; props/options/forecasts/resolutions; users/admin/stats/scores; suggested props/flags/prefs/categories; notify + announcements/email + unsubscribe) | `api/internal/{store,ops,api,notify}` (one file set per domain) | after 1a, 1c |
+| 2g | MCP server | `api/internal/mcp` | after 2b-2f |
+| 3a | Frontend scaffold: Vite, CSS and design system, router, client, auth, shell | `web/` | after frontend inventory, 1c |
+| 3b-3e | Frontend pages by area | `web/src/...` | after 3a |
+| 4a | Type generation Go -> TS, and its CI check | `api/cmd/gentypes`, `web/src/api/types.gen.ts` | after 2b-2f |
+| 4b | Dockerfile, k8s, Cloud Build, preview config | root | after 2, 3 |
+| 4c | Smoke suite retargeted | `e2e/` | after 4b |
+| 4d | CI workflows; factory guard, sensitive rule, prompts, README for the new layout | `.github/`, docs | after 4b |
+| 5 | Whole-branch review, fix wave, rehearsal notes | - | last |
+
+## Log
+
+- 2026-11-28 ~00:30: phases 1a, 1b, 1c dispatched.
