@@ -280,7 +280,24 @@ Add `register<Domain>(mux, h)` to `api.Register`. `route` does the rest:
 | E12 | DELETE …/members/{user_id} | `RemoveCompetitionMember` | `MemberRole`, `CountCompetitionAdmins`, `DeleteCompetitionMember` | TestRemoveCompetitionMember, matrix / `TestE12…` | done |
 | E13 | PATCH …/members/{user_id} | `UpdateMemberRole` | `MemberRole`, `CountCompetitionAdmins`, `UpdateCompetitionMemberRole` | TestUpdateMemberRole, matrix / `TestE13…` | done |
 | E30 | GET /categories | `ListCategories` | `ListCategories` (bare pool) | `categories_test.go` / `TestE30…` | done |
-| E14–E29, E31–E50 | | | | | not started (later tasks) |
+| E14 | GET /props | `ListProps(ctx, caller, competitionIDs, userIDs []NullableID)` | `ListProps` (`v_props.go`) | `props_test.go` TestGetProps, TestPropVisibilityUnderRowLevelSecurity, `props_matrix_test.go` / `TestE14…`, `bearer_props_test.go` | done |
+| E15 | GET /props/{id} | `GetProp` (nil, nil = the contract's `null`) | `GetProp`, `ListPropOptions` (`v_prop_options.go`), `OptionAverages`, `UserOptionProbabilities` (`forecast_options.go`) | TestGetPropById, matrix / `TestE15…` | done |
+| E16 | POST /props | `CreateProp` | `FeatureEnabled` (`feature_flags.go`, bare pool), `GetCompetition`, `MemberRole`, `InsertProp`, `InsertPropOptions` | TestCreateProp*, TestWhoMayCreateAProp, TestCreatePropAnnounce*, matrix / `TestE16…` | done |
+| E17 | PATCH /props/{id} | `UpdateProp(…, in PropUpdate, members []string)` | `UpdateProp` (`props.go`) | TestUpdateProp, matrix / `TestE17…` | done |
+| E18 | DELETE /props/{id} | `DeleteProp` | `DeleteProp` | TestDeleteProp, matrix / `TestE18…` | done |
+| E19 | PUT /props/{id}/options | `UpdatePropOptions` | `PropOptionIDs`, `UpdatePropOptionText` (`prop_options.go`) | `prop_options_test.go`, matrix / `TestE19…` | done |
+| E20 | GET /forecasts | `ListForecasts(ctx, caller, ForecastFilter)`; `ParseForecastSort` | `ListForecasts`, `ParseForecastOrder` (`v_forecasts.go`) | `forecasts_test.go` TestListForecasts, `forecasts_matrix_test.go` / `TestE20…` | done |
+| E21 | POST /forecasts | `CreateForecast` (returns the id) | `GetProp`, `InsertForecast` (`forecasts.go`) | TestCreateForecastRefusals, TestForecastDeadlineBoundaries, matrix / `TestE21…` | done |
+| E22 | PATCH /forecasts/{id} | `UpdateForecast(…, in ForecastUpdate, members []string)` | `GetForecast`, `UpdateForecastValue` | TestUpdateForecastRefusalsAndNoOps, matrix / `TestE22…` | done |
+| E23 | PUT /props/{id}/choice-forecast | `SaveChoiceForecast` (returns the id) | `GetProp`, `PropOptionIDs`, `UpsertChoiceForecastHeader`, `DeleteForecastOptions`, `InsertForecastOptions` | TestSaveChoiceForecast*, matrix / `TestE23…` | done |
+| E24 | GET …/unforecasted-props | `ListUnforecastedProps` | `ListUnforecastedProps` (`v_props.go`) | TestForecastsGetUnforecastedProps / `TestE24…` | done |
+| E25 | GET /props/with-forecasts | `ListPropsWithUserForecasts(ctx, caller, userID, NullableID)` | `ListPropsWithUserForecast` + the three option reads | TestGetPropsWithUserForecasts / `TestE25…` | done |
+| E26 | GET /forecasts/recently-resolved | `ListRecentlyResolvedForecasts(ctx, caller, userID, limit)` | `ListRecentlyResolvedForecasts` | TestGetRecentlyResolvedForecasts / `TestE26…` | done |
+| E27 | PUT /props/{id}/resolution | `ResolveProp` | `GetProp` (with the view), `MemberRole`, `PropOptionIDs`, `GetResolutionOfProp`, `InsertResolution`, `UpdateResolutionOfProp`, `DeleteResolutionOptions`, `InsertResolutionOptions` (`resolutions.go`) | `resolutions_test.go`, `resolutions_matrix_test.go` / `TestE27…`, `bearer_props_test.go` | done |
+| E28 | DELETE /props/{id}/resolution | `UnresolveProp` | `GetProp`, `MemberRole`, `DeleteResolutionOfProp` | TestUnresolvePropRemovesAResolution, matrix / `TestE28…` | done |
+| E29 | DELETE /resolutions/{id} | `DeleteResolution` | `GetPropOfResolution`, `MemberRole`, `DeleteResolution` | TestDeleteResolution, matrix / `TestE29…` | done |
+| — | scoring | none (the view scores) | `v_forecasts.score::float8` | `scoring_test.go` TestScoresMatchRulesViewScore (view = `rules.ViewScore` within 1e-12) | done |
+| E31–E50 | | | | | not started (later task) |
 
 ## Wiring (`cmd/haruspex`)
 
@@ -353,3 +370,130 @@ lists stay unordered.
 - E4, E5: the DATABASE_ERROR list should include a duplicate name
   (`competitions.name` is unique).
 - No line of API.md §4.1, §4.2 or §4.7 was found to contradict the old code.
+
+---
+
+# Second slice: props, options, forecasts, resolutions (E14–E29)
+
+State (2026-11-28): DONE, store + ops + handlers + tests. From `api/`:
+`gofmt -l .` prints nothing, `go build ./...`, `go vet ./...`,
+`go test -count=1 ./...` pass with Docker.
+
+## What the next task can reuse (shared files)
+
+- `ops/types_shared.go`: `PropKind` (enum), `IdResponse`, `EnabledResponse`,
+  `PropCreated`, and `NullableID` / `ops.ID(n)` / `ops.NullID` for query
+  parameters that are "an int or the literal null" (not a wire type).
+- `api/query.go` (new, beside `pathID`): `queryInt`, `queryIntRequired`,
+  `queryPositiveInt`, `queryBool`, `queryNullableInt(Required)`,
+  `queryNullableInts` (repeatable), `queryNullableBools` (repeatable),
+  `single`. Wrong type, missing-required, and a single-valued parameter given
+  twice are all 400 "Invalid request parameters". `api.go` gained
+  `msgUnknownSortKey`.
+- Sort allow-lists: the list lives in `store` (`forecastSortColumns`,
+  `store.ParseForecastOrder`), `ops.ParseForecastSort(sort, order)` wraps it
+  (api cannot import store), and the handler answers `!ok` with
+  `msgUnknownSortKey`. E31 should copy this.
+- `store/sqlargs.go`: `sqlArgs` (numbered placeholders for statements built
+  from optional parts), `IDFilter`, `where`.
+- `store/feature_flags.go` `FeatureEnabled(ctx, q, userID, name)`: the old
+  `featureEnabled`; E40 needs exactly this.
+- `ops.attachOptions` (in `props.go`): the old `lib/attach-options.ts` over
+  `rules.AttachOptions`; E47 will want it.
+- Request members whose raw names matter: the handler calls
+  `httpx.DecodeJSONMembers` and passes the names as `members []string`
+  (`UpdateProp`, `UpdateForecast`). `decodeBody` is NOT used there, so a null
+  reaches the operation as PATCH's "set NULL".
+- `ops.VoidedFlag`: a member decoded by hand that never fails to decode and
+  remembers "present but not a boolean". It implements `OptionalType()` so
+  `decodeBody` lets null through and the generator writes `?: boolean | null`.
+- `ops/optional_test.go` `TestWireTypesAreOrderedBySectionNumber` lists the
+  sections in order; add yours.
+- Test helpers are per-file with a prefix (`pr…`, `fc…`, `rs…`) because
+  `ops_test` is one package; `api_test` gained `newWorld`, `wantFieldsError`,
+  `wantNullBody`, `wantNumber`, `vPropMembers`, `vForecastMembers`.
+
+## Deviations from the old behaviour (for DECISIONS.md)
+
+7. **E18, E21, E22 anonymous → UNAUTHORIZED "You've been signed out. Sign in
+   again to send this."** (old functions: silent success / DATABASE_ERROR /
+   VE "Forecast not found"; no browser could reach them signed out). For E22
+   it precedes the "Unauthorized" shape check. Already in API.md §8.
+8. **Owner and author come from the session** (API.md §8): E16 `personal`
+   replaces `user_id`, `created_by_user_id` is always the caller; E21's
+   forecast is always the caller's (a site admin can no longer forecast in
+   someone's name); E17 cannot rewrite `user_id` / `created_by_user_id`.
+9. **E16 "Category is required" always runs** when category, competition and
+   `personal` are all absent (old: strict `=== null`, so an omitted field
+   skipped it). API.md §8.
+10. **E16 `kind: null` over HTTP is 400 "Invalid request body"** (first
+    slice's deviation 2); calling `ops.CreateProp` with `ops.Null[PropKind]()`
+    gives the old field error "Unknown proposition type".
+11. **E26 `limit` must be a positive integer** (400 otherwise). Old: 0 gave an
+    empty list and a negative one a DATABASE_ERROR.
+12. **Wrong JSON types and missing required members** (E19 `options`, E21
+    `prop_id`/`forecast`, E23 `probabilities`) are 400 "Invalid request body"
+    (first slice's deviation 1). NOT applied to E16 `text`: a missing text is
+    the old field error.
+13. Timestamps a client sends keep their sub-millisecond digits (the old code
+    went through a JavaScript `Date`); comparisons against the clock are made
+    at millisecond precision, as before.
+
+## Quirks reproduced on purpose
+
+No test in this area is named "SURPRISE" (S1–S11 are all elsewhere).
+`ListProps` attaches no options, ever; `GetProp` answers nil for missing or
+invisible; a site admin is refused in a private competition they do not
+administer ("Only competition admins can create props", the same text for a
+public one where the rule is "site admins"); a hidden competition is
+NOT_FOUND; prop dates are validated only when both are given; text stored
+untrimmed, options trimmed; `competition_id: 0` skips the competition checks
+(the old truthiness test) and dies on the foreign key; the flag is read from
+the bare pool before the transaction and its failure is "Failed to create
+proposition"; `UpdateProp`/`DeleteProp`/`UpdateForecast` do not check the row
+count (silent no-op under RLS); `UpdateProp` with `""` text passes, with no
+recognised member is DATABASE_ERROR, has no date validation; `kind` in a
+PATCH body is refused whatever its value; options are renamed one UPDATE at a
+time so the deferred `(prop_id, text)` constraint lets swaps and rotations
+commit; `CreateForecast` skips both checks for an invisible prop and lets the
+insert fail; forecast deadline is `<=` on the view's effective close date, at
+millisecond precision, for site admins too, and nothing checks the open date
+or a resolution; `UpdateForecast`'s wrong-shape body is UNAUTHORIZED
+"Unauthorized" and a missing forecast is VALIDATION_ERROR; a null forecast
+value reaches the kind trigger (DATABASE_ERROR); a site admin really updates
+anyone's forecast; `ListForecasts`' `resolution` filter is the boolean column
+(resolved choice props and voids count as null) and an empty non-nil list
+matches nothing; unordered lists stay unordered; `community_average` is over
+what the caller can see and null for choice props; reads take any `user_id`;
+`ResolveProp` keeps the original resolver and (when `notes` is absent) the old
+notes unless the overwrite switches between void and answer; a void counts as
+"already has a resolution" (VALIDATION_ERROR); deadlines are not checked when
+resolving; `DeleteResolution` refuses with the verb "unresolve"; only E27
+reads in the member view (a bearer site admin can still unresolve what they
+are not part of).
+
+## For API.md / the inventories (the old code and this implementation agree)
+
+- **E21 / §3.5 `ForecastCreate.forecast` / operations.md §2.5**: "out of
+  range ⇒ DATABASE_ERROR" is wrong. `forecasts.forecast` is a bare `numeric`
+  with no CHECK: 1.5, −0.25 and NaN are stored. Only `forecast_options` has
+  the 0..1 CHECK.
+- **E16 "A proposition with this text already exists" / operations.md §2.3,
+  §6.4 item 44**: unreachable with the current schema; `props.text` has no
+  unique constraint, so two props with the same text are both created. The
+  mapping (any unique violation) is kept.
+- **E19 "Options must be unique" at commit**: unreachable through the
+  operation (validation already refuses duplicate trimmed labels and every
+  option is renamed in the one call); kept, matched on the constraint name.
+- **§3.4 `PropCreate.text`** says *req*; E16 says a missing text is the field
+  error. E16 (the old code) wins: the Go member is `omitempty`.
+- **E22**: add `{"forecast": null}` → 500 "Failed to update forecast".
+- **§1.4**: say a non-repeatable query parameter given twice is 400 "Invalid
+  request parameters".
+- **E18 / operations.md §2.3 deleteProp**: `forecasts` and `resolutions` do
+  not cascade from `props` (`prop_options` does), so a prop with a forecast or
+  a resolution cannot be deleted: DATABASE_ERROR "Failed to delete prop".
+- **operations.md §4.2 / §4.3 "n/a" and "—" cells** have real answers, pinned
+  in the three matrix tests (e.g. a member of some private competition adding
+  to a public one: U(10); someone else's forecast on a private prop: S gets VE
+  "Forecast not found", M/CA a no-op, SA updates).

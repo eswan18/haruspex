@@ -51,7 +51,8 @@ func TestWireTypesAreOrderedBySectionNumber(t *testing.T) {
 			sections = append(sections, wt.Section)
 		}
 	}
-	want := []string{"3.1 Enums and the envelope", "3.2 Small shared shapes", "3.3 Competitions and members", "3.7 Categories"}
+	want := []string{"3.1 Enums and the envelope", "3.2 Small shared shapes", "3.3 Competitions and members",
+		"3.4 Props and options", "3.5 Forecasts", "3.6 Resolutions", "3.7 Categories"}
 	if len(sections) < len(want) {
 		t.Fatalf("sections = %v", sections)
 	}

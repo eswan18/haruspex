@@ -38,6 +38,7 @@ const (
 	msgInvalidBody       = "Invalid request body"
 	msgInvalidParameters = "Invalid request parameters"
 	msgInsufficientScope = "Insufficient scope"
+	msgUnknownSortKey    = "Unknown sort key"
 )
 
 // Handlers carries what the handlers share.
@@ -53,6 +54,9 @@ func Register(mux *http.ServeMux, svc *ops.Service) {
 	registerCompetitions(mux, h)
 	registerCompetitionMembers(mux, h)
 	registerCategories(mux, h)
+	registerProps(mux, h)
+	registerForecasts(mux, h)
+	registerResolutions(mux, h)
 }
 
 // endpoint is a handler reduced to its substance: given the request and the

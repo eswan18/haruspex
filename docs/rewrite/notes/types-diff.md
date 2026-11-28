@@ -207,3 +207,77 @@ export interface Category {
   updated_at: DateTime;
 }
 ```
+
+---
+
+## Props, forecasts, resolutions (E14–E29)
+
+Added 2026-11-28, same method. The generator now writes 37 names (the
+hand-written file still has 75). This section compares the 20 that the props
+task registered: `PropKind`, `IdResponse`, `EnabledResponse`, `PropCreated`
+(`ops/types_shared.go`), the eight of §3.4 (`ops/types_props.go`), the six of
+§3.5 (`ops/types_forecasts.go`) and the two of §3.6
+(`ops/types_resolutions.go`). `web/src/api/types.gen.ts` was not touched.
+
+### Result
+
+**17 of the 20 are identical** after normalisation, and match API.md §3:
+`PropKind`, `IdResponse`, `EnabledResponse`, `PropCreated`, `VProp`,
+`PropOptionSummary`, `PropWithOptions` (`extends VProp`),
+`PropWithUserForecast` (`extends VProp`), `PropUpdate`, `PropOptionsUpdate`,
+`PropOptionLabel`, `VForecast`, `ForecastWithOptions` (`extends VForecast`),
+`ForecastCreate`, `ChoiceForecastSave`, `OptionProbability`, `OptionOutcome`.
+`PropCreate`, `ForecastUpdate` and `ResolveRequest` differ, in four members,
+below.
+
+### Every difference
+
+| # | Type.member | Generated | Hand-written | Which matches API.md §3 |
+|---|---|---|---|---|
+| 1 | `PropCreate.text` | `text?: string` | `text: string` | **Hand-written.** API.md says `text` is *req*. The Go field is tagged `omitempty` on purpose: `decodeBody` answers a missing required member with the generic 400 "Invalid request body", but API.md E16 (and the old code) say a missing text is the field error `text: ["Proposition text must be at least 8 characters long"]`. The server therefore accepts a body without it and refuses it in the operation. A client should treat it as required. |
+| 2 | `ForecastUpdate.forecast` | `forecast?: number` | `forecast: number` | **Hand-written.** The Go field is an `ops.Optional[float64]` (tagged `ts:"nonnull"`) so that `{"forecast": null}` reaches the database as before, and the generator insists an Optional is `omitempty`. The body must still have exactly this one member (E22): `{}` is 403 "Unauthorized". |
+| 3 | `ResolveRequest.voided` | `voided?: boolean \| null` | `voided?: boolean` | **Hand-written.** API.md: absent = false; `null` is the error "voided must be true or false". The Go type is `ops.VoidedFlag`, decoded by hand; it reports itself to the generator (and to `decodeBody`) as an Optional so that a `null` is let through to the operation, which is why `\| null` appears. Sending `null` is always an error. |
+| 4 | `ResolveRequest.outcomes` | `outcomes?: OptionOutcome[]` | `outcomes?: OptionOutcome[] \| null` | **Hand-written**, strictly: API.md says "`null` = absent". The server does accept `null` (a Go slice decodes it as nil, and nil is "not supplied"); the generator simply never writes `\| null` for a slice. `PropCreate.options` has the same shape and there both sides say `options?: string[]`, as API.md does. |
+
+Members where the two sides agree and it is worth knowing why:
+
+- `PropCreate.kind?: PropKind` (not nullable) on both sides and in API.md.
+  In Go it is `Optional[PropKind]` tagged `ts:"nonnull"`: absent is binary,
+  any present string outside the enum (the empty string included) is the
+  `kind` field error, and `null` is the generic 400.
+- `ResolveRequest.resolution?: boolean | null` on both sides; API.md:
+  "`null` = absent".
+- `ResolveRequest.notes?: string | null` on both sides; here absent and
+  `null` differ (E27).
+- `PropUpdate.text?: string` on both sides (`ts:"nonnull"`), the other five
+  members `?: T | null`.
+
+### Order
+
+The generator writes a section's types in registration order; the
+hand-written file differs in three adjacent pairs, none of which changes a
+type:
+
+- §3.4: generated `PropOptionsUpdate`, `PropOptionLabel`; hand-written the
+  other way round. API.md lists `PropOptionsUpdate` first.
+- §3.5: generated `ChoiceForecastSave`, `OptionProbability`; hand-written the
+  other way round. API.md lists `ChoiceForecastSave` first.
+- §3.6: generated `ResolveRequest`, `OptionOutcome`; hand-written the other
+  way round. API.md lists `ResolveRequest` first.
+
+So the generated order is API.md's in all three. In §3.1 `PropKind` now sits
+between `ErrorCode` and `CompetitionRole`, as in API.md and the hand-written
+file; in §3.2 the order is `IdResponse`, `CountResponse`, `RoleResponse`,
+`EnabledResponse`, `PropCreated` on both sides.
+
+### Missing or extra
+
+None among these 20: every one exists on both sides under the same name, and
+the generator emits no type of §3.4–§3.6 that the hand-written file lacks.
+Not wire types, and correctly not generated: `ops.NullableID`,
+`ops.ForecastFilter`, `ops.ForecastSort`, `ops.VoidedFlag`.
+
+Still hand-written only (38 names): `SuggestedPropStatus`,
+`OptionalNotificationType`, `SeasonState` and every type of §3.8–§3.14.
+
+`go test ./cmd/...` passes unchanged with the new registrations.
