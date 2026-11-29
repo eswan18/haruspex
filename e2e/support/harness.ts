@@ -81,6 +81,7 @@ export const SESSION_USERS = [
   "flagTarget",
   "unsubscriber",
   "impersonationTarget",
+  "mockTruth",
 ] as const;
 export type SessionUser = (typeof SESSION_USERS)[number];
 

@@ -109,6 +109,81 @@ export interface Seed {
 
   /** Private, `user` its admin: props of each kind are created in it. */
   readerAdminCompetition: TestCompetition;
+
+  // --- the mock-truth check (mock-truth.e2e.ts) ---------------------------
+
+  /**
+   * Has a session. The admin of `mockTruthRows.competition`, and the
+   * forecaster whose forecasts the check reads, so its reads and writes see
+   * only rows seeded for it.
+   */
+  mockTruth: TestUser;
+  /** Everything else the mock-truth check reads or writes; nothing else touches these. */
+  mockTruthRows: MockTruthRows;
+}
+
+/**
+ * The rows `mock-truth.e2e.ts` asks the real server about. Each write it
+ * makes has a row of its own here, so the order its requests run in never
+ * matters, and no other spec sees any of it: the competitions are private
+ * and nobody else is a member.
+ */
+export interface MockTruthRows {
+  /** In `competition` as a forecaster: removed from it (E12). */
+  memberToRemove: TestUser;
+  /** In `competition` as a forecaster: made an admin (E13). */
+  memberToPromote: TestUser;
+  /** Not in `competition`: added to it (E11); viewed as (E52); emailed (E50). */
+  candidate: TestUser;
+  /** Deactivated by the admin (E33). */
+  deactivatable: TestUser;
+
+  /**
+   * Private, `mockTruth` its admin, `memberToRemove` and `memberToPromote`
+   * forecasters. Its props each have their own deadline, a week out.
+   */
+  competition: TestCompetition;
+  /** Binary, open, forecast by `mockTruth` at 0.3: that forecast is changed (E22). */
+  forecastToChange: { prop: TestProp; forecastId: number };
+  /** Binary, open, no forecasts: forecast (E21). */
+  binaryToForecast: TestProp;
+  /** one_of (Yes, No), open, no forecasts: forecast per option (E23). */
+  choiceToForecast: ChoiceProp;
+  /** one_of (Red, Green, Blue), open, forecast by `mockTruth`: read (E15). */
+  openChoice: ChoiceProp;
+  /** Binary, resolved true, forecast by `mockTruth` at 0.8, with notes. */
+  resolvedBinary: TestProp;
+  /** one_of (North, South), resolved North, forecast by `mockTruth`. */
+  resolvedChoice: ChoiceProp;
+  /** Binary, its text edited (E17). */
+  propToEdit: TestProp;
+  /** Binary, no forecasts: deleted (E18). */
+  propToDelete: TestProp;
+  /** any_of (Sun, Rain): its options renamed (E19). */
+  optionsToRename: ChoiceProp;
+  /** Binary, unresolved: resolved (E27). */
+  propToResolve: TestProp;
+  /** Binary, resolved: unresolved (E28). */
+  propToUnresolve: TestProp;
+  /** Binary, resolved: its resolution deleted by id (E29). */
+  resolutionToDelete: { prop: TestProp; resolutionId: number };
+
+  /** Private, no members: renamed by the admin (E5). */
+  competitionToRename: TestCompetition;
+  /** Private, no members, no props: deleted by the admin (E6). */
+  competitionToDelete: TestCompetition;
+
+  /**
+   * By `mockTruth`, accepted by the admin, with notes: read (E37). (No
+   * suggestion here is pending: suggest-prop.e2e.ts expects its own to be
+   * the only one left to review.)
+   */
+  decidedSuggestion: number;
+  /** By `mockTruth`, accepted: rejected instead (E39). */
+  suggestionToDecide: number;
+
+  /** A per-user flag row (`memberToRemove`), on: turned off (E43). */
+  flagToToggle: number;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -335,7 +410,11 @@ export async function seed(db: Kysely<Database>): Promise<Seed> {
     email: "impersonated@example.com",
   });
 
+  const { mockTruth, mockTruthRows } = await seedMockTruth(db, factory, admin, now);
+
   return {
+    mockTruth,
+    mockTruthRows,
     memberCandidate,
     forecastCompetition,
     binaryForecastProp,
@@ -367,5 +446,214 @@ export async function seed(db: Kysely<Database>): Promise<Seed> {
     privateCompetition,
     privateProp,
     personalProp,
+  };
+}
+
+/** The mock-truth check's rows (see `MockTruthRows`). */
+async function seedMockTruth(
+  db: Kysely<Database>,
+  factory: TestDataFactory,
+  admin: TestUser,
+  now: number,
+): Promise<{ mockTruth: TestUser; mockTruthRows: MockTruthRows }> {
+  const mockTruth = await factory.createUser({
+    name: "E2E Mock Truth",
+    email: "mock-truth@example.com",
+  });
+  const memberToRemove = await factory.createUser({
+    name: "E2E Mock Truth Member",
+    email: "mock-truth-member@example.com",
+  });
+  const memberToPromote = await factory.createUser({
+    name: "E2E Mock Truth Promotee",
+    email: "mock-truth-promotee@example.com",
+  });
+  // A username and a picture, so the rosters and user lists carry strings
+  // there as well as nulls.
+  await db
+    .updateTable("users")
+    .set({ username: "mock-truth-promotee", picture_url: "https://example.com/promotee.png" })
+    .where("id", "=", memberToPromote.id)
+    .execute();
+  const candidate = await factory.createUser({
+    name: "E2E Mock Truth Candidate",
+    email: "mock-truth-candidate@example.com",
+  });
+  const deactivatable = await factory.createUser({
+    name: "E2E Mock Truth Deactivatable",
+    email: "mock-truth-deactivatable@example.com",
+  });
+
+  // Authors on every row, so `created_by_user_id` and
+  // `prop_created_by_user_id` carry numbers here (the older seed rows leave
+  // them null).
+  const privateSeason = {
+    is_private: true,
+    forecasts_open_date: null,
+    forecasts_close_date: null,
+    end_date: null,
+    created_by_user_id: admin.id,
+  };
+  const competition = await factory.createCompetition({
+    name: "E2E Mock Truth Competition",
+    ...privateSeason,
+  });
+  await db
+    .insertInto("competition_members")
+    .values([
+      { competition_id: competition.id, user_id: mockTruth.id, role: "admin" },
+      { competition_id: competition.id, user_id: memberToRemove.id, role: "forecaster" },
+      { competition_id: competition.id, user_id: memberToPromote.id, role: "forecaster" },
+    ])
+    .execute();
+
+  const due = {
+    forecasts_due_date: new Date(now + 7 * DAY_MS),
+    resolution_due_date: new Date(now + 30 * DAY_MS),
+    created_by_user_id: mockTruth.id,
+  };
+  const binary = (text: string) =>
+    factory.createCompetitionProp(competition.id, { text, kind: "binary", ...due });
+  const choice = (kind: "one_of" | "any_of", labels: string[], text: string) =>
+    factory.createChoiceProp(kind, labels, { text, competition_id: competition.id, ...due });
+
+  const forecastToChangeProp = await binary("E2E mock-truth forecast to change");
+  const forecastToChange = await factory.createForecast(mockTruth.id, forecastToChangeProp.id, {
+    forecast: 0.3,
+  });
+  const binaryToForecast = await binary("E2E mock-truth binary to forecast");
+  const choiceToForecast = await choice("one_of", ["Yes", "No"], "E2E mock-truth choice to forecast");
+  const openChoice = await choice("one_of", ["Red", "Green", "Blue"], "E2E mock-truth open choice");
+  await factory.createChoiceForecast(mockTruth.id, openChoice.prop.id, [
+    { optionId: openChoice.options[0].id, probability: 0.5 },
+    { optionId: openChoice.options[1].id, probability: 0.3 },
+    { optionId: openChoice.options[2].id, probability: 0.2 },
+  ]);
+
+  const resolvedBinary = await factory.createCompetitionProp(competition.id, {
+    text: "E2E mock-truth resolved binary",
+    kind: "binary",
+    notes: "How it settles: the seed says so.",
+    ...due,
+  });
+  await factory.createForecast(mockTruth.id, resolvedBinary.id, { forecast: 0.8 });
+  await factory.createResolution(resolvedBinary.id, {
+    resolution: true,
+    user_id: admin.id,
+    notes: "Settled by the seed.",
+  });
+
+  const resolvedChoice = await choice("one_of", ["North", "South"], "E2E mock-truth resolved choice");
+  await factory.createChoiceForecast(mockTruth.id, resolvedChoice.prop.id, [
+    { optionId: resolvedChoice.options[0].id, probability: 0.7 },
+    { optionId: resolvedChoice.options[1].id, probability: 0.3 },
+  ]);
+  await factory.createChoiceResolution(
+    resolvedChoice.prop.id,
+    [
+      { optionId: resolvedChoice.options[0].id, outcome: true },
+      { optionId: resolvedChoice.options[1].id, outcome: false },
+    ],
+    { user_id: admin.id },
+  );
+
+  const propToEdit = await binary("E2E mock-truth prop to edit");
+  const propToDelete = await binary("E2E mock-truth prop to delete");
+  const optionsToRename = await choice("any_of", ["Sun", "Rain"], "E2E mock-truth options to rename");
+  const propToResolve = await binary("E2E mock-truth prop to resolve");
+  const propToUnresolve = await binary("E2E mock-truth prop to unresolve");
+  await factory.createResolution(propToUnresolve.id, { resolution: false, user_id: admin.id });
+  const resolutionToDeleteProp = await binary("E2E mock-truth resolution to delete");
+  const resolutionToDelete = await factory.createResolution(resolutionToDeleteProp.id, {
+    resolution: true,
+    user_id: admin.id,
+  });
+
+  // `mockTruth`'s own prop, so prop lists carry a personal prop
+  // (`prop_user_id` set, no competition) as the mocks' do.
+  await factory.createPersonalProp(mockTruth.id, {
+    text: "E2E mock-truth personal prop",
+    kind: "binary",
+    ...due,
+  });
+
+  const competitionToRename = await factory.createCompetition({
+    name: "E2E Mock Truth Competition To Rename",
+    ...privateSeason,
+  });
+  const competitionToDelete = await factory.createCompetition({
+    name: "E2E Mock Truth Competition To Delete",
+    ...privateSeason,
+  });
+
+  const suggest = async (values: {
+    prop: string;
+    notes?: string;
+    status?: "accepted" | "rejected";
+  }) =>
+    (
+      await db
+        .insertInto("suggested_props")
+        .values({
+          suggester_user_id: mockTruth.id,
+          prop: values.prop,
+          notes: values.notes ?? null,
+          status: values.status ?? null,
+          decided_by: values.status ? admin.id : null,
+          decided_at: values.status ? new Date(now - DAY_MS) : null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+  const decidedSuggestion = await suggest({
+    prop: "E2E mock-truth accepted suggestion",
+    notes: "Settle it from the league's own table.",
+    status: "accepted",
+  });
+  const suggestionToDecide = await suggest({
+    prop: "E2E mock-truth suggestion to reject",
+    status: "accepted",
+  });
+
+  // A default row (no user) beside a per-user one, so the flag list has
+  // both forms; neither name is one the app reads.
+  await db
+    .insertInto("feature_flags")
+    .values({ name: "mock-truth-default", user_id: null, enabled: false })
+    .execute();
+  const flagToToggle = (
+    await db
+      .insertInto("feature_flags")
+      .values({ name: "mock-truth-flag", user_id: memberToRemove.id, enabled: true })
+      .returning("id")
+      .executeTakeFirstOrThrow()
+  ).id;
+
+  return {
+    mockTruth,
+    mockTruthRows: {
+      memberToRemove,
+      memberToPromote,
+      candidate,
+      deactivatable,
+      competition,
+      forecastToChange: { prop: forecastToChangeProp, forecastId: forecastToChange.id },
+      binaryToForecast,
+      choiceToForecast,
+      openChoice,
+      resolvedBinary,
+      resolvedChoice,
+      propToEdit,
+      propToDelete,
+      optionsToRename,
+      propToResolve,
+      propToUnresolve,
+      resolutionToDelete: { prop: resolutionToDeleteProp, resolutionId: resolutionToDelete.id },
+      competitionToRename,
+      competitionToDelete,
+      decidedSuggestion,
+      suggestionToDecide,
+      flagToToggle,
+    },
   };
 }
