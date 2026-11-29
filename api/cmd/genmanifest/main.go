@@ -1,6 +1,7 @@
 // Command genmanifest writes internal/schema/manifest_gen.go from the
-// repository's migrations directory. It is run by `go generate` in
-// internal/schema, whose working directory the default paths assume.
+// repository's migrations directory, db/migrations. It is run by
+// `go generate` in internal/schema, whose working directory the default paths
+// assume.
 package main
 
 import (
@@ -12,7 +13,7 @@ import (
 )
 
 func main() {
-	migrations := flag.String("migrations", "../../../migrations", "directory holding the migration .ts files")
+	migrations := flag.String("migrations", "../../../db/migrations", "directory holding the migration .ts files")
 	out := flag.String("out", "manifest_gen.go", "file to write")
 	flag.Parse()
 

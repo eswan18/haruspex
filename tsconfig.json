@@ -1,41 +1,27 @@
 {
+  // The tools package: the migration runner and its tests (db/), the smoke
+  // suite (e2e/), the factory's rules and their tests (.github/guard,
+  // tests/guard) and the manifests test (k8s/). `web/` and `api/` are checked
+  // by their own toolchains.
   "compilerOptions": {
+    "target": "ES2022",
+    // DOM for the functions the smoke suite runs in the browser.
     "lib": ["dom", "dom.iterable", "esnext"],
-    "allowJs": true,
-    "skipLibCheck": true,
-    "strict": true,
-    "noEmit": true,
-    "esModuleInterop": true,
     "module": "esnext",
     "moduleResolution": "bundler",
-    // `scripts/build-migration-runner.ts` runs under Node's own TypeScript
-    // stripping (no tsx, no build step) during `npm run build`, and Node's ESM
-    // resolver requires a full specifier. Safe here because `noEmit` is set:
-    // nothing tsc produces can carry a `.ts` import into JavaScript.
+    // The scripts in db/ and .github/guard run under Node's own TypeScript
+    // stripping (no tsx, no build step), and Node's ESM resolver requires a
+    // full specifier. Safe because `noEmit` is set: nothing tsc produces can
+    // carry a `.ts` import into JavaScript.
     "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
     "resolveJsonModule": true,
-    "isolatedModules": true,
-    "jsx": "react-jsx",
-    "incremental": true,
-    "plugins": [
-      {
-        "name": "next"
-      }
-    ],
-    "paths": {
-      "@/*": ["./*"]
-    },
-    "target": "ES2017"
+    "isolatedModules": true
   },
-  "include": [
-    "next-env.d.ts",
-    "**/*.ts",
-    ".github/guard/**/*.ts",
-    "**/*.tsx",
-    ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
-  ],
-  // `web/` and `api/` are the rewrite (docs/rewrite): `web/` has its own
-  // tsconfig, with `@/` pointing somewhere else.
-  "exclude": ["node_modules", "web", "api"]
+  // `**` does not descend into dot-directories, so those are named.
+  "include": ["**/*.ts", ".github/guard/**/*.ts", ".config/**/*.ts"],
+  "exclude": ["node_modules", "dist", "web", "api"]
 }

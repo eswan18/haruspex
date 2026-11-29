@@ -52,8 +52,8 @@ func formatList(names []string) string {
 	return strings.Join(lines, "\n")
 }
 
-// Error is the operator-facing explanation, in the shape the old check
-// printed (lib/migrations/check.ts) so runbooks still match.
+// Error is the operator-facing explanation, in the shape the migration
+// runner's own check prints (db/runner/check.ts) so runbooks still match.
 func (e *MismatchError) Error() string {
 	sections := []string{
 		"Database schema does not match the migrations this build was compiled with.",

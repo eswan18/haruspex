@@ -16,12 +16,12 @@ import (
 
 // ReadNames returns the migration names in dir, sorted.
 //
-// It matches scripts/generate-migration-manifest.ts exactly: a migration's
+// It matches db/scripts/generate-migration-manifest.ts exactly: a migration's
 // name is its file name without ".ts", which is what kysely stores in
 // kysely_migration; only regular files ending in ".ts" count (kysely-ctl
 // ignores everything else); the order is a plain string sort. Nothing from
 // outside dir is included, in particular not the test-only
-// 00000000_bootstrap pseudo-migration in tests/helpers.
+// 00000000_bootstrap pseudo-migration in db/testing.
 func ReadNames(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

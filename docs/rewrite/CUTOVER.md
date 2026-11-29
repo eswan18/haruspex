@@ -27,7 +27,7 @@ The facts everything below rests on:
 - [ ] The branch builds: `docker build -t haruspex-rewrite:local .` from the
       repository root, no build args. That is exactly what the preview build
       runs. It fails by design if `api/internal/schema/manifest_gen.go` or
-      `lib/migrations/manifest.ts` is out of step with `migrations/`.
+      `db/runner/manifest.ts` is out of step with `db/migrations/`.
 - [ ] `npx vitest run k8s/manifests.test.ts` passes.
 - [ ] Rehearsal: `bif preview up go-rewrite`, sign in, click through. The
       preview trigger's config is pinned to `main`, so it runs main's
@@ -171,25 +171,12 @@ Build-time (Cloud Build to the Dockerfile):
 
 Do this only when rolling back to a Next image is no longer wanted.
 
-- [ ] Delete the Next app: `app/`, `components/`, `hooks/`, `stories/`,
-      `types/`, `tests/`, `proxy.ts`, `proxy.test.ts`, `instrumentation.ts`,
-      `instrumentation-client.ts`, `sentry.*.config.ts`, `next.config.mjs`,
-      `next-env.d.ts`, `postcss.config.mjs`, `components.json`,
-      `STORYBOOK_SETUP.md`, and everything in `lib/` **except
-      `lib/migrations/`**. (`DESIGN.md` has this in the cutover pull request
-      itself; either works, but the old tests are the reference until then.)
-- [ ] **Keep, because the image build needs them at these exact paths:**
-      `migrations/`, `lib/migrations/{runner,check,manifest}.ts`,
-      `scripts/build-migration-runner.ts`,
-      `scripts/generate-migration-manifest.ts`, and in the root
-      `package.json` the `build:migrate` script with `esbuild`, `kysely`, `pg`
-      (and `kysely-ctl` for writing migrations). If they move (the design
-      suggests `db/`), change together: the `migrate` stage and the
-      `COPY migrations` line in the `Dockerfile`, the allow-list in
-      `.dockerignore`, and the default path in `api/cmd/genmanifest`.
-- [ ] Trim the root `package.json` to those dependencies. Until then the
-      image's `migrate` stage runs `npm ci` over all of Next's dependencies
-      (cached, and none of it reaches the final image, but slow when cold).
+- [x] Delete the Next app, move the schema tooling to `db/` and trim the root
+      `package.json` to a tools package. Done in the cutover pull request
+      itself: the migrations are in `db/migrations/` (byte-identical), the
+      runner and its manifest in `db/runner/`, their build scripts in
+      `db/scripts/`, and the image's `migrate` stage installs only the root
+      package's `dependencies` (esbuild, kysely, pg).
 - [ ] Remove `K8S` from `k8s/haruspex-base/configmap.yaml`.
 - [ ] Delete the secrets named under **infra** above, in infra, after this
       pull request has synced and the pods have restarted.

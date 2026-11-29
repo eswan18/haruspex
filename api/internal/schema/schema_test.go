@@ -15,7 +15,7 @@ import (
 )
 
 // migrationsDir is where the migrations live relative to this package.
-const migrationsDir = "../../../migrations"
+const migrationsDir = "../../../db/migrations"
 
 func TestManifestIsCurrent(t *testing.T) {
 	names, err := manifestgen.ReadNames(migrationsDir)
@@ -27,10 +27,10 @@ func TestManifestIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(onDisk, manifestgen.Render(names)) {
-		t.Fatal("manifest_gen.go is stale relative to migrations/. Run `go generate ./internal/schema` from api/ and commit the result.")
+		t.Fatal("manifest_gen.go is stale relative to db/migrations/. Run `go generate ./internal/schema` from api/ and commit the result.")
 	}
 	if len(schema.Manifest) != len(names) {
-		t.Fatalf("Manifest has %d names, migrations/ has %d", len(schema.Manifest), len(names))
+		t.Fatalf("Manifest has %d names, db/migrations/ has %d", len(schema.Manifest), len(names))
 	}
 }
 
@@ -122,7 +122,7 @@ func TestCheckPassesAgainstTheSnapshotAsAppUser(t *testing.T) {
 	t.Parallel()
 	d := testdb.New(t)
 	if err := schema.Check(context.Background(), d.App); err != nil {
-		t.Fatalf("testdb's schema.sql does not match the manifest; regenerate it with `node scripts/dump-test-schema.ts`:\n%v", err)
+		t.Fatalf("testdb's schema.sql does not match the manifest; regenerate it with `node db/scripts/dump-test-schema.ts`:\n%v", err)
 	}
 }
 

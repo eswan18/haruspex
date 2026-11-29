@@ -4,13 +4,14 @@
 # because somebody forgot to exclude it.
 *
 
-# The migration runner bundle (the `migrate` stage).
+# The migration runner bundle (the `migrate` stage). The server stage reads
+# db/migrations too.
 !package.json
 !package-lock.json
-!scripts/build-migration-runner.ts
-!scripts/generate-migration-manifest.ts
-!lib/migrations
-!migrations
+!db/scripts/build-migration-runner.ts
+!db/scripts/generate-migration-manifest.ts
+!db/runner
+!db/migrations
 
 # The Go server (the `server` stage).
 !api

@@ -17,22 +17,23 @@
 ARG SENTRY_RELEASE=""
 
 # ---------------------------------------------------------------------------
-# The migration runner: `migrations/` compiled to one self-contained script by
-# scripts/build-migration-runner.ts, exactly as the Next image built it (the
-# same `npm run build:migrate`, the same dist/migrate output). The schema is
-# still migrated by this Node runner (docs/rewrite/DECISIONS.md, 6).
+# The migration runner: `db/migrations/` compiled to one self-contained script
+# by db/scripts/build-migration-runner.ts (`npm run build:migrate`, output in
+# dist/migrate). The schema is still migrated by this Node runner
+# (docs/rewrite/DECISIONS.md, 6).
 #
-# `npm ci` here installs the root package, which until the Next app is deleted
-# is far more than the three packages the runner needs (esbuild, kysely, pg).
-# It is its own cached layer and nothing from it reaches the final image.
+# The root package's `dependencies` are exactly what that build needs
+# (esbuild, kysely, pg); everything else in it is for development and CI, so
+# --omit=dev leaves it out. Nothing from this stage but dist/migrate reaches
+# the final image.
 FROM node:24-alpine AS migrate
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
-COPY scripts/build-migration-runner.ts scripts/generate-migration-manifest.ts ./scripts/
-COPY lib/migrations ./lib/migrations
-COPY migrations ./migrations
-# Fails when migrations/ and lib/migrations/manifest.ts disagree.
+RUN npm ci --omit=dev
+COPY db/scripts/build-migration-runner.ts db/scripts/generate-migration-manifest.ts ./db/scripts/
+COPY db/runner ./db/runner
+COPY db/migrations ./db/migrations
+# Fails when db/migrations/ and db/runner/manifest.ts disagree.
 RUN npm run build:migrate
 
 # ---------------------------------------------------------------------------
@@ -120,18 +121,18 @@ RUN go build \
       golang.org/x/oauth2
 
 # The directory layout mirrors the repository, because `go generate` in
-# internal/schema reads ../../../migrations.
-COPY migrations /src/migrations
+# internal/schema reads ../../../db/migrations.
+COPY db/migrations /src/db/migrations
 COPY api/ ./
 
 # The startup check compares the database with internal/schema/manifest_gen.go,
-# a committed file generated from migrations/. If it is stale, the runner above
-# would migrate to one schema and the server would refuse to start on it, so
-# regenerate it here and fail the build on any difference.
+# a committed file generated from db/migrations/. If it is stale, the runner
+# above would migrate to one schema and the server would refuse to start on
+# it, so regenerate it here and fail the build on any difference.
 RUN cp internal/schema/manifest_gen.go /tmp/manifest_gen.committed.go \
     && go generate ./internal/schema \
     && if ! cmp -s /tmp/manifest_gen.committed.go internal/schema/manifest_gen.go; then \
-         echo "api/internal/schema/manifest_gen.go is stale: it does not match migrations/." >&2; \
+         echo "api/internal/schema/manifest_gen.go is stale: it does not match db/migrations/." >&2; \
          echo "Run 'go generate ./internal/schema' in api/ and commit the result." >&2; \
          diff /tmp/manifest_gen.committed.go internal/schema/manifest_gen.go >&2; \
          exit 1; \

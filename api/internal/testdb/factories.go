@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The factories mirror tests/helpers/testFactories.ts: same defaults, same
+// The factories mirror db/testing/testFactories.ts: same defaults, same
 // shapes, written through the Owner pool so seeding is never subject to
 // row-level security. Each fails the test on error. Zero-valued option
 // fields mean "use the default".

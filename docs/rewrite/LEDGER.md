@@ -239,3 +239,4 @@ over memory. Agents do not commit; the coordinator commits after each report.
   failure). Guard patterns hardened twice; test agent on its final pass.
 - Reminder for CI: must run gofmt check (packageState relies on it), go
   vet/test, web typecheck/lint/test/build, types-check, guard tests, smoke.
+- 2026-11-29: branch pushed (no PR) at 86dc8e8 for the owner's preview rehearsal. ROLLBACK TAG for prod: f4e3fcb (staging and prod both on it before cutover).

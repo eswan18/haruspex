@@ -17,5 +17,7 @@
     root.classList.remove("light", "dark");
     root.classList.add(theme);
     root.style.colorScheme = theme;
-  } catch (e) {}
+  } catch {
+    // No storage, no media query: leave the default theme.
+  }
 })();

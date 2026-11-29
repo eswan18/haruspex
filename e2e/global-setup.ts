@@ -14,8 +14,8 @@ import fs from "node:fs";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import { Pool } from "pg";
 
-import type { Database } from "@/types/db_types";
-import { setup as startDatabase } from "../tests/globalSetup";
+import { setup as startDatabase } from "../db/testing/globalSetup";
+import type { Database } from "../db/types";
 import {
   APP_JWT_SECRET,
   APP_PORT,
@@ -94,12 +94,11 @@ export default async function globalSetup(): Promise<void> {
   buildWeb();
   const binary = buildServer();
 
-  process.env.TEST_USE_CONTAINERS = "true";
   await startDatabase();
   const ownerUrl = process.env.TEST_DATABASE_URL;
   const appUserUrl = process.env.TEST_RLS_DATABASE_URL;
   if (!ownerUrl || !appUserUrl) {
-    throw new Error("tests/globalSetup.ts did not set the test database URLs");
+    throw new Error("db/testing/globalSetup.ts did not set the test database URLs");
   }
 
   fs.writeFileSync(STATE.ownerDatabaseUrl, ownerUrl);
@@ -115,9 +114,9 @@ export default async function globalSetup(): Promise<void> {
   let data: Seed;
   let readerToken: string;
   try {
-    // tests/helpers/migrator.ts records its baseline schema as a migration,
+    // db/testing/migrator.ts records its baseline schema as a migration,
     // "00000000_bootstrap". The server's start-up check
-    // (api/internal/schema) knows only migrations/, so it would refuse this
+    // (api/internal/schema) knows only db/migrations/, so it would refuse this
     // database as ahead of the build and exit. Production's migration table
     // has no such row: its baseline predates kysely.
     await sql`delete from kysely_migration where name = '00000000_bootstrap'`.execute(

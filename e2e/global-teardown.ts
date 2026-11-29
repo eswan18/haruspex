@@ -4,7 +4,7 @@
  * global setup that threw part-way, so each step tolerates its piece never
  * having started, and every step runs even if an earlier one fails.
  */
-import { teardown as stopDatabase } from "../tests/globalSetup";
+import { teardown as stopDatabase } from "../db/testing/globalSetup";
 import { stopApp, stopStub } from "./support/harness";
 
 export default async function globalTeardown(): Promise<void> {

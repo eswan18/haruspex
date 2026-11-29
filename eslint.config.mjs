@@ -1,50 +1,37 @@
-import nextTypescript from "eslint-config-next/typescript";
-import nextCoreWebVitals from "eslint-config-next/core-web-vitals";
-import { dirname } from "path";
-import { fileURLToPath } from "url";
-import { FlatCompat } from "@eslint/eslintrc";
+import globals from "globals";
+import tseslint from "typescript-eslint";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-const compat = new FlatCompat({
-  baseDirectory: __dirname,
-});
-
-const eslintConfig = [
-  ...nextTypescript,
-  ...nextCoreWebVitals,
-  ...compat.extends("plugin:storybook/recommended"),
+// The tools package's TypeScript: db/, e2e/, .github/guard, tests/guard, k8s/
+// and the configs, under typescript-eslint's recommended set. That is what the
+// root linted with before (eslint-config-next/typescript, less the Next
+// rules). web/ lints itself, with ESLint's own recommended set on top.
+export default tseslint.config(
   {
     ignores: [
       "node_modules/**",
-      ".next/**",
-      "out/**",
-      "build/**",
-      // The compiled migration runner: a generated bundle of kysely, pg and
-      // migrations/, none of which this project lints at the source either.
+      // The compiled migration runner: a generated bundle.
       "dist/**",
-      "next-env.d.ts",
-      "coverage/**",
-      "storybook-static/**",
-      "migrations/**",
-      "tests/helpers/000000000000_create-initial-schema.ts",
+      "test-results/**",
+      "playwright-report/**",
+      // Migrations are never edited once applied, so they stay as written.
+      "db/migrations/**",
+      "db/testing/000000000000_create-initial-schema.ts",
       // Git worktrees: full second checkouts of this repo, node_modules and
-      // all. The ignores above are repo-relative, so without this every
-      // dependency inside a worktree gets linted as project source.
+      // all. Without this every file inside one is linted twice over.
       ".claude/worktrees/**",
-      // The rewrite (docs/rewrite). `web/` lints itself with its own config.
       "web/**",
       "api/**",
     ],
   },
+  ...tseslint.configs.recommended,
   {
-    // Allow "any" types in test files
-    files: ["**/*.test.ts", "**/*.test.tsx", "tests/**/*.ts"],
+    languageOptions: { globals: { ...globals.node } },
+  },
+  {
+    // Allow "any" in tests and test helpers.
+    files: ["**/*.test.ts", "db/testing/**/*.ts"],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
     },
   },
-];
-
-export default eslintConfig;
+);

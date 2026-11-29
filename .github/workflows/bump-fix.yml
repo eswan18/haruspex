@@ -17,8 +17,9 @@ name: Bump Fix
 #             against the rules in .github/guard (taken from the default
 #             branch), and only then commits and pushes it as the factory App.
 #   escalate  Labels the pull request and comments when the loop gives up.
-#   ready     When checks pass on a bump: merges it if it is a minor/patch
-#             update nobody had to touch and automatic merging is switched on;
+#   ready     When checks pass on a bump: merges it if it changes only
+#             dependency files, nobody had to touch it, no label holds it and
+#             automatic merging is switched on;
 #             otherwise tells the owner it is ready to review and merge.
 #
 # workflow_run always uses this file from the default branch, so a pull request
