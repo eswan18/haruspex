@@ -97,12 +97,30 @@ describe("user writes", () => {
     expect(calls).toMatchObject([{ method: "PATCH", path: "/users/2", body: { name: "Mel M." } }]);
   });
 
-  it("E34 surfaces the duplicate email message", async () => {
+  it("E34 surfaces the refusal of email, which UserUpdate no longer declares", async () => {
     server.use(
-      failEndpoint("patch", "/users/2", 400, "VALIDATION_ERROR", "A user with this email already exists"),
+      failEndpoint(
+        "patch",
+        "/users/2",
+        400,
+        "VALIDATION_ERROR",
+        "You cannot update the following fields: email",
+      ),
     );
-    const error = await failure(() => updateUser({ id: 2, update: { email: "x@example.com" } }));
-    expect(error.message).toBe("A user with this email already exists");
+    const error = await failure(() =>
+      updateUser({
+        id: 2,
+        update: {
+          // @ts-expect-error UserUpdate has no email member: the server refuses it.
+          email: "x@example.com",
+        },
+      }),
+    );
+    expect(error).toMatchObject({
+      status: 400,
+      code: "VALIDATION_ERROR",
+      message: "You cannot update the following fields: email",
+    });
   });
 
   it("invalidations cover the users, the session and the stats", () => {

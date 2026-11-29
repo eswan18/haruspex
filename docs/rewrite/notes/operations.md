@@ -177,15 +177,16 @@ no membership and no owner.
   `ts:"nonnull,acceptnull"`, so the handler lets null through and the
   TypeScript still says `voided?: boolean`.
 - **The `ts` tag vocabulary.** A comma-separated list; `cmd/gentypes`
-  refuses an unknown word and a word that changes nothing. Full text on
+  refuses an unknown word and a word that changes nothing. Both it and
+  `decodeBody` parse the tag with `ops.ParseTSTag`. Full text on
   `render` in `cmd/gentypes/gen.go`; the decisions in `notes/types.md`.
 
   | Word | Generated TypeScript | `decodeBody` (internal/api) |
   |---|---|---|
-  | `nonnull` | an `ops.Optional[T]` is `T`, not `T \| null` | refuses `null` with the generic 400, **only when `nonnull` is the whole tag** |
-  | `acceptnull` (with `nonnull`) | nothing | lets `null` through to the operation (that is what keeps the tag from being a bare `nonnull`); E27 `voided` |
+  | `nonnull` | an `ops.Optional[T]` is `T`, not `T \| null` | refuses `null` with the generic 400, unless `acceptnull` is there too |
+  | `acceptnull` (with `nonnull`) | nothing | lets `null` through to the operation; E27 `voided` |
   | `required` | no `?` although the field is `omitempty` | nothing: the member may still be absent, so the operation answers its absence (E16 `text`, E22 `forecast`) |
-  | `nullable` | adds `\| null` | nothing (a slice already accepts `null`); E27 `outcomes`, where the contract allows `null` |
+  | `nullable` | adds `\| null` | lets `null` through (a slice already accepts it); E27 `outcomes`, where the contract allows `null` |
   | `key=NAME` | names a map's index: `{ [NAME: string]: T }` | nothing |
 
   Only E5, E16, E27 and the other `decodeBody` endpoints read the tag at
@@ -233,7 +234,11 @@ Add `register<Domain>(mux, h)` to `api.Register`. `route` does the rest:
 - `decodeBody(w, r, &in)`: `httpx`'s rules (one JSON object, 1 MiB, wrong
   type → 400 "Invalid request body"), plus: a required member missing → the
   same 400; `null` for a member whose type does not include null → the same
-  400. Top-level members only.
+  400. Top-level members only. Before any of that, `httpx.DecodeJSONBody`
+  (behind `DecodeJSON` and `DecodeJSONMembers` too) refuses with the same
+  400 a body, or an object in it decoded into a struct, with two member
+  names equal ignoring case or a name that matches a field only ignoring
+  case, so an exact-name check always sees what `encoding/json` stores.
 - Scalars are wrapped (`ops.CountResponse`, `ops.RoleResponse`; add
   `IdResponse`, `EnabledResponse`, `PropCreated` to `types_shared.go`).
 - Query parameters: write `queryInt`/`queryBool` helpers in `api.go` beside
@@ -853,19 +858,17 @@ RETURNING), `SetSuggestedPropStatus`; `ListUsers`, `GetUser`,
     now treats `email` exactly as any other member a user may not set: the
     whole update is refused with "You cannot update the following fields:
     email" (same code, same message shape, the same `Object.keys` naming
-    order; any other spelling, `Email`, is named as sent). The write passes
-    email unset whatever `UserUpdate.Email` holds. Gone with it: "A user with
+    order; any other spelling, `Email`, is named as sent). The write takes
+    the name alone. Gone with it: "A user with
     this email already exists" (name has no unique constraint, so no unique
     violation is left to report). Nothing user-visible is lost: the old web
     UI never called `updateUser`.
-    **Follow-up, for after the types task:** remove the `Email` member from
-    `ops.UserUpdate` (`ops/types_users.go`, owned by that task while it
-    runs; left alone here on purpose), regenerate `web/src/api/types.gen.ts`,
-    and fix `web/src/api/hooks/users.ts`, whose comment says "one's own name
-    or email only", and its test "E34 surfaces the duplicate email message"
-    (a mocked "A user with this email already exists", a message the server
-    can no longer send). Until then the type advertises a member every
-    request with it is refused for.
+    **Follow-up done (2026-11-29):** `ops.UserUpdate` has no `Email` member
+    (and `store.UpdateUserProfile` no email column), `types.gen.ts` is
+    regenerated, and `web/src/api/hooks/users.ts` and its test say name only
+    and mock the refusal the server sends. An `email` member is still
+    refused by name, whatever its JSON type (`{"email":5}` was "Invalid
+    request body" while the field existed).
 
 ## Quirks reproduced on purpose
 

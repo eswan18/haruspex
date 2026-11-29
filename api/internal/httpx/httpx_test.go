@@ -104,7 +104,8 @@ func TestDecodeJSON(t *testing.T) {
 	}{
 		{"ok", `{"name":"a"}`, ""},
 		{"unknown members are ignored", `{"name":"a","nmae":"b","extra":{"x":[1]}}`, ""},
-		{"duplicate member, last wins", `{"name":"b","name":"a"}`, ""},
+		{"duplicate member", `{"name":"b","name":"a"}`, msgBodyInvalid},
+		{"member matching only ignoring case", `{"Name":"a"}`, msgBodyInvalid},
 		{"leading white space", " \n\t{\"name\":\"a\"}\n", ""},
 		{"malformed", `{"name":`, msgBodyInvalid},
 		{"null is not an object", `null`, msgBodyInvalid},
@@ -154,7 +155,6 @@ func TestDecodeJSONMembers(t *testing.T) {
 		{"null is present", `{"name":null}`, Members{"name"}},
 		{"unknown members are named too", `{"zzz":{"a":1,"b":[{"c":2}]},"name":"n","aaa":1}`, Members{"zzz", "name", "aaa"}},
 		{"nested names are not top level", `{"x":{"name":"n"}}`, Members{"x"}},
-		{"duplicate listed once, first position", `{"a":1,"b":2,"a":3}`, Members{"a", "b"}},
 		{"escaped name is decoded", `{"na\u006de":"n"}`, Members{"name"}},
 	}
 	for _, c := range cases {
@@ -178,13 +178,120 @@ func TestDecodeJSONMembers(t *testing.T) {
 		}
 	})
 
-	for _, body := range []string{``, `null`, `[]`, `{"name":3}`, `{"name":"a"} {}`, `{"name":"a"`} {
+	for _, body := range []string{``, `null`, `[]`, `{"name":3}`, `{"name":"a"} {}`, `{"name":"a"`, `{"a":1,"b":2,"a":3}`} {
 		_, err := DecodeJSONMembers(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(body)), &input{})
 		var opErr *ops.Error
 		if !errors.As(err, &opErr) || opErr.Code != ops.CodeValidation || opErr.Message != "Invalid request body" {
 			t.Errorf("body %q: err = %v", body, err)
 		}
 	}
+}
+
+// The member names of a body are held to one reading: nothing an exact-name
+// reader sees can differ from what encoding/json stores.
+func TestDecodeJSONBodyMemberNames(t *testing.T) {
+	type item struct {
+		ID   int64  `json:"id"`
+		Text string `json:"text"`
+	}
+	type base struct {
+		Owner string `json:"owner"`
+	}
+	type input struct {
+		base
+		Name     ops.Optional[string] `json:"name,omitempty"`
+		Status   string               `json:"status,omitempty"`
+		Kelvin   string               `json:"k,omitempty"`
+		Items    []item               `json:"items,omitempty"`
+		One      *item                `json:"one,omitempty"`
+		Wrapped  ops.Optional[[]item] `json:"wrapped,omitempty"`
+		Grid     [][]item             `json:"grid,omitempty"`
+		Labels   map[string]item      `json:"labels,omitempty"`
+		Skipped  string               `json:"-"`
+		GoName   string
+		internal string
+	}
+	ok := []struct{ name, body string }{
+		{"exact names", `{"owner":"o","name":"n","status":"s","items":[{"id":1,"text":"a"}],"one":{"id":2,"text":"b"}}`},
+		{"unknown members, any case, once each", `{"Extra":1,"other":{"A":1,"a":2}}`},
+		{"a map's keys differ only in case: they are data", `{"labels":{"a":{"id":1},"A":{"id":2}}}`},
+		{"a field with no json tag, by its Go name", `{"GoName":"x"}`},
+		{"a json:\"-\" field and an unexported one are unknown members", `{"Skipped":1,"Internal":2}`},
+		{"null and empty containers", `{"items":null,"one":null,"wrapped":null,"grid":[[]],"labels":{}}`},
+	}
+	for _, c := range ok {
+		t.Run(c.name, func(t *testing.T) {
+			var in input
+			if _, _, err := DecodeJSONBody(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(c.body)), &in); err != nil {
+				t.Fatalf("%s: %v", c.body, err)
+			}
+		})
+	}
+
+	refused := []struct{ name, body string }{
+		{"two names equal ignoring case", `{"name":"v","NAME":null}`},
+		{"the same name twice", `{"name":"v","name":null}`},
+		{"the same unknown name twice", `{"extra":1,"extra":2}`},
+		{"unknown names equal ignoring case", `{"extra":1,"EXTRA":2}`},
+		{"a field matched only ignoring case", `{"Name":"v"}`},
+		{"a promoted field matched only ignoring case", `{"OWNER":"o"}`},
+		{"a Go-named field matched only ignoring case", `{"goname":"x"}`},
+		{"the long s folds with s, as encoding/json folds it", "{\"ſtatus\":\"x\"}"},
+		{"the Kelvin sign folds with k", "{\"K\":\"x\"}"},
+		{"an escaped name is compared decoded", `{"name":"v","NAME":null}`},
+		{"inside an array of objects", `{"items":[{"id":1,"text":"a"},{"id":2,"text":"b","TEXT":"c"}]}`},
+		{"a field matched only ignoring case inside an array", `{"items":[{"ID":1}]}`},
+		{"inside a pointer to an object", `{"one":{"id":1,"id":2}}`},
+		{"inside an Optional of an array of objects", `{"wrapped":[{"Text":"a"}]}`},
+		{"inside an array of arrays", `{"grid":[[{"id":1}],[{"Id":2}]]}`},
+		{"a map's key repeated exactly", `{"labels":{"a":{"id":1},"a":{"id":2}}}`},
+		{"inside a map's value", `{"labels":{"a":{"id":1,"ID":2}}}`},
+		{"a json:\"-\" field is unknown, so only repeats count", `{"Skipped":1,"skipped":2}`},
+	}
+	for _, c := range refused {
+		t.Run(c.name, func(t *testing.T) {
+			var in input
+			_, _, err := DecodeJSONBody(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(c.body)), &in)
+			var opErr *ops.Error
+			if !errors.As(err, &opErr) || opErr.Code != ops.CodeValidation || opErr.Message != msgBodyInvalid {
+				t.Fatalf("%s: err = %v, want VALIDATION_ERROR %q", c.body, err, msgBodyInvalid)
+			}
+		})
+	}
+
+	t.Run("encoding/json does read these the way the check assumes", func(t *testing.T) {
+		// If a future encoding/json stopped matching case-insensitively (or
+		// folded differently), the rule above would need revisiting; this
+		// pins the behaviour it guards against.
+		var in input
+		if err := json.Unmarshal([]byte("{\"ſtatus\":\"x\",\"K\":\"y\",\"NAME\":null,\"Owner\":\"o\"}"), &in); err != nil {
+			t.Fatal(err)
+		}
+		if in.Status != "x" || in.Kelvin != "y" || !in.Name.Null || in.Owner != "o" {
+			t.Errorf("in = %+v", in)
+		}
+	})
+
+	t.Run("every decoder gets the rule, and the bytes come back", func(t *testing.T) {
+		body := `{"name":"v","NAME":null}`
+		var in input
+		if err := DecodeJSON(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(body)), &in); err == nil {
+			t.Error("DecodeJSON accepted it")
+		}
+		if _, err := DecodeJSONMembers(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(body)), &in); err == nil {
+			t.Error("DecodeJSONMembers accepted it")
+		}
+		// A destination that decodes itself still has its top level checked.
+		var raw json.RawMessage
+		if err := DecodeJSON(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(body)), &raw); err == nil {
+			t.Error("DecodeJSON into a RawMessage accepted it")
+		}
+		good := `{"name":"v"}`
+		got, members, err := DecodeJSONBody(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(good)), &in)
+		if err != nil || string(got) != good || len(members) != 1 || members[0] != "name" || in.Name.Value != "v" {
+			t.Errorf("bytes %q, members %v, err %v, in %+v", got, members, err, in)
+		}
+	})
 }
 
 func TestWriteJSON(t *testing.T) {

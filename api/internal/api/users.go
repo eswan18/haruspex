@@ -59,8 +59,9 @@ func (h *Handlers) setUserActive(w http.ResponseWriter, r *http.Request, caller 
 // E34 PATCH /users/{user_id}. The operation needs the body's raw member
 // names (any member but name refuses the whole update; email included, see
 // ops.UpdateUser), so the body is decoded with httpx directly, and a null
-// reaches the operation as "set NULL". ops.UserUpdate still has an email
-// member; the operation never writes it.
+// reaches the operation as "set NULL". ops.UserUpdate has no email member:
+// an email in the body is not decoded at all, and the member check refuses
+// it whatever its value.
 func (h *Handlers) updateUser(w http.ResponseWriter, r *http.Request, caller *ops.Caller) (any, error) {
 	id, err := pathID(r, "user_id")
 	if err != nil {

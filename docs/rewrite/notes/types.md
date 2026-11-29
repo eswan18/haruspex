@@ -36,7 +36,7 @@ now says what the contract says a client may send or will receive.
 |---|---|---|---|---|---|
 | 1 | `PropCreate.text` | Absent is let through the decoder, so that the operation answers it with the field error `text: ["Proposition text must be at least 8 characters long"]` (as it answers a short one), not the generic "Invalid request body". A body without it never succeeds. | §3.4: Req "opt", rules "**in effect required**, but a missing `text` is E16's field error… not §1.4's 'Invalid request body'". | `text: string;` | `ts:"required"` on a plain `string` with `omitempty`. The "opt" in the contract's column describes which error the server gives, not what a client may usefully send; the TypeScript states "in effect required". Decoder unchanged (`decodeBody` never reads `ts` for a non-Optional). |
 | 2 | `ForecastUpdate.forecast` | E22 decodes with `httpx.DecodeJSONMembers` and requires the members to be exactly `["forecast"]`: `{}` is 403 "Unauthorized"; `{"forecast": null}` reaches the database and is 500 "Failed to update forecast". | §3.5: `{ forecast: number }`, the body must have exactly this one member (E22 lists both errors). | `forecast: number;` | `ts:"nonnull,required"` on the `Optional[float64]`. E22 never consults the tag at run time. |
-| 3 | `ResolveRequest.voided` | `ops.VoidedFlag`, decoded by hand: absent = false; `true`/`false`; any other JSON value, `null` included, reaches the operation, which answers "voided must be true or false". | §3.6: `boolean`, opt; absent = false; any non-boolean (including `null`) is that error. | `voided?: boolean;` | `ts:"nonnull,acceptnull"`. `nonnull` drops `\| null` from the TypeScript; `decodeBody` refuses a null only when the tag is exactly `nonnull`, so this tag keeps the null going to the operation (`acceptnull` says that is deliberate). Pinned by `TestE27ResolveProp` (`{"voided":null}` → "voided must be true or false"). |
+| 3 | `ResolveRequest.voided` | `ops.VoidedFlag`, decoded by hand: absent = false; `true`/`false`; any other JSON value, `null` included, reaches the operation, which answers "voided must be true or false". | §3.6: `boolean`, opt; absent = false; any non-boolean (including `null`) is that error. | `voided?: boolean;` | `ts:"nonnull,acceptnull"`. `nonnull` drops `\| null` from the TypeScript; `acceptnull` tells `decodeBody` to let the null go to the operation (both read the tag with `ops.ParseTSTag`). Pinned by `TestE27ResolveProp` (`{"voided":null}` → "voided must be true or false"). |
 | 4 | `ResolveRequest.outcomes` | A slice: `null` decodes to nil, which the operation treats as "not supplied". | §3.6: `OptionOutcome[]`, opt, "`null` = absent (an empty array is *present*)". | `outcomes?: OptionOutcome[] \| null;` | `ts:"nullable"`. The contract documents `null` as an accepted input, as it does for `resolution` (`*bool`, already `boolean \| null`); the two now read alike. Pinned by `TestE27ResolveProp` (`"outcomes":null` on a void). |
 | 5 | `NotificationPreferences` | A struct with three members named `competition.member_added`, `competition.prop_added`, `admin.announcement`. | §3.11: exactly the three `OptionalNotificationType` keys, each a boolean. | `export interface NotificationPreferences { "competition.member_added": boolean; … }` | **Generator bug fixed**: a member name that is not a plain identifier (`^[A-Za-z_$][A-Za-z0-9_$]*$`) is written as a string literal. Equivalent to the hand-written mapped type `{ [K in OptionalNotificationType]: boolean }`; every use in `web/src` typechecks unchanged. Test: `TestRenderQuotesMemberNamesThatAreNotIdentifiers`. |
 
@@ -83,19 +83,18 @@ generator refuses an unknown word, and a word that would change nothing
 
 | Word | TypeScript | `decodeBody` |
 |---|---|---|
-| `nonnull` | Optional written `T` | refuses null (generic 400) when it is the whole tag |
+| `nonnull` | Optional written `T` | refuses null (generic 400), unless `acceptnull` is there too |
 | `acceptnull` | nothing | lets null through (with `nonnull`) |
 | `required` | no `?` | nothing |
-| `nullable` | adds `\| null` | nothing |
+| `nullable` | adds `\| null` | lets null through |
 | `key=NAME` | `{ [NAME: string]: T }` | nothing |
 
-`internal/api/api.go` (not this task's file) compares the whole tag with
-`"nonnull"`. That is why `acceptnull` exists; a cleaner arrangement is for
-`decodeBody` to split the list and honour `nonnull` and `acceptnull` by
-name. Until then: on a type decoded by `decodeBody`, adding a word to a bare
-`ts:"nonnull"` lets nulls through. Today the only `decodeBody` members
-tagged `nonnull` are `CompetitionUpdate.name` and `PropCreate.kind` (bare,
-refusing null) and `ResolveRequest.voided` (with `acceptnull`).
+Both read the tag with one function, `ops.ParseTSTag` (2026-11-29; before
+that `internal/api` compared the whole tag with `"nonnull"`, so adding any
+second word to a bare `nonnull` would have let nulls through). The words are
+a list: order and spacing do not matter. `TestMembersOfEveryTaggedOpsMember`
+(`internal/api/decode_test.go`) lists what `decodeBody` makes of every tagged
+member of the registered types and fails on a new tag until it is listed.
 
 ## Dates
 

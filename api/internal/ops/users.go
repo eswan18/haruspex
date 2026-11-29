@@ -123,11 +123,10 @@ var updatableUserMembers = map[string]bool{"name": true}
 //     name is not validated: an empty string is stored, a null is refused by
 //     the NOT NULL column (DATABASE_ERROR).
 //
-// in.Email is never written, whatever it holds: only the member check above
-// decides what is refused, and the write takes the name alone, so a decoder
-// that filled Email from some other spelling still cannot reach the column.
-// (The old "A user with this email already exists", for a unique violation,
-// went with it: name has no unique constraint.)
+// UserUpdate has no email member, so the refusal of email rests on the
+// member check alone; the write takes the name and nothing else. (The old
+// "A user with this email already exists", for a unique violation, went
+// with it: name has no unique constraint.)
 //
 // The row count is not checked. Sign-in overwrites name when identity sends
 // one, so this edit may not last.
@@ -145,7 +144,7 @@ func (s *Service) UpdateUser(ctx context.Context, caller *Caller, id int64, in U
 	if len(refused) > 0 {
 		return Validation("You cannot update the following fields: " + strings.Join(refused, ", "))
 	}
-	if _, err := store.UpdateUserProfile(ctx, s.pool, id, in.Name.column(), store.Column[string]{}); err != nil {
+	if _, err := store.UpdateUserProfile(ctx, s.pool, id, in.Name.column()); err != nil {
 		// store.ErrNoColumns (an empty body) lands here too.
 		return s.failure(ctx, operation, "Failed to update user", err)
 	}

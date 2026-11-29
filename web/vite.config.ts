@@ -72,6 +72,11 @@ export default defineConfig({
     globals: true,
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
     setupFiles: ["./src/test/setup.ts"],
+    // Well above the 5 s findBy/waitFor timeout set in src/test/setup.ts, so
+    // a query that fails late in a long test is reported as that query, and
+    // a slow but correct test on a busy machine is not cut off (the slowest
+    // take ~1 s at default parallelism).
+    testTimeout: 20_000,
     css: false,
     // jsdom's own origin; the client resolves `/api/v1/...` against it and
     // the MSW handlers match on the path alone.

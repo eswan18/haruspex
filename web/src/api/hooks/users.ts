@@ -62,7 +62,11 @@ export const setUserActiveInvalidates = [
   keys.announcements.all,
 ] as const;
 
-/** E34 `PATCH /users/{id}` (`updateUser`): one's own name or email only. 204. */
+/**
+ * E34 `PATCH /users/{id}` (`updateUser`): one's own name only. 204. Any other
+ * member, `email` included, refuses the whole update ("You cannot update the
+ * following fields: …"); email comes only from the identity provider.
+ */
 export const updateUser = (input: { id: number; update: UserUpdate }) =>
   api.patch(`/users/${input.id}`, input.update);
 // E51, E31, E32; rosters show names, so competitions too.

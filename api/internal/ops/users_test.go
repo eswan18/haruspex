@@ -326,9 +326,10 @@ func TestUpdateUser(t *testing.T) {
 	// other member a user may not set, and the whole update with it.
 	t.Run("refuses a change of email, naming the field, and writes nothing (not the name either)", func(t *testing.T) {
 		user := d.CreateUser(t, testdb.UserOpts{})
-		newEmail := "renamed_" + user.Name + "@example.com"
+		// UserUpdate has no email member (an email in the body is not decoded
+		// at all): the raw member names are what carry it to the operation.
 		err := svc.UpdateUser(ctx, caller(user), user.ID,
-			ops.UserUpdate{Name: ops.Some("Renamed Person"), Email: ops.Some(newEmail)}, []string{"name", "email"})
+			ops.UserUpdate{Name: ops.Some("Renamed Person")}, []string{"name", "email"})
 		opstest.WantError(t, err, ops.CodeValidation, "You cannot update the following fields: email")
 		if r := usRead(t, d, user.ID); r.Name != user.Name || r.Email != user.Email || r.IsAdmin {
 			t.Errorf("row = %+v", r)
@@ -339,17 +340,6 @@ func TestUpdateUser(t *testing.T) {
 		user := d.CreateUser(t, testdb.UserOpts{})
 		err := svc.UpdateUser(ctx, caller(user), user.ID, ops.UserUpdate{}, []string{"zeta", "email", "name", "7", "Email", "is_admin"})
 		opstest.WantError(t, err, ops.CodeValidation, "You cannot update the following fields: 7, zeta, email, Email, is_admin")
-	})
-
-	t.Run("an email in the input with no email member is never written", func(t *testing.T) {
-		// As if a decoder had filled Email from a member the check does not
-		// call "email": the write takes the name alone.
-		user := d.CreateUser(t, testdb.UserOpts{})
-		wantOK(t, svc.UpdateUser(ctx, caller(user), user.ID,
-			ops.UserUpdate{Name: ops.Some("Name Only"), Email: ops.Some("someone.else@example.com")}, []string{"name"}))
-		if r := usRead(t, d, user.ID); r.Name != "Name Only" || r.Email != user.Email {
-			t.Errorf("row = %+v", r)
-		}
 	})
 
 	t.Run("lets a user change only their name, leaving the email as it was", func(t *testing.T) {
@@ -416,11 +406,12 @@ func TestUpdateUser(t *testing.T) {
 
 	// CHANGED ON PURPOSE: this was "A user with this email already exists"
 	// (the unique violation). Email is refused before any write now, so that
-	// message can no longer happen.
+	// message can no longer happen; the value (another user's address) never
+	// reaches the operation, so only the member name is passed here, and
+	// internal/api's TestE34UpdateUser sends the address itself.
 	t.Run("refuses an email already held by another user as a member it may not set, and writes nothing", func(t *testing.T) {
 		user := d.CreateUser(t, testdb.UserOpts{})
-		other := d.CreateUser(t, testdb.UserOpts{})
-		err := svc.UpdateUser(ctx, caller(user), user.ID, ops.UserUpdate{Email: ops.Some(other.Email)}, []string{"email"})
+		err := svc.UpdateUser(ctx, caller(user), user.ID, ops.UserUpdate{}, []string{"email"})
 		opstest.WantError(t, err, ops.CodeValidation, "You cannot update the following fields: email")
 		if r := usRead(t, d, user.ID); r.Email != user.Email {
 			t.Errorf("email = %q", r.Email)

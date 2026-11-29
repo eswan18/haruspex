@@ -149,7 +149,7 @@ so their wording is new:
 | Condition | Status | `code` | `message` |
 |---|---|---|---|
 | fails the cross-site rule | 403 | `UNAUTHORIZED` | `Cross-site request refused` |
-| body is not valid JSON, is not an object, or a member has the wrong JSON type (e.g. a string where a number is required); a **required member is missing**; or a member is `null` where its type does not include null (top-level members only; endpoints that say otherwise: E16 `text`, E17, E22) | 400 | `VALIDATION_ERROR` | `Invalid request body` |
+| body is not valid JSON, is not an object, or a member has the wrong JSON type (e.g. a string where a number is required); a **required member is missing**; or a member is `null` where its type does not include null (top-level members only; endpoints that say otherwise: E16 `text`, E17, E22); or, in the body or any object in it that has a type of §3 (every endpoint, the raw-member ones included), **two member names are equal ignoring case** (exact repeats included) or a member's name matches one of the type's members **only when case is ignored** (`Name` for `name`) | 400 | `VALIDATION_ERROR` | `Invalid request body` |
 | a path id, or a query parameter, is not of the stated type; a path id is outside the int4 range; a required query parameter is missing; or a query parameter that is not repeatable is given twice | 400 | `VALIDATION_ERROR` | `Invalid request parameters` |
 | unknown `sort` key or `order` value (§1.6) | 400 | `VALIDATION_ERROR` | `Unknown sort key` |
 | no such route under `/api/v1` | 404 | `NOT_FOUND` | `Not found` |
@@ -672,7 +672,7 @@ No `user_id`: the forecast is always the caller's.
 
 **`UserActiveUpdate`** (request, E33) `{ active: boolean }` — req.
 
-**`UserUpdate`** (request, E34) `{ name?: string }` — opt; **any other member is an error, `email` included**, see E34. No format or emptiness validation. (The Go type, and so the generated TypeScript, still carries an `email` member until the types task removes it; sending it is refused.)
+**`UserUpdate`** (request, E34) `{ name?: string }` — opt; **any other member is an error, `email` included**, see E34. No format or emptiness validation. (The Go type and the generated TypeScript have no `email` member.)
 
 **`AdminStats`** (E35) — ops.md §3.9 defines every number. (Old member names were camelCase; see §8.)
 
@@ -1622,7 +1622,9 @@ Remember that an impersonating admin is not an admin (§1.3).
   otherwise the **whole** update is refused, naming the offending members in
   JavaScript's key order (array-index names first, ascending, then the order
   they appear in the body), joined with `", "`. (The handler must read the
-  raw member names in document order.)
+  raw member names in document order.) A member that is `name` only when
+  case is ignored (`Name`), and any member given twice, never get this far:
+  they are §1.4's "Invalid request body".
 - **`email` cannot be changed here** (a security fix; the old code allowed
   it). It is where notification mail goes, and it is otherwise set only from
   the identity provider's verified claims at sign-in, so it is refused like

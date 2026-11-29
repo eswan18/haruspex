@@ -117,9 +117,23 @@ func TestE34UpdateUser(t *testing.T) {
 			"You cannot update the following fields: idp_user_id, is_admin")
 		wantError(t, h.do(session(reader), "PATCH", path, `{"is_admin":true,"idp_user_id":"x"}`), 400, "VALIDATION_ERROR",
 			"You cannot update the following fields: is_admin, idp_user_id")
-		// A member given twice is named once; a null value is still a member.
-		wantError(t, h.do(session(reader), "PATCH", path, `{"picture_url":null,"name":"x","picture_url":"y"}`), 400, "VALIDATION_ERROR",
+		// A null value is still a member.
+		wantError(t, h.do(session(reader), "PATCH", path, `{"picture_url":null,"name":"x"}`), 400, "VALIDATION_ERROR",
 			"You cannot update the following fields: picture_url")
+		// CHANGED ON PURPOSE: a member given twice was named once (Object.keys
+		// over JSON.parse). Every body with two member names equal ignoring
+		// case is now refused at the door (httpx.DecodeJSONBody), so it is the
+		// generic 400, as is a member that is name only ignoring case (it
+		// would otherwise be decoded into name while the check saw another
+		// member).
+		for _, body := range []string{
+			`{"picture_url":null,"name":"x","picture_url":"y"}`,
+			`{"name":"x","name":null}`,
+			`{"name":"x","NAME":null}`,
+			`{"Name":"x"}`,
+		} {
+			wantError(t, h.do(session(reader), "PATCH", path, body), 400, "VALIDATION_ERROR", "Invalid request body")
+		}
 		if n := name(); n != "Renamed" {
 			t.Errorf("a refused update changed the name to %q", n)
 		}
@@ -139,6 +153,12 @@ func TestE34UpdateUser(t *testing.T) {
 			`{"Email":"new@example.com"}`:                     "Email",
 			`{"name":"With email","EMAIL":"new@example.com"}`: "EMAIL",
 			`{"email":null}`:                                  "email",
+			// UserUpdate has no email member, so a value of any JSON type
+			// is not decoded at all: the member check still refuses it, and
+			// it is not the generic "unknown members are ignored".
+			`{"email":5}`: "email",
+			`{"email":{"address":"new@example.com"}}`: "email",
+			`{"name":"With email","email":["a@b.c"]}`: "email",
 		} {
 			wantError(t, h.do(session(reader), "PATCH", path, body), 400, "VALIDATION_ERROR", "You cannot update the following fields: "+refused)
 		}

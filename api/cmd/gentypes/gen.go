@@ -94,24 +94,24 @@ func isDateKey(name string) bool {
 //	identifier
 //
 // The ts struct tag adjusts a member for the client, as a comma-separated
-// list. Each word must change something; one that changes nothing is an
-// error, so a tag never claims what the Go type already says.
+// list, parsed by ops.ParseTSTag (internal/api's decodeBody parses it with
+// the same function). Each word must change something; one that changes
+// nothing is an error, so a tag never claims what the Go type already says.
 //
 //	nonnull     an ops.Optional is written T, not T | null: the contract's
-//	            type has no null. internal/api's decodeBody reads this word
-//	            too, but only when it is the WHOLE tag: then it refuses a
-//	            null with the generic 400.
+//	            type has no null. decodeBody refuses a null for it with the
+//	            generic 400, unless acceptnull is there too.
 //	acceptnull  (with nonnull) changes nothing in the TypeScript. It says the
 //	            server lets a null through to the operation, which answers it
-//	            itself (E27 voided: "voided must be true or false"); being
-//	            there, it keeps the tag from being a bare nonnull.
+//	            itself (E27 voided: "voided must be true or false"), and so
+//	            decodeBody does not refuse it.
 //	required    the member is written without "?" although the Go field is
 //	            omitempty: the server lets it be absent only to answer the
 //	            absence its own way (E16 text: a field error; E22 forecast:
 //	            403), so a client must always send it.
 //	nullable    adds | null: the contract lets a client send null for a
 //	            member the Go type cannot hold as null (E27 outcomes, a slice:
-//	            null is "not supplied").
+//	            null is "not supplied"); decodeBody lets the null through.
 //	key=NAME    names a map's index signature: { [NAME: string]: T }.
 //
 // A field whose type is a struct or enum must be registered itself; an
@@ -252,7 +252,7 @@ func (g generator) member(f reflect.StructField, jsonTag string) (string, error)
 		name = f.Name
 	}
 	omitempty := strings.Contains(","+options+",", ",omitempty,")
-	opts, err := parseTS(f.Tag.Get("ts"))
+	opts, err := ops.ParseTSTag(f.Tag.Get("ts"))
 	if err != nil {
 		return "", err
 	}
@@ -268,38 +268,38 @@ func (g generator) member(f reflect.StructField, jsonTag string) (string, error)
 		if ts, err = g.typeOf(value); err != nil {
 			return "", err
 		}
-		if !opts.nonnull {
+		if !opts.NonNull {
 			ts += " | null"
 		}
 	} else {
-		if opts.nonnull {
+		if opts.NonNull {
 			return "", fmt.Errorf(`ts:"nonnull" is for an ops.Optional, not a %s (which is nullable only as a pointer)`, ft)
 		}
 		if ts, err = g.typeOf(ft); err != nil {
 			return "", err
 		}
 	}
-	if opts.nullable {
+	if opts.Nullable {
 		if strings.HasSuffix(ts, " | null") {
 			return "", fmt.Errorf(`ts:"nullable" on a member that is already nullable`)
 		}
 		ts += " | null"
 	}
-	if opts.required && !omitempty {
+	if opts.Required && !omitempty {
 		return "", fmt.Errorf(`ts:"required" on a member that is already required (no omitempty)`)
 	}
-	if opts.key != "" {
+	if opts.Key != "" {
 		if ft.Kind() != reflect.Map {
-			return "", fmt.Errorf(`ts:"key=%s" on a member that is not a map`, opts.key)
+			return "", fmt.Errorf(`ts:"key=%s" on a member that is not a map`, opts.Key)
 		}
-		ts = strings.Replace(ts, "[key: string]", "["+opts.key+": string]", 1)
+		ts = strings.Replace(ts, "[key: string]", "["+opts.Key+": string]", 1)
 	}
 	if err := checkDateName(name, value); err != nil {
 		return "", err
 	}
 
 	mark := ""
-	if omitempty && !opts.required {
+	if omitempty && !opts.Required {
 		mark = "?"
 	}
 	return fmt.Sprintf("  %s%s: %s;\n", memberName(name), mark, ts), nil
@@ -329,43 +329,6 @@ func containsTime(t reflect.Type) bool {
 		t = t.Elem()
 	}
 	return t == timeType
-}
-
-// tsOptions is a parsed ts struct tag; render's comment says what each word
-// does.
-type tsOptions struct {
-	nonnull, acceptnull, required, nullable bool
-	key                                     string
-}
-
-func parseTS(tag string) (tsOptions, error) {
-	var o tsOptions
-	if tag == "" {
-		return o, nil
-	}
-	for _, word := range strings.Split(tag, ",") {
-		switch word = strings.TrimSpace(word); {
-		case word == "nonnull":
-			o.nonnull = true
-		case word == "acceptnull":
-			o.acceptnull = true
-		case word == "required":
-			o.required = true
-		case word == "nullable":
-			o.nullable = true
-		case strings.HasPrefix(word, "key=") && len(word) > len("key="):
-			o.key = strings.TrimPrefix(word, "key=")
-		default:
-			return o, fmt.Errorf("unknown ts tag word %q in %q", word, tag)
-		}
-	}
-	if o.acceptnull && !o.nonnull {
-		return o, fmt.Errorf(`ts:"acceptnull" means something only beside nonnull, in %q`, tag)
-	}
-	if o.nonnull && o.nullable {
-		return o, fmt.Errorf(`ts tag %q is both nonnull and nullable`, tag)
-	}
-	return o, nil
 }
 
 var plainIdentifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)

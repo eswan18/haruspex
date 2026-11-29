@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"sort"
@@ -69,3 +70,71 @@ type Enum interface {
 	// Values lists every member, in the order API.md gives them.
 	Values() []string
 }
+
+// TSTag is a field's parsed `ts` struct tag, a comma-separated list of words
+// that say what the Go type alone cannot: how cmd/gentypes declares the
+// member to the client and, for two of the words, how internal/api's
+// decodeBody treats a null. It is parsed here, once, so that the generator
+// and the decoder cannot read the same tag two ways (they once did: the
+// decoder compared the whole tag with "nonnull", so adding a second word
+// would silently have let nulls through). The full meaning of each word, for
+// the TypeScript, is on cmd/gentypes' render.
+type TSTag struct {
+	// NonNull (an ops.Optional only): the contract's type has no null, so
+	// the TypeScript is T, not T | null, and decodeBody refuses a null with
+	// the generic 400, unless AcceptNull is also set.
+	NonNull bool
+	// AcceptNull (only beside NonNull): the server deliberately lets a null
+	// through to the operation, which answers it itself (E27 voided).
+	AcceptNull bool
+	// Required: the TypeScript has no "?" although the field is omitempty.
+	// The decoder still lets the member be absent; the operation answers.
+	Required bool
+	// Nullable: the contract lets a client send null for a member the Go
+	// type cannot hold as null; the TypeScript adds | null and decodeBody
+	// lets the null through.
+	Nullable bool
+	// Key names a map's index signature: { [Key: string]: T }.
+	Key string
+}
+
+// ParseTSTag reads a `ts` struct tag (the value of f.Tag.Get("ts")). An
+// unknown word, an empty key=, acceptnull without nonnull, and nonnull
+// beside nullable are errors. Whether a word suits the field's Go type
+// (nonnull on an Optional, key= on a map, and so on) is the generator's
+// check, since only it sees every registered field.
+func ParseTSTag(tag string) (TSTag, error) {
+	var t TSTag
+	if strings.TrimSpace(tag) == "" {
+		return t, nil
+	}
+	for _, word := range strings.Split(tag, ",") {
+		switch word = strings.TrimSpace(word); {
+		case word == "nonnull":
+			t.NonNull = true
+		case word == "acceptnull":
+			t.AcceptNull = true
+		case word == "required":
+			t.Required = true
+		case word == "nullable":
+			t.Nullable = true
+		case strings.HasPrefix(word, "key=") && len(word) > len("key="):
+			t.Key = strings.TrimPrefix(word, "key=")
+		default:
+			return t, fmt.Errorf("unknown ts tag word %q in %q", word, tag)
+		}
+	}
+	if t.AcceptNull && !t.NonNull {
+		return t, fmt.Errorf(`ts:"acceptnull" means something only beside nonnull, in %q`, tag)
+	}
+	if t.NonNull && t.Nullable {
+		return t, fmt.Errorf(`ts tag %q is both nonnull and nullable`, tag)
+	}
+	return t, nil
+}
+
+// RefusesNull reports whether a request decoder must refuse a null for an
+// ops.Optional member with this tag: nonnull without acceptnull. (For a
+// member that is not an Optional, null is decided by its Go type and the
+// Nullable word.)
+func (t TSTag) RefusesNull() bool { return t.NonNull && !t.AcceptNull }

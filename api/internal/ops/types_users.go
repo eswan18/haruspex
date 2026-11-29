@@ -35,13 +35,14 @@ type UserActiveUpdate struct {
 	Active bool `json:"active"`
 }
 
-// UserUpdate is E34's body: name and email, both optional, neither
-// validated. Any other member refuses the whole update; that check needs the
-// raw member names, which the handler passes alongside. A null reaches the
-// database as NULL (the columns refuse it: DATABASE_ERROR), as before.
+// UserUpdate is E34's body: the caller's own name, optional and not
+// validated. Any other member refuses the whole update, email included (it
+// is set only from the identity provider's verified claims); that check
+// needs the raw member names, which the handler passes alongside. A null
+// name reaches the database as NULL (the column refuses it: DATABASE_ERROR),
+// as before.
 type UserUpdate struct {
-	Name  Optional[string] `json:"name,omitempty" ts:"nonnull"`
-	Email Optional[string] `json:"email,omitempty" ts:"nonnull"`
+	Name Optional[string] `json:"name,omitempty" ts:"nonnull"`
 }
 
 // UserSort is an order for E31 taken from the allow-list of API.md section

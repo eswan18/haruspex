@@ -78,19 +78,16 @@ func SetUserDeactivatedAt(ctx context.Context, q db.Querier, id int64, at *time.
 	return tag.RowsAffected(), nil
 }
 
-// UpdateUserProfile sets whichever of name and email is Set (a nil Value
-// writes NULL, which the NOT NULL columns refuse) and returns the number of
-// rows changed. With neither set it returns ErrNoColumns: the old query
-// builder sent an empty SET, which Postgres refused. An email another user
-// already has is refused by users_email_key.
-func UpdateUserProfile(ctx context.Context, q db.Querier, id int64, name, email Column[string]) (int64, error) {
+// UpdateUserProfile sets a user's name when it is Set (a nil Value writes
+// NULL, which the NOT NULL column refuses) and returns the number of rows
+// changed. With it unset it returns ErrNoColumns: the old query builder sent
+// an empty SET, which Postgres refused. Email is not a profile column here:
+// it is set only from the identity provider's claims at sign-in.
+func UpdateUserProfile(ctx context.Context, q db.Querier, id int64, name Column[string]) (int64, error) {
 	var a sqlArgs
 	var sets []string
 	if name.Set {
 		sets = append(sets, "name = "+a.add(name.Value))
-	}
-	if email.Set {
-		sets = append(sets, "email = "+a.add(email.Value))
 	}
 	if len(sets) == 0 {
 		return 0, ErrNoColumns

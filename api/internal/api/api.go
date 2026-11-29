@@ -143,28 +143,41 @@ func pathID(r *http.Request, name string) (int64, error) {
 //   - Required members. A field whose json tag has `omitempty` may be left
 //     out; any other field is required.
 //   - Null. A member may be null only if its type includes null: a pointer,
-//     a slice or map, or an ops.Optional not tagged `ts:"nonnull"`.
-//     (encoding/json would silently leave the field at its zero value, so
-//     {"name": null} would otherwise create a competition named "".)
+//     a slice or map, an ops.Optional whose ts tag does not refuse null
+//     (ops.TSTag.RefusesNull: nonnull without acceptnull), or a field whose
+//     ts tag has nullable. (encoding/json would silently leave the field at
+//     its zero value, so {"name": null} would otherwise create a competition
+//     named "".)
 //
 // Breaking either is the generic 400 "Invalid request body", the same answer
 // the decoder gives a member of the wrong JSON type. The old code let both
 // reach the database as NULL and reported its refusal as that endpoint's
 // DATABASE_ERROR; see docs/rewrite/notes/operations.md. Unknown members are
 // ignored. Only top-level members are checked.
+//
+// The checks look members up by exact name, which agrees with what the
+// decoder stored only because httpx has already refused a body with two
+// names equal ignoring case, or with a name that matches a field only when
+// case is ignored (httpx.DecodeJSONBody).
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
-	// httpx owns the body rules (size limit, must be one object); it is
-	// asked to decode into a value that just keeps the bytes, so they can be
-	// read twice here.
-	var raw rawBody
-	if _, err := httpx.DecodeJSONMembers(w, r, &raw); err != nil {
+	// httpx owns the body rules (size limit, must be one object, one reading
+	// of every member name) and decodes into dst; it hands back the bytes so
+	// the raw values can be read here.
+	raw, _, err := httpx.DecodeJSONBody(w, r, dst)
+	if err != nil {
 		return err
+	}
+	members, err := membersOf(reflect.TypeOf(dst).Elem())
+	if err != nil {
+		// A ts tag ops cannot parse: a server bug, not a bad request. The
+		// generator refuses the same tag, so this cannot pass the tests.
+		return fmt.Errorf("decoding into %T: %w", dst, err)
 	}
 	var values map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return ops.Validation(msgInvalidBody).WithCause(err)
 	}
-	for _, m := range membersOf(reflect.TypeOf(dst).Elem()) {
+	for _, m := range members {
 		value, present := values[m.name]
 		switch {
 		case !present && m.required:
@@ -173,18 +186,6 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
 			return ops.Validation(msgInvalidBody).WithCause(fmt.Errorf("member %q may not be null", m.name))
 		}
 	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return ops.Validation(msgInvalidBody).WithCause(err)
-	}
-	return nil
-}
-
-// rawBody keeps a JSON value's bytes instead of decoding them.
-type rawBody []byte
-
-// UnmarshalJSON copies the bytes; the decoder reuses its buffer.
-func (b *rawBody) UnmarshalJSON(data []byte) error {
-	*b = append((*b)[:0], data...)
 	return nil
 }
 
@@ -198,14 +199,20 @@ type member struct {
 
 var optionalType = reflect.TypeFor[interface{ OptionalType() reflect.Type }]()
 
-// membersOf lists t's JSON members, looking through embedded structs.
-func membersOf(t reflect.Type) []member {
+// membersOf lists t's JSON members, looking through embedded structs. The
+// ts tag is read with ops.ParseTSTag, the generator's own parser, so a word
+// means the same to both.
+func membersOf(t reflect.Type) ([]member, error) {
 	var out []member
 	for i := range t.NumField() {
 		f := t.Field(i)
 		tag, tagged := f.Tag.Lookup("json")
 		if f.Anonymous && !tagged && f.Type.Kind() == reflect.Struct {
-			out = append(out, membersOf(f.Type)...)
+			embedded, err := membersOf(f.Type)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, embedded...)
 			continue
 		}
 		if !f.IsExported() || tag == "-" {
@@ -215,14 +222,23 @@ func membersOf(t reflect.Type) []member {
 		if name == "" {
 			name = f.Name
 		}
+		ts, err := ops.ParseTSTag(f.Tag.Get("ts"))
+		if err != nil {
+			return nil, fmt.Errorf("%s.%s: %w", t.Name(), f.Name, err)
+		}
 		m := member{name: name, required: !strings.Contains(","+options+",", ",omitempty,")}
 		switch f.Type.Kind() {
 		case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 			m.nullable = true
 		default:
-			m.nullable = f.Type.Implements(optionalType) && f.Tag.Get("ts") != "nonnull"
+			switch {
+			case ts.Nullable:
+				m.nullable = true
+			case f.Type.Implements(optionalType):
+				m.nullable = !ts.RefusesNull()
+			}
 		}
 		out = append(out, m)
 	}
-	return out
+	return out, nil
 }

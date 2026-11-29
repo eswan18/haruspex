@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -282,6 +284,13 @@ func TestE16CreateProp(t *testing.T) {
 	body := func(format string, args ...any) string { return fmt.Sprintf(format, args...) }
 	privateBody := body(`{"text":"Will the handler create it?","competition_id":%d,"forecasts_due_date":%q,"resolution_due_date":%q}`,
 		w.private.ID, w.future.Format(time.RFC3339), w.later.Format(time.RFC3339))
+	// withText is privateBody with another text and extra members appended.
+	// (Not a second "text": a member given twice is refused, see
+	// TestBodyMemberNamesHaveOneReading.)
+	withText := func(b, text, more string) string {
+		b = strings.Replace(b, `"text":"Will the handler create it?"`, `"text":`+strconv.Quote(text), 1)
+		return b[:len(b)-1] + more + "}"
+	}
 
 	t.Run("200 PropCreated", func(t *testing.T) {
 		out := object(t, h.do(session(w.admin), "POST", "/props", privateBody))
@@ -399,12 +408,12 @@ func TestE16CreateProp(t *testing.T) {
 	t.Run("notify_members tells the notifier after the commit; without it nobody is told", func(t *testing.T) {
 		h.Svc.Wait()
 		before := len(h.Notifier.PropAddedCalls())
-		object(t, h.do(session(w.admin), "POST", "/props", privateBody[:len(privateBody)-1]+`,"text":"Quiet one, no mail please"}`))
+		object(t, h.do(session(w.admin), "POST", "/props", withText(privateBody, "Quiet one, no mail please", "")))
 		h.Svc.Wait()
 		if n := len(h.Notifier.PropAddedCalls()); n != before {
 			t.Fatalf("notified %d times without notify_members", n-before)
 		}
-		out := object(t, h.do(session(w.admin), "POST", "/props", privateBody[:len(privateBody)-1]+`,"text":"Loud one, tell everyone","notify_members":true}`))
+		out := object(t, h.do(session(w.admin), "POST", "/props", withText(privateBody, "Loud one, tell everyone", `,"notify_members":true`)))
 		h.Svc.Wait()
 		calls := h.Notifier.PropAddedCalls()
 		if len(calls) != before+1 {
@@ -430,7 +439,7 @@ func TestE16CreateProp(t *testing.T) {
 	t.Run("a notifier that panics does not fail the create", func(t *testing.T) {
 		h.Notifier.Panic = true
 		defer func() { h.Svc.Wait(); h.Notifier.Panic = false }()
-		out := object(t, h.do(session(w.admin), "POST", "/props", privateBody[:len(privateBody)-1]+`,"text":"The mail blows up here","notify_members":true}`))
+		out := object(t, h.do(session(w.admin), "POST", "/props", withText(privateBody, "The mail blows up here", `,"notify_members":true`)))
 		if h.propRow(t, int64(wantNumber(t, out, "prop_id"))) == nil {
 			t.Error("the prop was not written")
 		}
