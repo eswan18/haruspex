@@ -195,3 +195,47 @@ over memory. Agents do not commit; the coordinator commits after each report.
   factory guard/tiers/prompts; README + CLAUDE.md; review pass (incl. the
   ten resolve tests ported from names, and the E33 self-deactivation
   answer in the last slice's deviation 2).
+- 2026-11-28 evening: types switch committed (bf6a9ac). Running on Opus:
+  smoke suite; "tidy" (decodeBody tag list, case-variant member names,
+  `email` out of `UserUpdate`, frontend test flake); guard tests.
+- Factory guard rewritten by the coordinator for the new layout (NOT yet
+  committed; `.github/guard/{policy,sensitive,run}.ts`), tests being
+  rewritten by an Opus agent told to attack the rules and report holes
+  without editing them. Rulings:
+  - Ruling: agent may edit `web/src` (.ts/.tsx/.css) and
+    `api/internal/{rules,ops,store,api,notify}` (.go) only; `mcp` is wholly
+    off-limits for now (the gate lives there; tools change rarely). Cost if
+    wrong: an MCP tool issue goes to `needs-human`.
+  - Ruling: `web/src/mocks/` is editable source, because the mock-truth
+    check compares it with the real server. Cost if wrong: none until that
+    check exists, so it MUST exist before cutover.
+  - Ruling: unread = `web/src` (unless uncheckable code loading or a new
+    outside host) and `api/internal/rules` (unless a non-pure import,
+    TestMain, init, a compiler directive, or a skip). Everything else waits.
+  - Ruling: Go module bumps never auto-merge at cutover (no go.mod
+    classifier yet); npm bumps keep the minor/patch rule per directory.
+    bump-fix.yml still needs teaching about `web/` and `api/`.
+  - Ruling: guard tests stay in `tests/guard` on vitest; the root
+    package.json survives the Next deletion as the tools package (migration
+    runner, Playwright, guard tests).
+  - The agent cannot run gentypes, so `make types-check` must PRINT the diff
+    it wants; the repair round can then apply it. Verify this.
+- 2026-11-29 owner answers: DECISIONS 5, 6, 8, 53, 60 confirmed; refusing
+  duplicate body members confirmed; rules-unread and MCP-off-limits
+  confirmed; ALL dependency bumps (npm and Go, any level) may merge without
+  him when CI passes (replaces the minor/patch rule); Dependabot alerts and
+  security updates turned ON (done via API); aim to cut over TODAY (11-29).
+  Still open with him: frontend-unread vs CSP (7, 8).
+- Tidy committed (796633d). Smoke committed (a9e8c74).
+- CSP built (config CSP_IMG_SRC/CSP_CONNECT_SRC, web.WithPolicy, theme.js
+  out of index.html, k8s configmaps). NOT committed: needs a browser run;
+  add a CSP-violation failure to e2e fixtures once mock-truth agent is off
+  the harness.
+- Guard round 2 found build-time holes (?raw imports, Tailwind @plugin run
+  code in the Docker web stage, which held SENTRY_AUTH_TOKEN). Structural
+  fix: source-map upload moved to its own Dockerfile RUN using the `sentry`
+  CLI (transitive dep of @sentry/vite-plugin; keep that devDependency);
+  vite no longer loads the plugin. Upload is UNVERIFIED (non-fatal on
+  failure). Guard patterns hardened twice; test agent on its final pass.
+- Reminder for CI: must run gofmt check (packageState relies on it), go
+  vet/test, web typecheck/lint/test/build, types-check, guard tests, smoke.

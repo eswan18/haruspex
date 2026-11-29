@@ -1235,6 +1235,8 @@ describe("the lists and the tree", () => {
     expect(waiting.sort()).toEqual([
       "web/src/api/client.test.ts",
       "web/src/api/client.ts",
+      "web/src/components/competition-view/sheet.tsx",
+      "web/src/components/dashboard/dashboard-view.tsx",
       "web/src/components/forecast-stats/forecast-stats.tsx",
       "web/src/components/forms/competition-form-schema.ts",
       "web/src/components/status-indicators/environment-indicator.tsx",

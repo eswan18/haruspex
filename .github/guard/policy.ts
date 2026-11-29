@@ -41,6 +41,17 @@ const ALLOWED_AREAS: { dir: string; extensions: string[] }[] = [
 const CHECKED_MOCKS = "web/src/mocks/";
 
 /**
+ * Exactly the files that comparison loads (e2e/support/mock-truth/mocks.ts):
+ * the .ts files directly in the directory, except the one that starts the
+ * stand-in server for the tests, which it does not load.
+ */
+function isCheckedMock(path: string): boolean {
+  if (!path.startsWith(CHECKED_MOCKS)) return false;
+  const name = path.slice(CHECKED_MOCKS.length);
+  return !name.includes("/") && name.endsWith(".ts") && name !== "server.ts";
+}
+
+/**
  * Dependency manifests, which only the bump bot's PRs may change: the root
  * package (the migration runner, the browser suite, these rules' tests), the
  * frontend, and the Go module.
@@ -139,7 +150,7 @@ function isTestFile(path: string): boolean {
   const segments = path.split("/");
   const name = segments[segments.length - 1];
   if (name.endsWith("_test.go")) return true;
-  if (path.startsWith(CHECKED_MOCKS)) {
+  if (isCheckedMock(path)) {
     // The stand-in server itself is source; a test of it is still a test.
     return /\.(test|spec)\.[^/]+$/.test(name);
   }
@@ -197,7 +208,7 @@ function isNewTestPath(path: string): boolean {
   if (!isAppPath(path)) return false;
   const segments = path.split("/");
   if (segments.slice(0, -1).some((dir) => TEST_DIRS.includes(dir))) {
-    return path.startsWith(CHECKED_MOCKS) && /\.(test|spec)\.tsx?$/.test(path);
+    return isCheckedMock(path) && /\.(test|spec)\.ts$/.test(path);
   }
   const name = segments[segments.length - 1];
   return name.endsWith("_test.go") || /\.(test|spec)\.tsx?$/.test(name);

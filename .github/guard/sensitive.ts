@@ -170,6 +170,8 @@ export const RULES_ALWAYS_READ = [
   "whatwgurl",
   // Decides which links an announcement's mail may carry.
   "announcement",
+  // The helpers those share.
+  "doc",
 ];
 
 const ACCESS_NAMES =
@@ -200,7 +202,7 @@ const RULES_FILE_NAME = /^[a-z0-9]+(?:_test)?\.go$/;
  * purpose: Vite's `import.meta.env` is how the frontend reads its settings.
  */
 const UNCHECKABLE_LOADING =
-  /\bimport\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\(\s*(?!["'][^"'`$\\\n?]*["']\s*\))|\b(?:require|createRequire|getBuiltinModule|eval|Function|globalThis|Reflect|Proxy|importScripts)\b|\bglobal\s*[.[]|\b(?:window|self|top|parent|frames|document)\s*(?:\?\.)?\s*\[|\.constructor\b|\bnew\s+(?:Worker|SharedWorker)\b|\bserviceWorker\b|\bset(?:Timeout|Interval)\s*\(\s*["'`]|\\(?:x[0-9a-fA-F]|u[0-9a-fA-F{])/;
+  /\bimport\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\(\s*(?!["'][^"'`$\\\n?]*["']\s*\))|\b(?:require|createRequire|getBuiltinModule|eval|Function|globalThis|Reflect|Proxy|importScripts)\b|(?<![-.\w])global(?![-\w])|\b(?:window|self|top|parent|frames|document)\s*(?:\?\.|!)?\s*\[|\(\s*(?:window|self|top|parent|frames|document)\b[^()]*\)\s*(?:\?\.|!)?\s*\[|=\s*(?:window|self|top|parent|frames)\s*(?:[;,)\n]|as\b|$)|\.constructor\b|\bnew\s+(?:Worker|SharedWorker)\b|\bserviceWorker\b|\bset(?:Timeout|Interval)\s*\(\s*["'`]|\\(?:x[0-9a-fA-F]|u[0-9a-fA-F{])/;
 
 /**
  * Reaching the machine the build and the tests run on. Frontend modules are
@@ -221,6 +223,7 @@ const BUILD_MACHINE: [RegExp, string][] = [
   ],
   // Any query on a module path: the bundler reads many (?raw, ?url,
   // &lang.css, ...) and will read more.
+  [/["'`][^"'`\n]*[?&](?:raw|url|inline|worker|sharedworker|init|lang)\b[^"'`\n]*["'`]/, "imports a file as data"],
   [
     /\b(?:from|import)\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\(?\s*["'`][^"'`\n]*\?|["'`](?:\.\.?|@)?\/[^"'`\n\s]*[?&](?:raw|url|inline|worker|sharedworker|init|lang)\b/,
     "imports a file as data",

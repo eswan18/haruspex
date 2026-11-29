@@ -396,12 +396,10 @@ describe("evaluate: tests and what they are built on", () => {
 describe("evaluate: the checked stand-in server (web/src/mocks)", () => {
   it.each([
     "web/src/mocks/handlers.ts",
-    "web/src/mocks/server.ts",
     "web/src/mocks/fixtures.ts",
     "web/src/mocks/builders.ts",
     "web/src/mocks/props.ts",
     "web/src/mocks/new-endpoint.ts",
-    "web/src/mocks/sub/x.ts",
   ])("lets the agent edit %s", (path) => {
     expect(blocked(path)).toEqual([]);
     expect(blocked(path, { status: "added" })).toEqual([]);
@@ -807,8 +805,6 @@ describe("evaluate: an agent allowed to add tests", () => {
     "web/src/pages/x.spec.tsx",
     // A test of the stand-in server, beside it.
     "web/src/mocks/handlers-extra.test.ts",
-    "web/src/mocks/sub/x.spec.tsx",
-    "web/src/mocks/fixtures/x.test.ts",
   ])("accepts the new test file %s", (path) => {
     expect(allowed([file("web/src/lib/x.ts"), added(path)])).toEqual([]);
   });
@@ -941,5 +937,19 @@ describe("the allowed places and the tree", () => {
       const expected = allowedGo.some((area) => dir.startsWith(area)) && !testHelper;
       expect(blocked(`${dir}zz.go`).length === 0, dir).toBe(expected);
     }
+  });
+});
+
+describe("evaluate: the stand-in server exemption is only the files CI compares", () => {
+  it.each([
+    "web/src/mocks/server.ts",
+    "web/src/mocks/sub/x.ts",
+    "web/src/mocks/handlers.tsx",
+  ])("blocks %s", (path) => {
+    expect(verdict(FACTORY, [file(path)]).violations).not.toEqual([]);
+  });
+
+  it("still lets the agent edit a handler file", () => {
+    expect(verdict(FACTORY, [file("web/src/mocks/props.ts")]).violations).toEqual([]);
   });
 });

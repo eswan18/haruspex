@@ -400,3 +400,47 @@ Collected from the inventories; each has a file and line there.
     refused as invalid:** an announcement with no "test" flag (it went to
     everyone), a set-active request with no value (it deactivated the user),
     and a suggestion status update with nothing in it.
+
+## The owner's answers on 2026-11-29
+
+Entries 5, 6, 8, 53 and 60 are confirmed as built.
+
+62. **A request body has one reading.** A body whose member names repeat,
+    or differ only by letter case, is refused as invalid. The JSON decoder
+    matches names ignoring case and lets a later one win, so the checks for
+    "required" and "may not be null" could be passed with one spelling and
+    undone with another. Three answers change as a result: a profile update
+    sending `Name` or `NAME` gets "Invalid request body" where it used to
+    get "You cannot update the following fields: NAME"; a forecast update
+    sending `Forecast` gets 400 where it used to get 403; and an `email`
+    member of any type in a profile update is refused by name.
+
+63. **Frontend changes from the factory merge to staging unread, and the
+    browser is told what a page may reach.** The API decides again who may
+    do what, so a frontend change cannot give anyone a power they lack, but
+    it runs with the session of whoever opens the page. The server now
+    sends a content security policy: scripts from this site only; requests
+    to this site and Sentry only; images from this site and identity's
+    avatar bucket only. The outside hosts come from `CSP_IMG_SRC` and
+    `CSP_CONNECT_SRC` in each environment's configmap. `CSP_IMG_SRC` must
+    equal identity's `STORAGE_PUBLIC_URL` for that environment, or avatars
+    stop loading. What this does not stop: an unread frontend change acting
+    as the reader through the API. That reaches staging only, and is listed
+    as unread at promotion.
+
+64. **The pure rules merge unread, except the ones that decide access.**
+    Scoring, deadlines and validation are pinned by tests the agent cannot
+    edit. Prop write access and the sign-in return path always wait, as
+    does any rules file that imports something able to reach outside a
+    function, keeps state, or could change how its package's tests run.
+
+65. **The MCP package is off-limits to the factory agent** for now, because
+    the token gate lives in it. An issue about an MCP tool goes to a person.
+
+66. **Every dependency bump may merge without the owner once checks pass:**
+    npm or Go, patch, minor or major. This replaces the minor-and-patch
+    rule. The week's cooldown before a version is proposed stays.
+
+67. **The frontend's stand-in server (`web/src/mocks`) is editable by the
+    agent,** because the smoke suite compares its answers with the real
+    server's. Its tests are still tests.
