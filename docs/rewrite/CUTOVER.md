@@ -246,7 +246,6 @@ run on a preview against real identity and a Neon branch.
    connection (off, as in the old app, in both `db/runner/runner.ts` and
    `api/internal/db`); Storybook was not carried over; the two
    Docker-backed tests of the compiled migration runner were deleted with
-   the old test harness; sign-out fires one stray request that gets a 401
-   (smoke finding F2); the bifrost registry's comments and the fleet notes
+   the old test harness; the bifrost registry's comments and the fleet notes
    still describe Next; `K8S` stays in the base configmap until rolling back
    to a Next image is off the table; bundle size (decision 44).

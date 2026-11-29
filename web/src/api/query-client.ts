@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { notifyManager, QueryClient } from "@tanstack/react-query";
 
 import { isApiError } from "./errors";
 import { keys } from "./keys";
@@ -41,13 +41,37 @@ export function createQueryClient(): QueryClient {
  * stopping impersonation): everything cached was fetched as someone else.
  *
  * `me` is refetched first and in place, so the shell does not flash its
- * loading state; every other query is then reset, which refetches the ones on
- * screen and drops the rest.
+ * loading state. Every other query is then dropped, and nothing else is
+ * fetched here: which queries the new reader should send is decided by the
+ * next render, which is the first to see the new `me` (a query enabled only
+ * for a signed-in reader turns off, the guard replaces a signed-in page with a
+ * redirect, the caller navigates). Each dropped query is
+ *
+ * - reset, so a component showing it hears that its data is gone and
+ *   re-renders: nothing of the previous reader stays on screen; and
+ * - removed from the cache, so on that render its observer attaches to a
+ *   fresh query, which it fetches only if its `enabled` holds for the new
+ *   reader.
+ *
+ * (A query cancelled mid-way through its first fetch has no data to drop, so
+ * its component is not told to re-render; it fetches on its next render. Every
+ * caller navigates straight after, which re-renders the page.)
+ *
+ * Refetching on the spot (`resetQueries`) is what this replaced: it fetched
+ * every query on screen with the options of the render before, as the old
+ * reader saw them, so signing out asked for the navbar's feature flag and a
+ * signed-in page's own data with no session, and the server refused them
+ * (smoke finding F2, docs/rewrite/notes/smoke.md).
  */
 export async function resetSession(queryClient: QueryClient): Promise<void> {
   await queryClient.cancelQueries();
   await queryClient.refetchQueries({ queryKey: keys.me });
-  await queryClient.resetQueries({
-    predicate: (query) => query.queryKey[0] !== keys.me[0],
+  const queryCache = queryClient.getQueryCache();
+  notifyManager.batch(() => {
+    for (const query of queryCache.findAll()) {
+      if (query.queryKey[0] === keys.me[0]) continue;
+      query.reset();
+      queryCache.remove(query);
+    }
   });
 }

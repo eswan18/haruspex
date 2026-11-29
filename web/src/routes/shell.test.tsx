@@ -235,6 +235,45 @@ describe("navbar: a signed-in reader", () => {
     expect(screen.queryByRole("button", { name: "User menu" })).not.toBeInTheDocument();
     expect(screen.queryByText("Success")).not.toBeInTheDocument();
   });
+
+  it("signs out of a signed-in page without asking for anything that needs a session (F2)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    let signedIn = true;
+    const { router, queryClient } = renderApp("/account", {
+      handlers: [
+        http.get(apiPath("/me"), () =>
+          HttpResponse.json(meFor(signedIn ? users.member : null)),
+        ),
+        http.post(apiPath("/logout"), () => {
+          signedIn = false;
+          return noContent();
+        }),
+        ...sessionHandlers({ user: users.member, flags: { "personal-props": true } }),
+      ],
+    });
+    // On screen: the navbar's flag and competitions, the account page's
+    // notification preferences, all asked for as the reader.
+    await screen.findByRole("link", { name: "Your props" });
+    await screen.findByRole("heading", { name: "Account" });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await userEvent.click(await screen.findByRole("button", { name: "User menu" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Log out" }));
+    await waitFor(() => expect(address(router)).toBe("/login"));
+    await screen.findByRole("link", { name: "Sign in" });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    const sent = fetchSpy.mock.calls.map(
+      ([url, init]) =>
+        `${init?.method ?? "GET"} ${new URL(String(url)).pathname.replace(/^\/api\/v1/, "")}`,
+    );
+    // Sign-out, who the reader is now, and the deployment's settings: nothing
+    // that only a session may ask for.
+    expect(new Set(sent)).toEqual(new Set(["POST /logout", "GET /me", "GET /config"]));
+    // Still the plain sign-in page, not the guard's /login?redirect=%2Faccount.
+    expect(address(router)).toBe("/login");
+  });
 });
 
 describe("navbar: a site admin", () => {

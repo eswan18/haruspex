@@ -10,6 +10,12 @@ import { useLogoutMutation } from "@/api/hooks/session";
  * console line, `/me` re-read, then the navigation, and no toast. Unlike
  * before, a failed request is logged rather than left as an unhandled
  * rejection; the reader stays where they are, signed in, either way.
+ *
+ * The navigation is committed synchronously (`flushSync`): when the mutation
+ * resolves, the new `/me` is in the cache but no component has rendered it
+ * yet, so the page changes in the same commit that first shows the reader
+ * signed out. Otherwise the guard of a signed-in page could see them signed
+ * out first and send them to `/login?redirect=<that page>` instead.
  */
 export function useLogout(redirectTo?: string) {
   const navigate = useNavigate();
@@ -24,7 +30,7 @@ export function useLogout(redirectTo?: string) {
     }
     console.log("Logged out");
     if (redirectTo) {
-      navigate(redirectTo);
+      navigate(redirectTo, { flushSync: true });
     }
   };
 

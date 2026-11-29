@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
-import { RouterProvider } from "react-router";
+// The DOM build of the provider: the same component, given ReactDOM's
+// `flushSync`, which a navigation asked to commit synchronously needs
+// (`useLogout`).
+import { RouterProvider } from "react-router/dom";
 
 import { createQueryClient } from "@/api/query-client";
 import { AppErrorBoundary } from "@/routes/app-error-boundary";
