@@ -352,6 +352,10 @@ jobs:
             notify "It was handed to a person earlier and its checks have since started passing."
             exit 0
           fi
+          if has_label review-first; then
+            notify "It is labelled review-first, so it waits for you."
+            exit 0
+          fi
           if [ "$fixes" -gt 0 ]; then
             notify "The factory agent pushed $fixes fix commit(s) to it, which need reading."
             exit 0
@@ -408,6 +412,19 @@ jobs:
             notify "It qualifies for automatic merging (dependency files only, untouched by the agent), but automatic merging is switched off."
             exit 0
           fi
+
+          # The wait for Guard can be long. Look at the labels again, as they
+          # are now, and hold if either says a person wants this, or if they
+          # cannot be read.
+          if ! labels_now=$(gh api "repos/$REPO/issues/$number" --jq '[.labels[].name] | join(",")'); then
+            notify "Its labels could not be read just before merging, so it waits for you."
+            exit 0
+          fi
+          case ",$labels_now," in
+            *,review-first,*|*,needs-human,*)
+              notify "It was labelled for a person while its checks ran."
+              exit 0 ;;
+          esac
 
           # `sha` makes the merge fail if the branch moved after these checks.
           if gh api --method PUT "repos/$REPO/pulls/$number/merge" \
