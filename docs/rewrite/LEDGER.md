@@ -240,3 +240,20 @@ over memory. Agents do not commit; the coordinator commits after each report.
 - Reminder for CI: must run gofmt check (packageState relies on it), go
   vet/test, web typecheck/lint/test/build, types-check, guard tests, smoke.
 - 2026-11-29: branch pushed (no PR) at 86dc8e8 for the owner's preview rehearsal. ROLLBACK TAG for prod: f4e3fcb (staging and prod both on it before cutover).
+- 2026-11-29 midday. Rehearsal round 1 by the owner on a preview: sign-in,
+  dashboard, forecast, standings, admin, impersonation all fine. Two
+  findings, both fixed and pushed (1d7fea1): navbar avatar blocked by CSP
+  (staging identity data points at prod's bucket; staging now allows both),
+  and "Competition not found" on a private competition after creating or
+  resolving a prop (believed: pooled-host query mode made the session
+  lookup fail, and a failed lookup meant "signed out"; decisions 68, 71).
+  Prod's DATABASE_URL IS the pooled host (owner checked: 1).
+- OWNER TO RETEST LATER TODAY on a rebuilt preview (`bif preview up
+  go-rewrite`): (1) avatar shows in the navbar; (2) in a PRIVATE
+  competition: create a prop, then resolve it, several times, no
+  "Competition not found"; (3) no Content Security Policy errors in the
+  console; (4) a quick click-through again since the Next app was deleted
+  after round 1.
+- Done since: Next app deleted, db/ in place (42ccbd0); README/CLAUDE.md;
+  backend review fixes (exec mode, timeouts, stats for tokens); CUTOVER.md
+  section 8 rewritten. Next: open the cutover PR as a draft so CI runs.
