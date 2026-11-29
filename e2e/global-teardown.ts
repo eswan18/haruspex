@@ -1,8 +1,8 @@
 /**
- * Stops the app, the IdP stub and Postgres. Playwright runs this after a
- * failed test and after a global setup that threw part-way, so each step
- * tolerates its piece never having started, and every step runs even if an
- * earlier one fails.
+ * Stops the app (and removes the server binary it was built into), the IdP
+ * stub and Postgres. Playwright runs this after a failed test and after a
+ * global setup that threw part-way, so each step tolerates its piece never
+ * having started, and every step runs even if an earlier one fails.
  */
 import { teardown as stopDatabase } from "../tests/globalSetup";
 import { stopApp, stopStub } from "./support/harness";

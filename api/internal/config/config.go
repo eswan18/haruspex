@@ -3,8 +3,8 @@
 //
 // The variable names, which are required, and the defaults are those of the
 // Next.js app (docs/rewrite/inventory/platform.md section 6), so the
-// Kubernetes configmaps and secrets carry over unchanged. Two names are new:
-// PORT and WEB_DIST. One variable changed from optional to required:
+// Kubernetes configmaps and secrets carry over unchanged. Three names are new:
+// PORT, HOST and WEB_DIST. One variable changed from optional to required:
 // IDP_AUDIENCE, because without it any other app's token would pass as a
 // session. There is no .env loading: outside Kubernetes the
 // developer exports the variables.
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -102,6 +103,13 @@ type Config struct {
 
 	// Port (PORT, default 3000) is the port to listen on.
 	Port int
+	// Host (HOST, trimmed, default empty) is the address to listen on.
+	// Empty means every interface, which is what the pod needs. The e2e
+	// harness sets 127.0.0.1 so the server answers on IPv4 loopback only
+	// and nothing it starts is reachable from the network or on [::1].
+	// It is not validated here: an unusable address fails at listen, with
+	// the address in the error.
+	Host string
 	// WebDist (WEB_DIST, default ./web/dist) is the built frontend. The
 	// directory may be missing: the server then serves only the API.
 	WebDist string
@@ -153,6 +161,7 @@ func load(getenv func(string) string) (Config, error) {
 		SentryEnabled:   getenv("SENTRY_ENABLED") != "false",
 		WebDist:         orDefault(getenv("WEB_DIST"), "./web/dist"),
 		Port:            3000,
+		Host:            strings.TrimSpace(getenv("HOST")),
 	}
 
 	c.SentryTracesSampleRate = sampleRate(getenv("SENTRY_TRACES_SAMPLE_RATE"), c.Production())
@@ -216,4 +225,10 @@ func logLevel(raw string, development bool) slog.Level {
 	default:
 		return slog.LevelDebug
 	}
+}
+
+// ListenAddress is the host:port the server listens on: HOST (empty for
+// every interface) and PORT, joined so an IPv6 literal is bracketed.
+func (c Config) ListenAddress() string {
+	return net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 }

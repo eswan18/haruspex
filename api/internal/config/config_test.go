@@ -161,3 +161,45 @@ func TestSecretsNeverPrint(t *testing.T) {
 		t.Error("expected the redaction marker in output")
 	}
 }
+
+func TestLoadHost(t *testing.T) {
+	cases := []struct {
+		name, raw, wantHost, wantAddress string
+	}{
+		{"unset listens on every interface", "", "", ":3000"},
+		{"IPv4 loopback", "127.0.0.1", "127.0.0.1", "127.0.0.1:3000"},
+		{"trimmed", " 127.0.0.1\n", "127.0.0.1", "127.0.0.1:3000"},
+		{"only white space is unset", " \t", "", ":3000"},
+		{"IPv6 literal is bracketed", "::1", "::1", "[::1]:3000"},
+		{"a name", "localhost", "localhost", "localhost:3000"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := minimal()
+			m["HOST"] = c.raw
+			cfg, err := load(env(m))
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if cfg.Host != c.wantHost {
+				t.Errorf("Host = %q, want %q", cfg.Host, c.wantHost)
+			}
+			if got := cfg.ListenAddress(); got != c.wantAddress {
+				t.Errorf("ListenAddress() = %q, want %q", got, c.wantAddress)
+			}
+		})
+	}
+}
+
+func TestListenAddressUsesPort(t *testing.T) {
+	m := minimal()
+	m["HOST"] = "127.0.0.1"
+	m["PORT"] = "3100"
+	cfg, err := load(env(m))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := cfg.ListenAddress(); got != "127.0.0.1:3100" {
+		t.Errorf("ListenAddress() = %q, want 127.0.0.1:3100", got)
+	}
+}

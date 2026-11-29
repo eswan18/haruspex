@@ -11,9 +11,10 @@ import {
   type TokenRequest,
 } from "./support/idp-stub";
 
-// Every other spec injects a session cookie. This one signs in the way a
-// person does, through the app's real OAuth routes and the stub IdP, as
-// someone the app has never seen.
+// Every other spec loads a session that global setup made by walking the
+// same OAuth routes over plain HTTP (support/sign-in.ts). This one signs in
+// in a real browser, the way a person does, as someone the app has never
+// seen.
 
 async function tokenRequests(
   request: APIRequestContext,
@@ -35,6 +36,10 @@ test("signing in through the IdP creates the new user and signs them in", async 
     }
   });
 
+  // What global setup's sign-ins already asked the stub, so only this
+  // sign-in's requests are compared below.
+  const before = (await tokenRequests(request)).length;
+
   // Signed out, a page behind login sends the browser to the sign-in sheet.
   await page.goto("/account");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -55,9 +60,9 @@ test("signing in through the IdP creates the new user and signs them in", async 
   ).toBeGreaterThan(authorize);
 
   // The app traded its code with the verifier behind the challenge it sent.
-  const issued = (await tokenRequests(request)).filter(
-    (sent) => sent.outcome === "issued",
-  );
+  const issued = (await tokenRequests(request))
+    .slice(before)
+    .filter((sent) => sent.outcome === "issued");
   expect(issued).toEqual([
     { grant_type: "authorization_code", pkce: "verified", outcome: "issued" },
   ]);

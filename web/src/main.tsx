@@ -12,10 +12,15 @@ import "./globals.css";
 
 import { App } from "./app";
 import { initSentry } from "./lib/sentry";
+import { recoverFromStaleBundles } from "./lib/stale-bundle";
 
 // Sentry, before the first render. Does nothing without VITE_SENTRY_DSN (local
 // development, tests); see docs/rewrite/notes/frontend-sentry.md.
 initSentry();
+
+// A page left open across a deploy asks for route chunks that no longer
+// exist; reload it once instead of showing a broken screen (stale-bundle.ts).
+recoverFromStaleBundles(window);
 
 // Into <body> itself, not a wrapper div: see the note in index.html. The old
 // layout's elements were the body's direct children and the sheets' CSS

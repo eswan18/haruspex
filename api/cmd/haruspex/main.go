@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -79,9 +78,9 @@ func run() error {
 		slog.Warn("No built frontend found; serving the API only", "webDist", cfg.WebDist)
 	}
 
-	listener, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(cfg.Port)))
+	listener, err := net.Listen("tcp", cfg.ListenAddress())
 	if err != nil {
-		return fmt.Errorf("listening on port %d: %w", cfg.Port, err)
+		return fmt.Errorf("listening on %s: %w", cfg.ListenAddress(), err)
 	}
 	// Built here, not left to fill, so they can be shut down in order once
 	// the server has stopped: first the notifications still in flight, then
