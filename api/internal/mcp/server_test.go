@@ -79,12 +79,55 @@ func TestBuildMcpServerWriteScopeBackstop(t *testing.T) {
 			t.Errorf("created = %+v", f.created)
 		}
 	})
-	t.Run("argument validation comes first, as the old SDK validated before the handler ran", func(t *testing.T) {
+	// CHANGED ON PURPOSE: the old SDK validated the arguments before the
+	// write tools' backstop ran. The scope check is now the authority and
+	// comes first, so a token without the scope learns nothing about the
+	// arguments (docs/rewrite/notes/mcp.md, "Every tool checks its own
+	// scope").
+	t.Run("the scope check comes before argument validation", func(t *testing.T) {
 		res := callDirect(t, New(Options{Ops: &fakeOps{}}), bearerMember, "create_prop", map[string]any{"personal": true}, "haruspex:read")
-		if !reflect.DeepEqual(resultTexts(res), []string{"Input validation error: Invalid arguments for tool create_prop: text: Invalid input: expected string, received undefined"}) {
+		if !reflect.DeepEqual(resultTexts(res), []string{"This needs the haruspex:write scope. Reconnect and grant it."}) {
 			t.Errorf("result = %q", resultTexts(res))
 		}
+		res = callDirect(t, New(Options{Ops: &fakeOps{}}), bearerMember, "create_prop", map[string]any{"personal": true}, "haruspex:write")
+		if !reflect.DeepEqual(resultTexts(res), []string{"Input validation error: Invalid arguments for tool create_prop: text: Invalid input: expected string, received undefined"}) {
+			t.Errorf("with the scope: result = %q", resultTexts(res))
+		}
 	})
+}
+
+// Every tool, read tools too, refuses a token without its scope where it
+// runs, before validating its arguments and before any operation.
+func TestEveryToolChecksItsOwnScope(t *testing.T) {
+	admin := &ops.Caller{User: ops.User{ID: 8, Name: "Admin", IsAdmin: true}, View: ops.ViewMember, Bearer: true}
+	for _, d := range toolDefs {
+		other := ops.ScopeRead
+		if d.scope == ops.ScopeRead {
+			other = ops.ScopeWrite
+		}
+		want := "This needs the " + d.scope + " scope. Reconnect and grant it."
+		t.Run(string(d.name), func(t *testing.T) {
+			f := &fakeOps{}
+			listed := false
+			h := New(Options{Ops: f, Suggestions: func(context.Context, *ops.Caller) ([]Suggestion, error) {
+				listed = true
+				return nil, nil
+			}})
+			// Arguments that would fail validation: the scope is checked
+			// first, so they are never looked at.
+			res := callDirect(t, h, admin, string(d.name), map[string]any{"prop_id": "x", "limit": 0, "text": 5}, other)
+			if !res.IsError || !reflect.DeepEqual(resultTexts(res), []string{want}) {
+				t.Errorf("result = %v %q, want %q", res.IsError, resultTexts(res), want)
+			}
+			if len(f.called()) != 0 || listed {
+				t.Errorf("an operation ran: %v (suggestions listed: %v)", f.called(), listed)
+			}
+		})
+	}
+	if needsScope(ops.ScopeRead) != "This needs the haruspex:read scope. Reconnect and grant it." ||
+		needsScope(ops.ScopeWrite) != "This needs the haruspex:write scope. Reconnect and grant it." {
+		t.Errorf("texts: %q, %q", needsScope(ops.ScopeRead), needsScope(ops.ScopeWrite))
+	}
 }
 
 // create_prop hands the core what the old tool built: kind binary unless

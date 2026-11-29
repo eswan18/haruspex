@@ -124,6 +124,30 @@ func TestE34UpdateUser(t *testing.T) {
 			t.Errorf("a refused update changed the name to %q", n)
 		}
 	})
+	t.Run("email cannot be changed, in any spelling, alone or with the name", func(t *testing.T) {
+		email := func() string {
+			var e string
+			if err := h.DB.Owner.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, reader.ID).Scan(&e); err != nil {
+				t.Fatal(err)
+			}
+			return e
+		}
+		before, nameBefore := email(), name()
+		for body, refused := range map[string]string{
+			`{"email":"new@example.com"}`:                     "email",
+			`{"name":"With email","email":"new@example.com"}`: "email",
+			`{"Email":"new@example.com"}`:                     "Email",
+			`{"name":"With email","EMAIL":"new@example.com"}`: "EMAIL",
+			`{"email":null}`:                                  "email",
+		} {
+			wantError(t, h.do(session(reader), "PATCH", path, body), 400, "VALIDATION_ERROR", "You cannot update the following fields: "+refused)
+		}
+		wantError(t, h.do(opstest.BearerCaller(reader, ops.ScopeWrite), "PATCH", path, `{"email":"new@example.com"}`), 400, "VALIDATION_ERROR",
+			"You cannot update the following fields: email")
+		if e, n := email(), name(); e != before || n != nameBefore {
+			t.Errorf("email %q, name %q after refused updates (were %q, %q)", e, n, before, nameBefore)
+		}
+	})
 	t.Run("refusals, in the old order", func(t *testing.T) {
 		const own = "You can only update your own profile"
 		wantError(t, h.do(nil, "PATCH", path, `{"name":"x"}`), 401, "UNAUTHORIZED", own)
@@ -131,7 +155,10 @@ func TestE34UpdateUser(t *testing.T) {
 		// SURPRISE S9: no exception for a site admin; and the profile check
 		// comes before the member check.
 		wantError(t, h.do(session(admin), "PATCH", path, `{"is_admin":true}`), 403, "UNAUTHORIZED", own)
-		wantError(t, h.do(session(reader), "PATCH", path, `{"email":"`+other.Email+`"}`), 400, "VALIDATION_ERROR", "A user with this email already exists")
+		// CHANGED ON PURPOSE: this was "A user with this email already
+		// exists". Email is a member a user may not set now (see the email
+		// subtest), refused before any write.
+		wantError(t, h.do(session(reader), "PATCH", path, `{"email":"`+other.Email+`"}`), 400, "VALIDATION_ERROR", "You cannot update the following fields: email")
 		// SURPRISE S10: an empty body is the generic database error.
 		wantError(t, h.do(session(reader), "PATCH", path, `{}`), 500, "DATABASE_ERROR", "Failed to update user")
 		// null reaches the NOT NULL column.

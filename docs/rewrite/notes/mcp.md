@@ -7,6 +7,10 @@ DONE. `gofmt -l internal/mcp` prints nothing. From `api/`:
 (also `-race`), `go build ./...` and `go test -count=1 ./cmd/...` pass. The
 database tests RAN (Docker up): 29 top-level tests, 148 subtests, none skipped.
 
+Security fixes after review (2026-11-28): every tool checks its own scope
+where it runs; validation output, array arguments and batches are bounded.
+See "Security fixes after review" below. Same gates, all passing.
+
 `list_suggested_props` is wired: `mcp.SuggestionsFrom(d.Ops)` over
 `ops.Service.ListSuggestedProps`, tested against the real operation for an
 admin and a non-admin.
@@ -16,11 +20,11 @@ admin and a non-admin.
 | File | What |
 |---|---|
 | `doc.go` | Package doc: the shape of a request |
-| `handler.go` | `Options`, `Register`, `New`, `Handler`: methods, the gate's refusals, GET/DELETE 405, one SDK handler per protocol era, `X-Accel-Buffering` |
+| `handler.go` | `Options`, `Register`, `New`, `Handler`: methods, the gate's refusals, GET/DELETE 405, one SDK handler per protocol era, `X-Accel-Buffering`; the batch bound (`batchTooLong`) |
 | `metadata.go` | `Metadata`, `MetadataPath`: the RFC 9728 document |
-| `server.go` | Per-request `mcpsdk.Server`; tools/list order and "Tool X not found"; the per-tool scope challenge; validation entry point; write-scope backstop |
+| `server.go` | Per-request `mcpsdk.Server`; tools/list order and "Tool X not found"; every tool's own scope check (the authority); the per-tool 403 challenge and its strict parser (`confidentToolCalls`); the per-request call budget; validation entry point |
 | `schemas.go` | The seven declarations (names, titles, descriptions, schemas, annotations, scopes), verbatim |
-| `zod.go` | One schema description gives both the JSON Schema the old SDK listed and Zod's validation issues |
+| `zod.go` | One schema description gives both the JSON Schema the old SDK listed and Zod's validation issues; the issue, text and array-item caps |
 | `tools.go`, `names.go` | Tool bodies over `ops`; name resolution |
 | `results.go` | Output shapes, status collapse, ISO dates, JSON.stringify-compatible text |
 | `suggestions.go` | `SuggestionLister`, `SuggestionsFrom` (the adapter over ops), `Suggestion`, `SuggestionRow`, `NewSuggestion`, `list_suggested_props` |
@@ -103,14 +107,17 @@ to a non-admin, and the operation's non-admin refusal shown as the tool error.
   every JSON-RPC request in it inspected before the SDK sees it; a
   `tools/call` naming a tool this caller is offered, whose scope the token
   lacks, is `auth.RequireScope`'s 403. Unknown tools and `tools/list` are
-  never challenged. This comes before argument validation, as it did.
+  never challenged. This comes before argument validation, as it did. It
+  answers only for calls it can read with certainty; it is not the
+  authority (every tool checks its own scope, below).
 - **Transport:** stateless (no `Mcp-Session-Id`, bare `tools/call` needs no
   initialize). The old SDK framed a 2025-era reply as an event stream and a
   2026-07-28 reply as plain JSON; the Go SDK frames both one way, so there
   are two SDK handlers chosen by `MCP-Protocol-Version` (the same test the
   SDK uses). SSE replies get `X-Accel-Buffering: no` as the old ones had.
   The SDK's DNS-rebinding check is off (the old route had none, and the gate
-  runs first). Body bound 4 MiB, 413 above it, as before.
+  runs first). Body bound 4 MiB, 413 above it, as before. Batches (served
+  by the SDK to 2025-03-26 and earlier only) are bounded at 50 messages.
 - **Server:** `haruspex` / `1.0.0`, no instructions, capabilities exactly
   `{"tools":{"listChanged":true}}` (an empty non-nil `Capabilities` stops
   the Go SDK's default `logging`). Built per request, so the admin tool is
@@ -130,7 +137,8 @@ to a non-admin, and the operation's non-admin refusal shown as the tool error.
   order), "aborted" union semantics, safe-integer bounds, the datetime
   regular expression, `received undefined/null/array/Infinity`, the `", "`
   join and the `Input validation error: Invalid arguments for tool <name>: `
-  prefix. All 132 captured vectors match (`TestArgumentValidationMatchesZod`).
+  prefix. All 132 captured vectors match (`TestArgumentValidationMatchesZod`),
+  unchanged, with the caps below in force.
 - **Results:** structured content plus two text blocks, the summary and
   `JSON.stringify` of the data (no HTML escaping, U+2028/U+2029 raw, members
   in the old order). Errors are `isError` with one text block.
@@ -182,6 +190,65 @@ to a non-admin, and the operation's non-admin refusal shown as the tool error.
 14. Unreachable in practice: a year above 9999 would format without
     JavaScript's `+0` year prefix; `-0` would print as `-0`.
 
+## Security fixes after review (2026-11-28)
+
+Deliberate departures, for DECISIONS.md.
+
+15. **Every tool checks its own scope where it runs, read tools too, before
+    validating its arguments and before any operation** (`tools.handler`).
+    Refusal: an `isError` result, "This needs the haruspex:write scope.
+    Reconnect and grant it." (the old write backstop, word for word) or
+    "This needs the haruspex:read scope. Reconnect and grant it." (the old
+    read tools had no backstop; same sentence). Why: the HTTP challenge
+    reads the body with encoding/json, which matches member names without
+    regard to case and keeps the last duplicate, and fails on data after the
+    value (so the old challenge skipped such a body); the SDK matches names
+    exactly and reads only the first value, ignoring what follows.
+    A body such as `{"name":"get_prop","Name":"create_prop"}` or a request
+    followed by more data named one tool to the challenge and another to the
+    SDK, and before this fix a **write-only token could run any read tool**
+    that way (the write tools' backstop covered the other direction).
+    `TestEveryToolEnforcesItsScopeWhateverTheBody` drives both tokens
+    through the real stack with normal bodies, names differing in case
+    (params and method), data after the value, and batches mixing allowed
+    and refused calls, against the real operations behind a recording
+    wrapper: the refused tool's operation never runs and nothing is written.
+    With the check limited to write tools again, six of its cases fail.
+    Order change: the old write backstop ran after validation, so a
+    read-only token calling `create_prop` with bad arguments used to see
+    the validation text, and now sees the scope refusal. Visible only when
+    the 403 challenge did not answer, which for a well-formed request it
+    does.
+16. **The 403 challenge parses strictly** (`confidentToolCalls`): it
+    answers only for calls it can read one way, and passes anything else to
+    the SDK unchallenged, where item 15 is the authority. Passed on: a body
+    that is not valid UTF-8 or not exactly one JSON value; a message or its
+    params with two names equal but for case (or exactly equal), a non-ASCII
+    member name, or `jsonrpc`/`id`/`method`/`params`/`name` in another case;
+    anything that is not a well-formed `tools/call` request. A well-formed
+    request is challenged exactly as before (`TestPerToolScopeChallenge`
+    unchanged).
+17. **Bounds.** Validation collects at most 101 issues (stopping before it
+    builds another path or message), lists the first 100, and ends with
+    ", …" if there were more; the text is capped at 8 KiB, cut at a whole
+    issue (", …" again). Array arguments (`options`, `outcomes`) may have at
+    most 1000 items, checked before any item: past that the one issue is
+    Zod 4's own text for `.max`, "options: Too big: expected array to have
+    <=1000 items" (Zod 4 too reports only the size when an array is too
+    long). The old schemas set no array maximum; the only one in the old
+    code is the core's 20 options, enforced by the core with its own
+    message, which a schema bound of 20 would have replaced, so 1000 is a
+    generous fixed bound. None of the 132 vectors comes near a cap (at most
+    10 issues, 530 bytes); none was changed and no cap had to be raised.
+    The listed schemas are unchanged (no `maxItems`: they stay
+    byte-identical to the old ones). A JSON-RPC batch of more than 50
+    messages is a plain-text 400 "JSON-RPC batch over the limit of 50
+    messages" before the SDK sees it (the SDK set no limit, so a 4 MiB body
+    could hold tens of thousands of calls); and each request's server
+    refuses any `tools/call` past the 50th with JSON-RPC -32600 "Too many
+    tool calls in one request: at most 50", in case the two parsers ever
+    disagree on what a batch is. The body bound is unchanged: 4 MiB, 413.
+
 ## Quirks reproduced on purpose
 
 - `list_props` never returns options, even for a choice prop (Q1).
@@ -192,8 +259,9 @@ to a non-admin, and the operation's non-admin refusal shown as the tool error.
   only `haruspex:read` (Q4). Unknown `kid` is 401, an unreachable key set
   503 (from `auth`).
 - `notify_members` defaults to false over MCP (the web form defaults true).
-- Write tools re-check the scope after validation: "This needs the
-  haruspex:write scope. Reconnect and grant it."
+- Write tools' own scope refusal keeps the old text: "This needs the
+  haruspex:write scope. Reconnect and grant it." (It now comes before
+  validation, and read tools have one too: see below.)
 - Every tool reads in the member view, site admins included; `resolve_prop`
   and `get_prop` answer "No prop N (or not one you can see)" for another
   reader's personal prop or a private competition the admin is not in;

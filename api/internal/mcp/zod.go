@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/eswan18/haruspex/api/internal/rules"
 )
@@ -85,13 +86,41 @@ type zType interface {
 	// (additionalProperties: false); input schemas leave objects open,
 	// since Zod stripped unknown keys rather than refusing them.
 	json(output bool) object
-	// check validates v, appending Zod's issues. v is a value as decoded by
-	// decodeJS, or absent when present is false (JavaScript's undefined).
-	// It reports whether the result is "aborted" in Zod's sense: some issue
-	// was a type mismatch rather than a failed refinement. Only unions look
-	// at it.
-	check(v any, present bool, path []string, issues *[]issue) (aborted bool)
+	// check validates v, adding Zod's issues to issues. v is a value as
+	// decoded by decodeJS, or absent when present is false (JavaScript's
+	// undefined). It reports whether the result is "aborted" in Zod's sense:
+	// some issue was a type mismatch rather than a failed refinement. Only
+	// unions look at it. Once issues is full, check returns at once (as
+	// aborted) without looking further.
+	check(v any, present bool, path []string, issues *issueList) (aborted bool)
 }
+
+// The bounds on validation. Zod had none: every bad item of an array was an
+// issue, so a large array of bad items made an error text as large as the
+// request. These are far above anything the 132 captured vectors produce
+// (at most 10 issues, 530 bytes) and anything a real agent sends; only an
+// abusive call meets them.
+const (
+	// maxIssues is how many issues the error text lists. Collection stops
+	// at one more than this (the extra one only says that there were more),
+	// before any further path or message is built.
+	maxIssues = 100
+	// maxIssueTextBytes bounds the error text, the ", …" included. 100
+	// issues of the longest message any schema here can produce fit, so it
+	// is a backstop for a schema added later.
+	maxIssueTextBytes = 8 << 10
+	// maxArrayItems is the most items an array argument (create_prop's
+	// options, resolve_prop's outcomes) may have; checked before any item
+	// is. The old schemas set no maximum. The only one in the old code is
+	// the core's 20 options (rules.MaxOptions), which the core enforces with
+	// its own message ("options: At most 20 options are allowed"); a bound
+	// of 20 here would have replaced that message, so this is fifty times
+	// it, and the core still answers 21 to 1000.
+	maxArrayItems = 1000
+	// moreIssues ends a text that does not list every issue, as the name
+	// resolver ends a long candidate list.
+	moreIssues = ", …"
+)
 
 // issue is one Zod issue: where, and Zod's message.
 type issue struct {
@@ -99,18 +128,66 @@ type issue struct {
 	message string
 }
 
-// formatIssues joins issues as the old SDK did: "path.to.field: message",
-// separated by ", ", with no path prefix for an issue at the root.
-func formatIssues(issues []issue) string {
-	parts := make([]string, len(issues))
-	for i, is := range issues {
-		if len(is.path) == 0 {
-			parts[i] = is.message
-		} else {
-			parts[i] = strings.Join(is.path, ".") + ": " + is.message
-		}
+// issueList collects issues, up to maxIssues + 1.
+type issueList struct {
+	list []issue
+}
+
+// full reports that nothing more will be collected.
+func (l *issueList) full() bool { return len(l.list) > maxIssues }
+
+func (l *issueList) add(is issue) {
+	if !l.full() {
+		l.list = append(l.list, is)
 	}
-	return strings.Join(parts, ", ")
+}
+
+// formatIssues joins issues as the old SDK did: "path.to.field: message",
+// separated by ", ", with no path prefix for an issue at the root. Past
+// maxIssues issues, or maxIssueTextBytes bytes, it stops at a whole issue
+// and ends with ", …".
+func formatIssues(issues []issue) string {
+	more := len(issues) > maxIssues
+	if more {
+		issues = issues[:maxIssues]
+	}
+	budget := maxIssueTextBytes - len(moreIssues)
+	var b strings.Builder
+	for i, is := range issues {
+		part := is.message
+		if len(is.path) > 0 {
+			part = strings.Join(is.path, ".") + ": " + is.message
+		}
+		if i > 0 {
+			part = ", " + part
+		}
+		if b.Len()+len(part) > budget {
+			if i == 0 {
+				// One issue longer than the whole budget: none can be, but
+				// the bound holds regardless.
+				b.WriteString(truncateUTF8(part, budget))
+			}
+			more = true
+			break
+		}
+		b.WriteString(part)
+	}
+	if more {
+		b.WriteString(moreIssues)
+	}
+	return b.String()
+}
+
+// truncateUTF8 is the longest prefix of s of at most n bytes that does not
+// split a character.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // receivedType is the name Zod 4 gave a value in "received ..." messages.
@@ -181,29 +258,32 @@ func (n zNumber) json(bool) object {
 	return object{{"type", "integer"}, {"minimum", jsNumber(lo)}, {"maximum", jsNumber(hi)}}
 }
 
-func (n zNumber) check(v any, present bool, path []string, issues *[]issue) bool {
+func (n zNumber) check(v any, present bool, path []string, issues *issueList) bool {
+	if issues.full() {
+		return true
+	}
 	f, ok := v.(float64)
 	if !present || !ok || math.IsInf(f, 0) || math.IsNaN(f) {
-		*issues = append(*issues, invalidType(path, "number", v, present))
+		issues.add(invalidType(path, "number", v, present))
 		return true
 	}
 	if n.integer {
 		if f != math.Trunc(f) {
-			*issues = append(*issues, issue{path, "Invalid input: expected int, received number"})
+			issues.add(issue{path, "Invalid input: expected int, received number"})
 			return true
 		}
 		if f > maxSafeInteger {
-			*issues = append(*issues, issue{path, "Too big: expected int to be <=" + strconv.Itoa(maxSafeInteger)})
+			issues.add(issue{path, "Too big: expected int to be <=" + strconv.Itoa(maxSafeInteger)})
 		}
 		if f < -maxSafeInteger {
-			*issues = append(*issues, issue{path, "Too small: expected int to be >=-" + strconv.Itoa(maxSafeInteger)})
+			issues.add(issue{path, "Too small: expected int to be >=-" + strconv.Itoa(maxSafeInteger)})
 		}
 	}
 	if n.min != nil && f < *n.min {
-		*issues = append(*issues, issue{path, "Too small: expected number to be >=" + jsNumberText(*n.min)})
+		issues.add(issue{path, "Too small: expected number to be >=" + jsNumberText(*n.min)})
 	}
 	if n.max != nil && f > *n.max {
-		*issues = append(*issues, issue{path, "Too big: expected number to be <=" + jsNumberText(*n.max)})
+		issues.add(issue{path, "Too big: expected number to be <=" + jsNumberText(*n.max)})
 	}
 	return false
 }
@@ -228,18 +308,21 @@ func (s zString) json(bool) object {
 	return o
 }
 
-func (s zString) check(v any, present bool, path []string, issues *[]issue) bool {
+func (s zString) check(v any, present bool, path []string, issues *issueList) bool {
+	if issues.full() {
+		return true
+	}
 	str, ok := v.(string)
 	if !present || !ok {
-		*issues = append(*issues, invalidType(path, "string", v, present))
+		issues.add(invalidType(path, "string", v, present))
 		return true
 	}
 	// Zod measured .length, in UTF-16 code units.
 	if s.minLength > 0 && rules.TextLength(str) < s.minLength {
-		*issues = append(*issues, issue{path, fmt.Sprintf("Too small: expected string to have >=%d characters", s.minLength)})
+		issues.add(issue{path, fmt.Sprintf("Too small: expected string to have >=%d characters", s.minLength)})
 	}
 	if s.datetime && !isoDateTime.MatchString(str) {
-		*issues = append(*issues, issue{path, "Invalid ISO datetime"})
+		issues.add(issue{path, "Invalid ISO datetime"})
 	}
 	return false
 }
@@ -249,9 +332,12 @@ type zBool struct{}
 
 func (zBool) json(bool) object { return object{{"type", "boolean"}} }
 
-func (zBool) check(v any, present bool, path []string, issues *[]issue) bool {
+func (zBool) check(v any, present bool, path []string, issues *issueList) bool {
+	if issues.full() {
+		return true
+	}
 	if _, ok := v.(bool); !present || !ok {
-		*issues = append(*issues, invalidType(path, "boolean", v, present))
+		issues.add(invalidType(path, "boolean", v, present))
 		return true
 	}
 	return false
@@ -264,7 +350,10 @@ func (e zEnum) json(bool) object {
 	return object{{"type", "string"}, {"enum", []string(e)}}
 }
 
-func (e zEnum) check(v any, present bool, path []string, issues *[]issue) bool {
+func (e zEnum) check(v any, present bool, path []string, issues *issueList) bool {
+	if issues.full() {
+		return true
+	}
 	if s, ok := v.(string); present && ok {
 		for _, want := range e {
 			if s == want {
@@ -276,7 +365,7 @@ func (e zEnum) check(v any, present bool, path []string, issues *[]issue) bool {
 	for i, value := range e {
 		quoted[i] = `"` + value + `"`
 	}
-	*issues = append(*issues, issue{path, "Invalid option: expected one of " + strings.Join(quoted, "|")})
+	issues.add(issue{path, "Invalid option: expected one of " + strings.Join(quoted, "|")})
 	return true
 }
 
@@ -294,20 +383,24 @@ func (u zUnion) json(output bool) object {
 // check follows Zod 4's union: the first option that passes wins; failing
 // that, if exactly one option failed only on refinements (a too-short
 // string, an out-of-range integer) its issues are the answer; otherwise the
-// whole value is "Invalid input".
-func (u zUnion) check(v any, present bool, path []string, issues *[]issue) bool {
+// whole value is "Invalid input". Each option is tried against a list of its
+// own, so how full the caller's list is does not change which option wins.
+func (u zUnion) check(v any, present bool, path []string, issues *issueList) bool {
+	if issues.full() {
+		return true
+	}
 	type result struct {
 		issues  []issue
 		aborted bool
 	}
 	results := make([]result, len(u))
 	for i, t := range u {
-		var got []issue
+		var got issueList
 		aborted := t.check(v, present, path, &got)
-		if len(got) == 0 {
+		if len(got.list) == 0 {
 			return false
 		}
-		results[i] = result{got, aborted}
+		results[i] = result{got.list, aborted}
 	}
 	var nonAborted []result
 	for _, r := range results {
@@ -316,10 +409,12 @@ func (u zUnion) check(v any, present bool, path []string, issues *[]issue) bool 
 		}
 	}
 	if len(nonAborted) == 1 {
-		*issues = append(*issues, nonAborted[0].issues...)
+		for _, is := range nonAborted[0].issues {
+			issues.add(is)
+		}
 		return false
 	}
-	*issues = append(*issues, issue{path, "Invalid input"})
+	issues.add(issue{path, "Invalid input"})
 	return true
 }
 
@@ -330,14 +425,27 @@ func (a zArray) json(output bool) object {
 	return object{{"type", "array"}, {"items", a.item.json(output)}}
 }
 
-func (a zArray) check(v any, present bool, path []string, issues *[]issue) bool {
+// check refuses an array of more than maxArrayItems items with the one
+// issue Zod 4 gives for .max(n), without looking at any item (Zod 4 too
+// reports only the size when an array is too long).
+func (a zArray) check(v any, present bool, path []string, issues *issueList) bool {
+	if issues.full() {
+		return true
+	}
 	items, ok := v.([]any)
 	if !present || !ok {
-		*issues = append(*issues, invalidType(path, "array", v, present))
+		issues.add(invalidType(path, "array", v, present))
 		return true
+	}
+	if len(items) > maxArrayItems {
+		issues.add(issue{path, "Too big: expected array to have <=" + strconv.Itoa(maxArrayItems) + " items"})
+		return false
 	}
 	aborted := false
 	for i, item := range items {
+		if issues.full() {
+			return true
+		}
 		if a.item.check(item, true, withPath(path, strconv.Itoa(i)), issues) {
 			aborted = true
 		}
@@ -359,7 +467,7 @@ func (n zNullable) json(output bool) object {
 	return object{{"anyOf", []object{inner, {{"type", "null"}}}}}
 }
 
-func (n zNullable) check(v any, present bool, path []string, issues *[]issue) bool {
+func (n zNullable) check(v any, present bool, path []string, issues *issueList) bool {
 	if present && v == nil {
 		return false
 	}
@@ -402,14 +510,20 @@ func (o zObject) json(output bool) object {
 	return out
 }
 
-func (o zObject) check(v any, present bool, path []string, issues *[]issue) bool {
+func (o zObject) check(v any, present bool, path []string, issues *issueList) bool {
+	if issues.full() {
+		return true
+	}
 	m, ok := v.(map[string]any)
 	if !present || !ok {
-		*issues = append(*issues, invalidType(path, "object", v, present))
+		issues.add(invalidType(path, "object", v, present))
 		return true
 	}
 	aborted := false
 	for _, f := range o {
+		if issues.full() {
+			return true
+		}
 		value, has := m[f.name]
 		if !has && f.optional {
 			continue

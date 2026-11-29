@@ -672,7 +672,7 @@ No `user_id`: the forecast is always the caller's.
 
 **`UserActiveUpdate`** (request, E33) `{ active: boolean }` — req.
 
-**`UserUpdate`** (request, E34) `{ name?: string, email?: string }` — both opt; **any other member is an error**, see E34. No format or emptiness validation.
+**`UserUpdate`** (request, E34) `{ name?: string }` — opt; **any other member is an error, `email` included**, see E34. No format or emptiness validation. (The Go type, and so the generated TypeScript, still carries an `email` member until the types task removes it; sending it is refused.)
 
 **`AdminStats`** (E35) — ops.md §3.9 defines every number. (Old member names were camelCase; see §8.)
 
@@ -1618,22 +1618,30 @@ Remember that an impersonating admin is not an admin (§1.3).
 - **Implements:** `A/updateUser`. (No caller in the old web UI.)
 - **Who:** the caller must **be** `user_id`. TRAP (SURPRISE S9): site admins
   get no exception. **RLS:** none.
-- **Body:** `UserUpdate`. TRAP: every member name must be `name` or `email`;
+- **Body:** `UserUpdate`. TRAP: every member name must be exactly `name`;
   otherwise the **whole** update is refused, naming the offending members in
-  the order they appear in the body, joined with `", "`. (The handler must
-  read the raw member names in document order.)
+  JavaScript's key order (array-index names first, ascending, then the order
+  they appear in the body), joined with `", "`. (The handler must read the
+  raw member names in document order.)
+- **`email` cannot be changed here** (a security fix; the old code allowed
+  it). It is where notification mail goes, and it is otherwise set only from
+  the identity provider's verified claims at sign-in, so it is refused like
+  any other member: `{"email": "…"}` is "You cannot update the following
+  fields: email", and so is any other spelling of it (`Email`), named as
+  sent. Nothing is lost: the old web UI never called this endpoint.
 - **Success:** 204.
 - **Errors, in order:**
   - 401/403 `UNAUTHORIZED` — "You can only update your own profile" —
     anonymous, or `user_id` is someone else
   - 400 `VALIDATION_ERROR` — "You cannot update the following fields: a, b" —
-    e.g. "You cannot update the following fields: idp_user_id, is_admin"
-  - 400 `VALIDATION_ERROR` — "A user with this email already exists" — the
-    database error's message contains "duplicate"
+    e.g. "You cannot update the following fields: email, is_admin"
   - 500 `DATABASE_ERROR` — "Failed to update user" — including an **empty
-    object** (TRAP, SURPRISE S10: not a no-op)
-- Note: sign-in overwrites `email` always and `name` when identity supplies
-  one, so edits made here do not last.
+    object** (TRAP, SURPRISE S10: not a no-op) and a `null` name (the column
+    is NOT NULL)
+- (The old "A user with this email already exists", for a unique violation
+  on `users.email`, can no longer happen: `name` has no unique constraint.)
+- Note: sign-in overwrites `name` when identity supplies one, so an edit made
+  here may not last.
 - **Invalidates:** E51, E31, E32.
 
 #### E35 `GET /stats` — the admin stats page

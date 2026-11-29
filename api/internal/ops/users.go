@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eswan18/haruspex/api/internal/db"
 	"github.com/eswan18/haruspex/api/internal/store"
 )
 
@@ -98,30 +97,40 @@ func (s *Service) SetUserActive(ctx context.Context, caller *Caller, id int64, i
 	return s.readUser(ctx, operation, id)
 }
 
-// The members E34 lets a user change.
-var updatableUserMembers = map[string]bool{"name": true, "email": true}
+// The members E34 lets a user change: name only. Email is not one of them
+// (a security fix, not the old behaviour): notification mail goes to
+// users.email, and it is otherwise set only from the identity provider's
+// verified claims at sign-in, so a caller who could set it could point the
+// mail at an address nobody verified. It is refused as every other member
+// the caller may not set is.
+var updatableUserMembers = map[string]bool{"name": true}
 
-// UpdateUser changes the caller's own name and/or email (E34, A/updateUser;
-// no caller in the old web UI). members are the body's raw member names, in
-// document order, each once.
+// UpdateUser changes the caller's own name (E34, A/updateUser; no caller in
+// the old web UI). members are the body's raw member names, in document
+// order, each once.
 //
 // The checks, in the old order:
 //   - the caller must BE id: anonymous or anyone else is "You can only
 //     update your own profile". TRAP, SURPRISE S9: site admins get no
 //     exception.
-//   - every member must be name or email, else the whole update is refused,
-//     naming the others in JavaScript's property order (Object.keys): keys
-//     that are array indices ("0", "17") first, ascending, then the rest in
-//     the order they came.
+//   - every member must be name, else the whole update is refused, naming
+//     the others in JavaScript's property order (Object.keys): keys that are
+//     array indices ("0", "17") first, ascending, then the rest in the order
+//     they came. Deviation: the old code allowed email too; email (in any
+//     spelling, since the names are compared exactly) is now refused here.
 //   - the update. TRAP, SURPRISE S10: an empty body is not a no-op; the
-//     empty SET is the generic DATABASE_ERROR "Failed to update user". A
-//     unique violation (an email another user has; the old code matched
-//     "duplicate" in the driver's message) is "A user with this email
-//     already exists". Neither value is validated: an empty string is
-//     stored, a null is refused by the NOT NULL column (DATABASE_ERROR).
+//     empty SET is the generic DATABASE_ERROR "Failed to update user". The
+//     name is not validated: an empty string is stored, a null is refused by
+//     the NOT NULL column (DATABASE_ERROR).
 //
-// The row count is not checked. Sign-in overwrites email (always) and name
-// (when identity sends one), so these edits do not last.
+// in.Email is never written, whatever it holds: only the member check above
+// decides what is refused, and the write takes the name alone, so a decoder
+// that filled Email from some other spelling still cannot reach the column.
+// (The old "A user with this email already exists", for a unique violation,
+// went with it: name has no unique constraint.)
+//
+// The row count is not checked. Sign-in overwrites name when identity sends
+// one, so this edit may not last.
 func (s *Service) UpdateUser(ctx context.Context, caller *Caller, id int64, in UserUpdate, members []string) error {
 	const operation = "updateUser"
 	if self, ok := caller.UserID(); !ok || self != id {
@@ -136,11 +145,7 @@ func (s *Service) UpdateUser(ctx context.Context, caller *Caller, id int64, in U
 	if len(refused) > 0 {
 		return Validation("You cannot update the following fields: " + strings.Join(refused, ", "))
 	}
-	if _, err := store.UpdateUserProfile(ctx, s.pool, id, in.Name.column(), in.Email.column()); err != nil {
-		if db.IsUniqueViolation(err) {
-			s.log.WarnContext(ctx, "Failed to update user", "operation", operation, "error", err)
-			return Validation("A user with this email already exists")
-		}
+	if _, err := store.UpdateUserProfile(ctx, s.pool, id, in.Name.column(), store.Column[string]{}); err != nil {
 		// store.ErrNoColumns (an empty body) lands here too.
 		return s.failure(ctx, operation, "Failed to update user", err)
 	}

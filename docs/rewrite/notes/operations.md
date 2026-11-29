@@ -94,7 +94,8 @@ if err != nil { return s.failure(ctx, operation, "Failed to …", err) }
   errors from `fn`.
 - **Where the old code gave one database refusal its own message**
   (`createProp`'s "A proposition with this text already exists",
-  `updateUser`'s duplicate email, `updatePropOptions`' constraint name), test
+  `updatePropOptions`' constraint name; `updateUser`'s duplicate email was
+  one until E34 stopped writing email), test
   for it before `failure`: `if db.IsUniqueViolation(err) { return
   Validation("…") }` or `db.AsViolation(err)` for the constraint name. The
   old substring match on "duplicate" is a unique violation. None of E1–E13
@@ -172,8 +173,33 @@ no membership and no owner.
   to `store.Column[T]` for partial INSERT/UPDATE. Tag an Optional whose type
   does not include null (`name` in a PATCH) `ts:"nonnull"`.
   E27 `voided` ("absent = false, null is an error with its own message") is
-  an `Optional[bool]` checked in the operation; tag it so the handler lets
-  null through (leave `ts:"nonnull"` off).
+  an `ops.VoidedFlag` checked in the operation; it is tagged
+  `ts:"nonnull,acceptnull"`, so the handler lets null through and the
+  TypeScript still says `voided?: boolean`.
+- **The `ts` tag vocabulary.** A comma-separated list; `cmd/gentypes`
+  refuses an unknown word and a word that changes nothing. Full text on
+  `render` in `cmd/gentypes/gen.go`; the decisions in `notes/types.md`.
+
+  | Word | Generated TypeScript | `decodeBody` (internal/api) |
+  |---|---|---|
+  | `nonnull` | an `ops.Optional[T]` is `T`, not `T \| null` | refuses `null` with the generic 400, **only when `nonnull` is the whole tag** |
+  | `acceptnull` (with `nonnull`) | nothing | lets `null` through to the operation (that is what keeps the tag from being a bare `nonnull`); E27 `voided` |
+  | `required` | no `?` although the field is `omitempty` | nothing: the member may still be absent, so the operation answers its absence (E16 `text`, E22 `forecast`) |
+  | `nullable` | adds `\| null` | nothing (a slice already accepts `null`); E27 `outcomes`, where the contract allows `null` |
+  | `key=NAME` | names a map's index: `{ [NAME: string]: T }` | nothing |
+
+  Only E5, E16, E27 and the other `decodeBody` endpoints read the tag at
+  run time; E17, E22 and E34 decode with `httpx.DecodeJSONMembers` and never
+  look at it.
+- **Doc comments travel.** The generator copies each registered type's Go
+  doc comment, and each field's, into `types.gen.ts`, rewriting a field's Go
+  name to its member name in backticks. Write them for a frontend reader
+  too.
+- **Timestamps must be named for the client.** The frontend revives a
+  response member into a `Date` by name (`isDateKey` in
+  `web/src/api/dates.ts`: ends in `_at` or `_date`, or is `as_of` or
+  `start`). The generator refuses a `time.Time` member with any other name
+  and a string member with such a name.
 - The endpoints where the old code inspected raw keys (E17 `kind`, E22, E34)
   still need the member names: for those the handler may call
   `httpx.DecodeJSONMembers` itself and pass `Members` to the operation. That
@@ -331,8 +357,13 @@ Add `register<Domain>(mux, h)` to `api.Register`. `route` does the rest:
 ## Type generator (`cmd/gentypes`)
 
 `go run ./cmd/gentypes [-o file | -check file]` from `api/`. Reads
-`ops.WireTypes()`. Rules are on `render` in `gen.go`. It has NOT overwritten
-`web/src/api/types.gen.ts`; the comparison is in `types-diff.md`.
+`ops.WireTypes()`, and the ops source for doc comments. Rules are on
+`render` in `gen.go`. Since 2026-11-28 its output IS
+`web/src/api/types.gen.ts`: regenerate with `make types` from the
+repository root; `make types-check` (or `npm run types:check` in `web/`)
+fails with a diff when the file is stale. How the differences in
+`types-diff.md` were settled, and the checks that keep the wire, the tags
+and the TypeScript together, are in `types.md`.
 
 ## Deviations from the old behaviour (for DECISIONS.md)
 
@@ -693,7 +724,7 @@ mail → session mirrors.
 | E31 | GET /users | `ListUsers(ctx, caller, UserSort)`; `ParseUserSort` | `ListUsers`, `ParseUserOrder` (`v_users.go`, bare pool) | `users_test.go` TestGetUsers / `TestE31…` | done |
 | E32 | GET /users/{id} | `GetUser` (nil, nil = null) | `GetUser` (bare pool) | TestGetUserById / `TestE32…` | done |
 | E33 | PUT /users/{id}/active | `SetUserActive` (nil for an unknown id, S8) | `SetUserDeactivatedAt` (count ignored), `GetUser` | TestSetUserActive / `TestE33…` | done |
-| E34 | PATCH /users/{id} | `UpdateUser(ctx, caller, id, in UserUpdate, members []string)` | `UpdateUserProfile` (`ErrNoColumns` for `{}`, S10) | TestUpdateUser (S9, S10) / `TestE34…` | done |
+| E34 | PATCH /users/{id} | `UpdateUser(ctx, caller, id, in UserUpdate, members []string)` | `UpdateUserProfile` (`ErrNoColumns` for `{}`, S10; email always passed unset) | TestUpdateUser (S9, S10; email refused) / `TestE34…` | done (email refused since deviation 27) |
 | E35 | GET /stats | `GetAdminStats` | `LoadAdminStats` (`admin_stats.go`, the twelve old queries) | `admin_stats_test.go` TestLoadAdminStats, TestAdminStatsEveryFigure (hand-computed), TestGetAdminStatsRefusals / `TestE35…` | done |
 | E48 | GET /announcements/audience-size | `AnnouncementAudienceSize` | none: `Notifier.AnnouncementAudienceSize` (notify's PGStore, as the admin) | `mail_test.go` TestGetAnnouncementAudienceSize / `TestE48…` | done |
 | E49 | POST /announcements | `SendAnnouncement` | none: `rules.ValidateAnnouncement`, `Notifier.Announce` | TestSendAnnouncement (real notifier + `notify.Recording`; validation table; error mapping on the fake) / `TestE49…` | done |
@@ -815,6 +846,26 @@ RETURNING), `SetSuggestedPropStatus`; `ListUsers`, `GetUser`,
     `rules.ValidateAnnouncement` (WHATWG URL parsing: `https:host` resolves to
     `https://host/` as `new URL` did), not `notify.ValidateAnnouncement`, which
     refuses it.
+27. **E34 no longer changes email** (security fix after review). The old
+    `updateUser` let a user set `users.email` to any address, unverified.
+    That column is where notification mail goes (comms sends to it) and is
+    otherwise set only from identity's verified claims at sign-in, so E34
+    now treats `email` exactly as any other member a user may not set: the
+    whole update is refused with "You cannot update the following fields:
+    email" (same code, same message shape, the same `Object.keys` naming
+    order; any other spelling, `Email`, is named as sent). The write passes
+    email unset whatever `UserUpdate.Email` holds. Gone with it: "A user with
+    this email already exists" (name has no unique constraint, so no unique
+    violation is left to report). Nothing user-visible is lost: the old web
+    UI never called `updateUser`.
+    **Follow-up, for after the types task:** remove the `Email` member from
+    `ops.UserUpdate` (`ops/types_users.go`, owned by that task while it
+    runs; left alone here on purpose), regenerate `web/src/api/types.gen.ts`,
+    and fix `web/src/api/hooks/users.ts`, whose comment says "one's own name
+    or email only", and its test "E34 surfaces the duplicate email message"
+    (a mocked "A user with this email already exists", a message the server
+    can no longer send). Until then the type advertises a member every
+    request with it is refused for.
 
 ## Quirks reproduced on purpose
 
@@ -823,8 +874,9 @@ assertions). E32 is admin-only even for one's own row; E34 is self-only even
 for a site admin, an impersonating admin edits the target; E34's refused
 members are named in JavaScript's `Object.keys` order (array-index names
 first, ascending, then document order), each once; `{}` is DATABASE_ERROR;
-any unique violation is "A user with this email already exists"; `""` is
-stored and `null` is DATABASE_ERROR. E33, E39, E43 do not check the row count
+`""` is stored and a `null` name is DATABASE_ERROR (email is refused before
+any write, deviation 27, so the old "A user with this email already exists"
+is gone). E33, E39, E43 do not check the row count
 (unknown id = success; E33 then answers null). E40: the caller's own row
 beats the default row, someone else's never counts, no row is off, any name
 is accepted; E41 has no order; E42 accepts any name, and a second row for
@@ -857,10 +909,8 @@ say "signed in", the others "logged in". Unordered lists stay unordered.
   themselves"**: true of the old test (mocked session), not of the old app,
   which answered UNAUTHORIZED "Only admins can view user details" after the
   write (deviation 19). Owner to confirm the new behaviour.
-- **API.md §3.8 `UserUpdate`** says `{ name?: string, email?: string }`; the
-  server accepts `null` for either and it reaches the NOT NULL column: add to
-  E34's errors "500 DATABASE_ERROR — Failed to update user — `null` for name
-  or email".
+- **API.md §3.8 `UserUpdate`**: done. It is `{ name?: string }` now
+  (deviation 27), and E34's errors list the `null` name's DATABASE_ERROR.
 - **API.md §3.13 / E49**: say that `button_label`/`button_link` may not be
   `null` (old: null = no button) and that a missing `test` is the generic 400
   (old: a full send).
@@ -868,8 +918,8 @@ say "signed in", the others "logged in". Unordered lists stay unordered.
   status is 400 (old: see deviation 20).
 - **database.md §2.1 `users.email` "[baseline uncertain]"**: the schema
   snapshot the tests load has `users_email_key UNIQUE (email)` and NOT NULL,
-  so E34's "A user with this email already exists" is reachable there;
-  confirm production has the constraint, or that message is unreachable.
+  so E34's "A user with this email already exists" was reachable there.
+  Moot since deviation 27: E34 no longer writes email.
 - **operations.md §4.4 hasFeatureEnabled "else U(24)"**: unreachable (E40
   always evaluates the caller; API.md §8).
 - **operations.md §3.9 "twelve queries in parallel"**: they shared one

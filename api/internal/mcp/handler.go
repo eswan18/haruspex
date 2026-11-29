@@ -3,7 +3,9 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -23,6 +25,15 @@ const Path = "/mcp"
 // maxRequestBodyBytes bounds a POST body: 4 MiB, the old SDK's limit and the
 // Go SDK's default. Larger bodies are answered 413 by the SDK.
 const maxRequestBodyBytes = 4 << 20
+
+// maxBatchMessages bounds a JSON-RPC batch. The SDK serves batches to
+// clients of 2025-03-26 and earlier (later versions have none) and sets no
+// limit of its own, so only the body size bounded one: tens of thousands of
+// tool calls, each running its operations. 50 is far more than any client
+// batches. A longer batch is refused before the SDK sees it
+// (batchTooLong); the server also counts the tool calls it dispatches
+// (callBudget), in case this parser and the SDK's ever disagree on a body.
+const maxBatchMessages = 50
 
 // Operations is the part of *ops.Service the tools call, as an interface so
 // the package states exactly what it depends on. *ops.Service satisfies it.
@@ -192,9 +203,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// An unreadable or oversized body skips the scope check: the SDK reads
+	// An unreadable or oversized body is not looked at here: the SDK reads
 	// it again from what was kept and answers it (413 for the size).
 	if body, err := readBody(r); err == nil {
+		if batchTooLong(body) {
+			http.Error(w, fmt.Sprintf("JSON-RPC batch over the limit of %d messages", maxBatchMessages), http.StatusBadRequest)
+			return
+		}
+		// The 403 scope challenge, for the calls it can read with
+		// certainty. A body it cannot read so is passed on to the SDK
+		// unchallenged; that is safe because the challenge is not the
+		// authority: each tool refuses a token without its scope where it
+		// runs (tools.handler), whatever the SDK made of the body.
 		if refusal := h.scopeChallenge(caller, claims, body); refusal != nil {
 			h.refuse(w, r, refusal)
 			return
@@ -264,6 +284,27 @@ func readBody(r *http.Request) ([]byte, error) {
 }
 
 var errBodyTooLarge = errors.New("mcp: request body over the limit")
+
+// batchTooLong reports whether body is a JSON-RPC batch of more than
+// maxBatchMessages messages. Like the SDK it looks only at the first JSON
+// value, so data after the array does not hide one. It stops counting at
+// the first message over the limit.
+func batchTooLong(body []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return false
+	}
+	for n := 1; dec.More(); n++ {
+		if n > maxBatchMessages {
+			return true
+		}
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return false
+		}
+	}
+	return false
+}
 
 // refuse answers a request the gate turned away. A *auth.BearerError
 // carries the status and headers; the body is the old gate's
