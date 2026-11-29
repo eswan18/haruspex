@@ -82,18 +82,36 @@ func TestTLSRule(t *testing.T) {
 		{"database name holds a '#'", "postgres://u:p@db.example.com/db#localhost", tlsVerified},
 		{"keyword/value, password mentions sslmode", "host=db.example.com password=sslmode user=u", tlsVerified},
 
+		// An empty sslmode gives pgx no mode, so the rule applies; repeated
+		// parameters resolve as pgx resolves them, the last one counting.
+		{"empty sslmode", "postgres://u:p@db.example.com/db?sslmode=", tlsVerified},
+		{"empty sslmode on loopback", "postgres://u:p@localhost/db?sslmode=", tlsOff},
+		{"an empty sslmode after a real one", "postgres://u:p@db.example.com/db?sslmode=disable&sslmode=", tlsVerified},
+		{"a real sslmode after an empty one", "postgres://u:p@db.example.com/db?sslmode=&sslmode=disable", tlsOff},
+		{"ssl=true, then an empty sslmode", "postgres://u:p@db.example.com/db?ssl=true&sslmode=", tlsVerified},
+		{"keyword/value, empty sslmode at the end", "host=db.example.com user=u sslmode=", tlsVerified},
+		{"keyword/value, empty sslmode at the end, then spaces", "host=db.example.com user=u sslmode=  ", tlsVerified},
+		{"keyword/value, empty password at the end", "host=db.example.com user=u password=", tlsVerified},
+		{"keyword/value, quoted empty sslmode", "host=db.example.com sslmode='' user=u", tlsVerified},
+		{"keyword/value, an empty sslmode after a real one", "host=db.example.com sslmode=disable sslmode=", tlsVerified},
+		{"keyword/value, sslmode inside a quoted password", "host=db.example.com password='x sslmode=disable'", tlsVerified},
+
 		// An sslmode the string names is taken at its word.
 		{"explicit disable on a remote host", "postgres://u:p@db.example.com/db?sslmode=disable", tlsOff},
 		{"explicit disable, key percent-encoded", "postgres://u:p@db.example.com/db?%73slmode=disable", tlsOff},
 		{"explicit verify-full on loopback", "postgres://u:p@127.0.0.1/db?sslmode=verify-full", tlsVerified},
 		{"explicit require: TLS, unverified", "postgres://u:p@ep-x.neon.tech/neondb?sslmode=require", tlsUnverified},
 		{"ssl=true, pgx's alias for require", "postgres://u:p@ep-x.neon.tech/neondb?ssl=true", tlsUnverified},
+		{"ssl=true after sslmode wins", "postgres://u:p@db.example.com/db?sslmode=disable&ssl=true", tlsUnverified},
+		{"sslmode after ssl=true wins", "postgres://u:p@db.example.com/db?ssl=true&sslmode=disable", tlsOff},
+		{"the last of repeated ssl is true", "postgres://u:p@db.example.com/db?ssl=1&ssl=true", tlsUnverified},
 		{"keyword/value, explicit disable", "host=db.example.com sslmode=disable user=u", tlsOff},
+		{"keyword/value, quoted disable", "host=db.example.com sslmode='disable' user=u", tlsOff},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if got := tlsOutcome(t, c.in); got != c.want {
-				withMode, _ := withSSLMode(c.in)
+				withMode, _, _ := withSSLMode(c.in)
 				t.Errorf("%s: TLS %s, want %s (withSSLMode gave %q)", c.in, got, c.want, withMode)
 			}
 		})
@@ -107,14 +125,17 @@ func TestWithSSLModeText(t *testing.T) {
 		{"postgres://u:p@db.example.com/db?x=1&", "postgres://u:p@db.example.com/db?x=1&sslmode=verify-full", "verify-full"},
 		{"postgres://u:x?y@db.example.com/db", "postgres://u:x?y@db.example.com/db?sslmode=verify-full", "verify-full"},
 		{"postgres://u:p@db.example.com/db?sslmode=require", "postgres://u:p@db.example.com/db?sslmode=require", ""},
-		{"host=db.example user=u", "sslmode=verify-full host=db.example user=u", "verify-full"},
-		{"host=db.example sslmode=disable", "sslmode=verify-full host=db.example sslmode=disable", ""},
+		{"postgres://u:p@db.example.com/db?sslmode=", "postgres://u:p@db.example.com/db?sslmode=&sslmode=verify-full", "verify-full"},
+		{"host=db.example user=u", "host=db.example user=u sslmode=verify-full", "verify-full"},
+		{"host=db.example sslmode=disable", "host=db.example sslmode=disable", ""},
+		{"host=db.example sslmode=", "host=db.example sslmode='' sslmode=verify-full", "verify-full"},
+		{"host=db.example sslmode=''", "host=db.example sslmode='' sslmode=verify-full", "verify-full"},
 		// Unparseable: never local. pgx then refuses it (see below).
 		{"postgres://u:p@localhost:notaport/db", "postgres://u:p@localhost:notaport/db?sslmode=verify-full", "verify-full"},
 		{"postgres://u:p@localhost/db%zz", "postgres://u:p@localhost/db%zz?sslmode=verify-full", "verify-full"},
 	}
 	for _, c := range cases {
-		if got, mode := withSSLMode(c.in); got != c.want || mode != c.mode {
+		if got, mode, err := withSSLMode(c.in); err != nil || got != c.want || mode != c.mode {
 			t.Errorf("withSSLMode(%q)\n got %q, %q\nwant %q, %q", c.in, got, mode, c.want, c.mode)
 		}
 	}
@@ -134,6 +155,41 @@ func TestOpenRejectsBadURLsWithoutEchoingThem(t *testing.T) {
 		}
 		if got := err.Error(); containsAny(got, "hunter2", "notaport") {
 			t.Errorf("error echoes the connection string: %s", got)
+		}
+	}
+}
+
+func TestAnUnquotedEmptyValueTakesTheNextPair(t *testing.T) {
+	// As pgx reads it, "sslmode= user=u" sets sslmode to "user=u", which it
+	// then refuses; so does Open.
+	if _, err := parseConfig("host=db.example.com sslmode= user=u"); err == nil {
+		t.Error("want the string refused, as pgx refuses it")
+	}
+}
+
+func TestAnSSLParameterThatGivesNoModeIsRefused(t *testing.T) {
+	// pgx reads ssl=true, in a URL, as sslmode=require; any other ssl it
+	// sends to the server as a setting and falls back to TLS without
+	// verification.
+	for _, connString := range []string{
+		"postgres://u:hunter2@db.example.com/db?ssl=1",
+		"postgres://u:hunter2@db.example.com/db?ssl=require",
+		"postgres://u:hunter2@db.example.com/db?ssl=verify-full",
+		"postgres://u:hunter2@db.example.com/db?ssl=",
+		"postgres://u:hunter2@db.example.com/db?ssl=true&ssl=1",
+		"postgres://u:hunter2@db.example.com/db?sslmode=verify-full&ssl=1",
+		"host=db.example.com password=hunter2 ssl=1",
+		"host=db.example.com password=hunter2 ssl=require",
+		"host=db.example.com password=hunter2 ssl=verify-full",
+		"host=db.example.com password=hunter2 ssl=true",
+	} {
+		_, err := parseConfig(connString)
+		if !errors.Is(err, errSSLParameter) {
+			t.Errorf("%s: want the ssl parameter refused, got %v", connString, err)
+			continue
+		}
+		if containsAny(err.Error(), "hunter2", "db.example.com") {
+			t.Errorf("the refusal quotes the connection string: %v", err)
 		}
 	}
 }

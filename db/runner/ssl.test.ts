@@ -29,8 +29,13 @@ describe("which hosts are local", () => {
     ["a parameter says localhost", "postgresql://u:p@db.example.com/db?application_name=localhost", false],
     ["host begins with localhost", "postgresql://u:p@localhost.evil.example/db", false],
     ["host ends with localhost", "postgresql://u:p@notlocalhost/db", false],
-    // pg connects to ?host=, not to the URL's host.
+    // pg connects to ?host=, not to the URL's host, and to the last of several.
     ["a ?host= overriding a local URL host", "postgresql://u:p@localhost/db?host=db.example.com", false],
+    ["repeated ?host=, the remote one last", "postgresql://u:p@db.example.com/db?host=localhost&host=db.example.com", false],
+    ["repeated ?host=, the local one last", "postgresql://u:p@db.example.com/db?host=db.example.com&host=localhost", true],
+    // Decoded once, as pg does: this host is the literal "%6Cocalhost".
+    ["a ?host= encoded twice", "postgresql://u:p@db.example.com/db?host=%256Cocalhost", false],
+    ["a ?host= encoded once", "postgresql://u:p@db.example.com/db?host=%6Cocalhost", true],
   ];
 
   it.each(cases)("%s", (_name, connectionString, local) => {

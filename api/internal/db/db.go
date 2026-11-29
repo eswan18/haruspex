@@ -31,6 +31,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -126,7 +127,10 @@ func parseConfig(connString string) (*pgxpool.Config, error) {
 	if strings.TrimSpace(connString) == "" {
 		return nil, fmt.Errorf("opening database pool: empty connection string")
 	}
-	withMode, mode := withSSLMode(connString)
+	withMode, mode, err := withSSLMode(connString)
+	if err != nil {
+		return nil, err
+	}
 	cfg, err := pgxpool.ParseConfig(withMode)
 	if err != nil {
 		// pgx's parse error can quote the connection string, password
@@ -168,26 +172,41 @@ func parseConfig(connString string) (*pgxpool.Config, error) {
 // copy of this rule, keeps the same list.
 var localHosts = []string{"localhost", "127.0.0.1", "::1"}
 
-// withSSLMode names an sslmode when the connection string has none:
+// withSSLMode names an sslmode when the connection string gives pgx none:
 // "disable" when every host it names is in localHosts, and otherwise
 // "verify-full", which in pgx is TLS with no plaintext fallback, the server's
 // certificate checked against the system's trust store (the image's CA
 // bundle) and the certificate's names checked against the host.
 //
 // It returns the string to parse and the mode pgx must then use, or "" when
-// the string names an sslmode itself and is taken at its word.
-func withSSLMode(connString string) (string, string) {
+// the string gives pgx a mode itself and is taken at its word. An empty
+// sslmode gives none, so the rule applies. An ssl parameter pgx would not turn
+// into a mode is refused (errSSLParameter).
+func withSSLMode(connString string) (string, string, error) {
+	isURL := strings.HasPrefix(connString, "postgres://") || strings.HasPrefix(connString, "postgresql://")
+	var named string
+	var err error
+	if isURL {
+		named, err = urlSSLMode(connString)
+	} else {
+		named, err = keywordValueSSLMode(connString)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if named != "" {
+		return connString, "", nil
+	}
+
 	mode := "verify-full"
 	if onlyLocalHosts(connString) {
 		mode = "disable"
 	}
 
-	if strings.HasPrefix(connString, "postgres://") || strings.HasPrefix(connString, "postgresql://") {
+	// Ours goes last in both forms: pgx takes the last value of a repeated
+	// parameter, so it also replaces an empty sslmode the string gives.
+	if isURL {
 		query, hasQuery := urlQuery(connString)
-		if namesSSLMode(query) {
-			return connString, ""
-		}
-		// Last, because pgx takes the last value of a repeated parameter.
 		sep := "?"
 		switch {
 		case hasQuery && (query == "" || strings.HasSuffix(query, "&")):
@@ -195,17 +214,21 @@ func withSSLMode(connString string) (string, string) {
 		case hasQuery:
 			sep = "&"
 		}
-		return connString + sep + "sslmode=" + mode, mode
+		return connString + sep + "sslmode=" + mode, mode, nil
 	}
-
-	// Keyword/value. Ours goes first: pgx, like libpq, takes the last value
-	// of a repeated keyword, so an sslmode the string names still wins. When
-	// the string does not mention sslmode at all, ours is the only one.
-	if strings.Contains(connString, "sslmode") {
-		return "sslmode=" + mode + " " + connString, ""
+	// A keyword/value string that ends right after a keyword's '=' would take
+	// ours as that keyword's value; close it first with '', which is the
+	// same empty value.
+	if _, dangling, _ := keywordValueSettings(connString); dangling {
+		connString += "''"
 	}
-	return "sslmode=" + mode + " " + connString, mode
+	return connString + " sslmode=" + mode, mode, nil
 }
+
+// errSSLParameter refuses an ssl parameter that gives pgx no mode. pgx would
+// send it to the server as a setting and fall back to its default, TLS
+// without verification. It quotes nothing from the connection string.
+var errSSLParameter = errors.New("opening database pool: the connection string has an ssl parameter pgx does not read as a TLS mode (only ssl=true, and only in a URL); use sslmode")
 
 // urlQuery returns the query of a postgres:// URL, without its '?', read as
 // pgx and libpq read it, which is not how net/url does: the user information
@@ -221,20 +244,121 @@ func urlQuery(connString string) (string, bool) {
 	return query, ok
 }
 
-// namesSSLMode reports whether a URL query sets sslmode, or ssl, the alias
-// pgx accepts for it.
-func namesSSLMode(query string) bool {
+// urlSSLMode returns the TLS mode a postgres:// URL gives pgx, resolved as
+// pgx resolves it: the last value of a repeated parameter counts, and
+// ssl=true is pgx's alias for sslmode=require when it comes after the last
+// sslmode. An empty sslmode gives no mode. Any other value of ssl gives none
+// either, and is refused.
+func urlSSLMode(connString string) (string, error) {
+	query, _ := urlQuery(connString)
+	var sslmode, ssl string
+	var sawSSL, sslWasLast bool
 	for _, pair := range strings.Split(query, "&") {
-		key, _, _ := strings.Cut(pair, "=")
-		key = strings.Trim(key, " ")
-		if decoded, err := url.PathUnescape(key); err == nil {
-			key = decoded
+		rawKey, rawValue, found := strings.Cut(pair, "=")
+		if !found {
+			continue // pgx refuses the whole string
 		}
-		if key == "sslmode" || key == "ssl" {
-			return true
+		switch uriDecode(rawKey) {
+		case "sslmode":
+			sslmode, sslWasLast = uriDecode(rawValue), false
+		case "ssl":
+			ssl, sawSSL, sslWasLast = uriDecode(rawValue), true, true
 		}
 	}
-	return false
+	switch {
+	case sawSSL && ssl != "true":
+		return "", errSSLParameter
+	case sawSSL && sslWasLast:
+		return "require", nil
+	}
+	return sslmode, nil
+}
+
+// uriDecode percent-decodes a URL component. Wherever it and pgx's decoding
+// differ (a %00, a space inside), pgx refuses the string anyway.
+func uriDecode(s string) string {
+	s = strings.Trim(s, " ")
+	if decoded, err := url.PathUnescape(s); err == nil {
+		return decoded
+	}
+	return s
+}
+
+// keywordValueSSLMode returns the TLS mode a keyword/value string gives pgx:
+// its last sslmode, or none if that is empty. ssl is not a keyword pgx knows
+// in this form (the alias is URL-only), so any ssl is refused.
+func keywordValueSSLMode(connString string) (string, error) {
+	settings, _, ok := keywordValueSettings(connString)
+	if !ok {
+		return "", nil // pgx refuses it too
+	}
+	if _, ok := settings["ssl"]; ok {
+		return "", errSSLParameter
+	}
+	return settings["sslmode"], nil
+}
+
+// keywordValueSettings reads a keyword/value connection string as pgx (and
+// libpq) does: keyword = value pairs separated by white space, each value a
+// run of non-space characters or single-quoted, a backslash escaping the next
+// character in either, and the last value of a repeated keyword winning.
+// (So an unquoted empty value is only empty at the very end: elsewhere the
+// next pair becomes the value.) dangling reports that the string ends right
+// after a keyword's '='. ok is false where pgx would refuse the string.
+func keywordValueSettings(s string) (settings map[string]string, dangling bool, ok bool) {
+	const space = " \t\n\r\v\f"
+	settings = map[string]string{}
+	s = strings.TrimLeft(s, space)
+	for s != "" {
+		eq := strings.IndexByte(s, '=')
+		if eq < 0 {
+			return nil, false, false
+		}
+		key := strings.Trim(s[:eq], space)
+		if key == "" || strings.ContainsAny(key, space) {
+			return nil, false, false
+		}
+		s = strings.TrimLeft(s[eq+1:], space)
+		dangling = s == ""
+		var raw string
+		if strings.HasPrefix(s, "'") {
+			s = s[1:]
+			end := 0
+			for ; end < len(s) && s[end] != '\''; end++ {
+				if s[end] == '\\' {
+					end++
+				}
+			}
+			if end >= len(s) {
+				return nil, false, false // unterminated
+			}
+			raw, s = s[:end], s[end+1:]
+		} else {
+			end := 0
+			for ; end < len(s) && strings.IndexByte(space, s[end]) < 0; end++ {
+				if s[end] == '\\' {
+					end++
+					if end == len(s) {
+						break
+					}
+				}
+			}
+			raw, s = s[:end], s[end:]
+		}
+		var value strings.Builder
+		for i := 0; i < len(raw); i++ {
+			if raw[i] == '\\' {
+				i++
+				if i == len(raw) {
+					break
+				}
+			}
+			value.WriteByte(raw[i])
+		}
+		settings[key] = value.String()
+		s = strings.TrimLeft(s, space)
+	}
+	return settings, dangling, true
 }
 
 // onlyLocalHosts reports whether every host the connection string would
