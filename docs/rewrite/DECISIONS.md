@@ -373,3 +373,30 @@ Collected from the inventories; each has a file and line there.
     consequence worth knowing: asking who is eligible to join a hidden
     competition returns the whole user directory, because that is what an
     unknown id returns and anything else would reveal who its members are.
+
+## Changed after a security review of MCP and the last operations
+
+57. **Every MCP tool checks its own scope at the point it runs.** As first
+    written, a token with only the write scope could run read tools by
+    sending the tool name in two letter-cases, or extra data after the
+    request, because the check in front of the MCP library read the body
+    differently from the library. Read tools now refuse with "This needs the
+    haruspex:read scope. Reconnect and grant it."
+
+58. **MCP input is bounded:** 1,000 items in a list argument, 100 reported
+    validation problems, 8 KiB of error text, 50 calls in one request. The
+    old server had none of these limits.
+
+59. **A user can no longer change their email through the API.** The old
+    operation allowed it with no verification, but nothing on the site
+    called it. Email is set only from the identity provider at sign-in.
+
+60. **YOURS TO CONFIRM. An admin who deactivates their own account gets
+    their updated record back.** In the old app the change was saved and
+    then an error was returned, because re-reading the record checked a
+    session that had just been ended. The old test hid this.
+
+61. **Three requests that used to act when a field was missing are now
+    refused as invalid:** an announcement with no "test" flag (it went to
+    everyone), a set-active request with no value (it deactivated the user),
+    and a suggestion status update with nothing in it.
