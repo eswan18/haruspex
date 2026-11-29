@@ -1215,9 +1215,9 @@ describe("the lists and the tree", () => {
   // whatever the edit is. Besides the door and two tests, the causes are a
   // \u escape for an arrow (forecast-stats), the word "require" in a message
   // (competition-form-schema), process named in a comment (three files) and
-  // import.meta read beyond Vite's own names (sentry.ts). A new entry means
-  // another file will always wait.
-  it("knows which frontend files always wait", () => {
+  // import.meta read beyond Vite's own names (sentry.ts), and tests that
+  // use globalThis.
+  it("holds only a small part of the frontend on every edit", () => {
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
@@ -1232,19 +1232,12 @@ describe("the lists and the tree", () => {
       const text = readFileSync(path, "utf8");
       return waits({ path, base: text, head: text });
     });
-    expect(waiting.sort()).toEqual([
-      "web/src/api/client.test.ts",
-      "web/src/api/client.ts",
-      "web/src/components/competition-view/sheet.tsx",
-      "web/src/components/dashboard/dashboard-view.tsx",
-      "web/src/components/forecast-stats/forecast-stats.tsx",
-      "web/src/components/forms/competition-form-schema.ts",
-      "web/src/components/status-indicators/environment-indicator.tsx",
-      "web/src/hooks/use-server-action.test.tsx",
-      "web/src/lib/sentry-utils.ts",
-      "web/src/lib/sentry.ts",
-      "web/src/pages/account/account-page.tsx",
-    ]);
+    // A ceiling, not a list. The agent can add a frontend file that waits
+    // (a test using globalThis, say) and cannot edit this test, so an exact
+    // list would fail its pull request for no fault of its own. What this
+    // guards is the rule quietly growing until most of the frontend waits.
+    expect(waiting).toContain("web/src/api/client.ts");
+    expect(waiting.length).toBeLessThan(files.length * 0.1);
   });
 });
 
