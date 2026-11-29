@@ -136,11 +136,20 @@ func TestSessionCookie(t *testing.T) {
 		assertNoTokenIn(t, logs.String(), token)
 	})
 
-	t.Run("a database failure is anonymous, not a 500", func(t *testing.T) {
+	// CHANGED ON PURPOSE (DECISIONS 71): the old code went on as nobody,
+	// which showed a signed-in reader the signed-out view of what they
+	// asked for. The request now fails, and says nothing of the cause.
+	t.Run("a database failure fails the request; it is not anonymous", func(t *testing.T) {
 		a := newApp(t)
 		a.addUser(subUser)
 		a.users.FindErr = errors.New("connection refused")
-		wantAnonymous(t, a.echo(withCookie("token", a.idp.sessionToken(subUser))))
+		rec := a.do("GET", "/api/v1/echo", withCookie("token", a.idp.sessionToken(subUser)))
+		if rec.Code != 500 {
+			t.Fatalf("status = %d, want 500", rec.Code)
+		}
+		if body := rec.Body.String(); !strings.Contains(body, `"UNKNOWN_ERROR"`) || strings.Contains(body, "connection refused") {
+			t.Fatalf("body = %s", body)
+		}
 	})
 
 	t.Run("IDP_AUDIENCE unset: nobody has a session", func(t *testing.T) {

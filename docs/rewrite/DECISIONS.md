@@ -462,3 +462,8 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
 70. **The server lets go of slow and silent connections** (a minute to send
     a request, two minutes idle), waits five seconds at most to reach the
     database, and gives courtesy mail ten seconds to publish.
+
+71. **When the database cannot say whose session a valid token is, the
+    request fails.** The old code carried on as nobody, so a signed-in
+    reader was shown the signed-out view of what they asked for: found in
+    the rehearsal as "Competition not found" on a private competition.

@@ -23,6 +23,9 @@ type sessionKey struct{}
 // caller, for this package's own handlers.
 type sessionState struct {
 	impersonationCookieValid bool
+	// lookupFailed is set when the token was valid but the database could
+	// not be asked whose it is. The request is then answered with an error.
+	lookupFailed error
 }
 
 // Impersonating reports the "impersonating" flag of GET /me for this
@@ -70,6 +73,14 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		}
 
 		caller, state := s.cookieCaller(w, r)
+		if state.lookupFailed != nil {
+			// The token was good and the database could not say whose it
+			// is. Carrying on as nobody would show a signed-in reader the
+			// signed-out view of whatever they asked for (a private
+			// competition "not found"), so this request fails instead.
+			httpx.WriteError(w, r, ops.Unknown("Something went wrong").WithCause(state.lookupFailed))
+			return
+		}
 		ctx := context.WithValue(r.Context(), sessionKey{}, state)
 		// A nil caller is still attached, so the request log sees "nobody".
 		next.ServeHTTP(w, r.WithContext(httpx.WithCaller(ctx, caller)))
@@ -194,6 +205,7 @@ func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Cal
 	if err != nil {
 		if !errors.Is(err, ErrUnknownUser) && !errors.Is(err, ErrDeactivated) {
 			slog.ErrorContext(ctx, "Could not resolve a session to a user", "error", err)
+			return nil, sessionState{lookupFailed: err}
 		}
 		return nil, sessionState{}
 	}
