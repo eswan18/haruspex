@@ -257,13 +257,17 @@ jobs:
   #
   #   - every commit is Dependabot's own: authored by it, committed and
   #     signed by GitHub (so neither the agent nor anyone else has touched it),
-  #   - only package.json and the lockfile changed,
-  #   - every direct dependency moved by a minor or patch version
-  #     (.github/guard/bump.ts, judged from the files, not from the PR title),
+  #   - only dependency manifests and lockfiles changed (the root tools
+  #     package, the frontend's, and the Go module's),
   #   - it was never handed to a person.
   #
-  # Everything else that goes green gets a notice: majors, anything the agent
-  # fixed, and anything that was handed over and has since started passing.
+  # Any size of bump qualifies, major included: the owner's rule is that a
+  # bump may merge once the checks pass (docs/rewrite/DECISIONS.md, 66).
+  # What the manifests may change is Guard's business (policy.ts): in a
+  # package.json, the dependency sections and nothing else.
+  #
+  # Everything else that goes green gets a notice: anything the agent fixed,
+  # and anything that was handed over and has since started passing.
   # The required checks on main still apply to a merge made here; the App
   # cannot bypass them.
   ready:
@@ -277,6 +281,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      # To read Guard's result on the commit being merged.
+      checks: read
     steps:
       # No `ref`: the default branch's rules, which a pull request cannot change.
       - name: Checkout the default branch's rules
@@ -309,6 +315,8 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           CHECKS_RUN: ${{ github.event.workflow_run.html_url }}
           AUTOMERGE: ${{ vars.FACTORY_AUTOMERGE_BUMPS }}
+          # The App's token cannot read check runs; the workflow's can.
+          READ_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           pr=$(gh api --method GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$BRANCH" \
@@ -365,28 +373,28 @@ jobs:
             why_not="Not every commit is a verified Dependabot commit."
           fi
           if [ -z "$why_not" ]; then
-            other_files=$(gh api --paginate "repos/$REPO/pulls/$number/files" --jq '.[].filename' \
-              | grep -v -x -F -e package.json -e package-lock.json || true)
+            other_files=$(gh api --paginate "repos/$REPO/pulls/$number/files" --jq '.[] | .filename, (.previous_filename // empty)' \
+              | grep -v -x -F \
+                  -e package.json -e package-lock.json \
+                  -e web/package.json -e web/package-lock.json \
+                  -e api/go.mod -e api/go.sum || true)
             if [ -n "$other_files" ]; then
-              why_not="It changes files other than package.json and the lockfile."
+              why_not="It changes files other than dependency manifests and lockfiles."
             fi
           fi
+          # Guard is what checks the manifests' contents, and it is not part
+          # of the run that triggered this job. Wait for its answer on this
+          # exact commit; anything but a pass goes to a person.
           if [ -z "$why_not" ]; then
-            base_sha=$(jq -r .base.sha <<<"$pr")
-            fetch() { gh api "repos/$REPO/contents/$1?ref=$2" -H "Accept: application/vnd.github.raw+json" > "$3"; }
-            fetch package.json "$base_sha" "$RUNNER_TEMP/base-package.json"
-            fetch package.json "$HEAD_SHA" "$RUNNER_TEMP/head-package.json"
-            fetch package-lock.json "$base_sha" "$RUNNER_TEMP/base-lock.json"
-            fetch package-lock.json "$HEAD_SHA" "$RUNNER_TEMP/head-lock.json"
-            set +e
-            node rules/.github/guard/classify-bump.ts \
-              "$RUNNER_TEMP/base-package.json" "$RUNNER_TEMP/head-package.json" \
-              "$RUNNER_TEMP/base-lock.json" "$RUNNER_TEMP/head-lock.json" > "$RUNNER_TEMP/verdict.json"
-            verdict=$?
-            set -e
-            sed 's/^/> /' "$RUNNER_TEMP/verdict.json"
-            if [ "$verdict" -ne 0 ]; then
-              why_not="It is not a minor or patch update only: $(jq -r '.reasons | join("; ")' "$RUNNER_TEMP/verdict.json" 2>/dev/null | head -c 500 || echo "it could not be judged")."
+            guard=""
+            for _ in $(seq 1 12); do
+              guard=$(GH_TOKEN="$READ_TOKEN" gh api --method GET "repos/$REPO/commits/$HEAD_SHA/check-runs" -f check_name=Guard \
+                --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last | .conclusion // ""' || true)
+              case "$guard" in success|failure|cancelled|timed_out|action_required|neutral|skipped) break ;; esac
+              sleep 10
+            done
+            if [ "$guard" != "success" ]; then
+              why_not="Guard has not passed on this commit (it is: ${guard:-missing})."
             fi
           fi
 
@@ -395,10 +403,9 @@ jobs:
             exit 0
           fi
 
-          summary=$(jq -r '[.changes[] | "\(.name) \(.from) to \(.to)"] | join(", ")' "$RUNNER_TEMP/verdict.json" | head -c 800)
-          summary=${summary:-indirect dependencies only}
+          summary=$(jq -r .title <<<"$pr" | tr -d '\000-\037' | head -c 300)
           if [ "$AUTOMERGE" != "true" ]; then
-            notify "It qualifies for automatic merging (minor and patch updates only, untouched by the agent: $summary), but automatic merging is switched off."
+            notify "It qualifies for automatic merging (dependency files only, untouched by the agent), but automatic merging is switched off."
             exit 0
           fi
 
@@ -406,7 +413,9 @@ jobs:
           if gh api --method PUT "repos/$REPO/pulls/$number/merge" \
               -f merge_method=squash -f sha="$HEAD_SHA" > /dev/null; then
             gh api --method POST "repos/$REPO/issues/$number/comments" \
-              -f body="Merged automatically: minor and patch updates only, all checks passed, untouched by the agent ($summary). Passing run: $CHECKS_RUN" > /dev/null
+              -f body="Merged automatically: dependency files only, all checks passed, untouched by the agent. Passing run: $CHECKS_RUN" > /dev/null
+            # So the promotion to production lists it among what nobody has read.
+            gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=unreviewed" > /dev/null || true
             echo "Merged pull request #$number."
           else
             notify "It qualified for automatic merging, but the merge was refused, most likely because a required check has not passed yet."

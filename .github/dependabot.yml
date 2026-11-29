@@ -6,14 +6,50 @@
 # - cooldown: a version is only proposed once it has been public for a week.
 #   Security updates ignore the cooldown and go to the minimum patched version.
 # - One grouped PR a week for minor and patch updates; each major gets its own.
-# - Nothing here merges anything. A person merges every bump.
+# - Nothing here merges anything. .github/workflows/bump-fix.yml merges a
+#   bump once its checks pass, if the owner has switched that on.
 #
 # When a bump breaks PR Checks, .github/workflows/bump-fix.yml lets the factory
 # agent try to repair the call sites, under the limits in .github/guard.
 version: 2
 updates:
+  # The tools package: the migration runner, the browser suite, the guard's tests.
   - package-ecosystem: "npm"
     directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Chicago"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - "minor"
+          - "patch"
+  # The frontend.
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Chicago"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - "minor"
+          - "patch"
+  # The Go server.
+  - package-ecosystem: "gomod"
+    directory: "/api"
     schedule:
       interval: "weekly"
       day: "monday"
