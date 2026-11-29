@@ -17,7 +17,7 @@ func init() {
 	registerTypeAs(sectionEnums, "ErrorCode", Code(""))
 	registerTypes(sectionEnums, PropKind(""), CompetitionRole(""),
 		SuggestedPropStatus(""), OptionalNotificationType(""), SeasonState(""),
-		ErrorBody{}, ErrorResponse{})
+		ErrorResponse{}, ErrorBody{})
 	registerTypes(sectionShared, IdResponse{}, CountResponse{}, RoleResponse{}, EnabledResponse{}, PropCreated{})
 }
 
@@ -99,7 +99,8 @@ func (CompetitionRole) Values() []string {
 // ErrorBody is the inside of the error envelope. httpx writes the envelope;
 // these two types exist so the generator can describe it.
 type ErrorBody struct {
-	Code    Code   `json:"code"`
+	Code Code `json:"code"`
+	// Message is shown to the user verbatim.
 	Message string `json:"message"`
 	// Fields is absent unless the endpoint says the error carries field
 	// errors: the one response member that may be left out.

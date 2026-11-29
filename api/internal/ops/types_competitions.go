@@ -51,8 +51,8 @@ type CompetitionCreate struct {
 
 // CompetitionUpdate is the body of E5, with PATCH semantics: absent leaves
 // the column alone, null sets it to NULL. is_private is deliberately not a
-// member, so it is ignored when sent. A null name is not in the contract; it
-// reaches the database as NULL and is refused there, as before.
+// member, so it is ignored when sent. A null name is not in the contract's
+// type, and the decoder refuses it with the generic 400.
 type CompetitionUpdate struct {
 	Name               Optional[string]    `json:"name,omitempty" ts:"nonnull"`
 	ForecastsOpenDate  Optional[time.Time] `json:"forecasts_open_date,omitempty"`

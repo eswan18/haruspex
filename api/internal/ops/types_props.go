@@ -76,13 +76,13 @@ type PropWithUserForecast struct {
 // PropCreate is the body of E16. There is no owner or author member: a
 // personal prop is the caller's, and the author is always the caller.
 //
-// Text may be left out as far as decoding goes, because a missing text is
-// the field error "Proposition text must be at least 8 characters long", as
-// it always was, and not a malformed body. Kind tells absent (binary) from
-// present, so that any present value outside the enum, the empty string
-// included, is the field error.
+// Text is required of a client, but the decoder lets it be absent, because
+// a missing text is the field error "Proposition text must be at least 8
+// characters long", as it always was, and not a malformed body. Kind tells
+// absent (binary) from present, so that any present value outside the
+// enum, the empty string included, is the field error.
 type PropCreate struct {
-	Text              string             `json:"text,omitempty"`
+	Text              string             `json:"text,omitempty" ts:"required"`
 	Kind              Optional[PropKind] `json:"kind,omitempty" ts:"nonnull"`
 	CategoryID        *int64             `json:"category_id,omitempty"`
 	Notes             *string            `json:"notes,omitempty"`
@@ -112,7 +112,7 @@ type PropOptionsUpdate struct {
 	Options []PropOptionLabel `json:"options"`
 }
 
-// PropOptionLabel is one option's new label.
+// PropOptionLabel is one option's new label (E19).
 type PropOptionLabel struct {
 	ID   int64  `json:"id"`
 	Text string `json:"text"`

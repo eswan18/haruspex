@@ -63,12 +63,14 @@ func ParseUserSort(sort, order string) (UserSort, bool) {
 // AdminStats is E35's result (the old loadAdminStats, renamed to
 // snake_case). Every month, week and day is UTC.
 type AdminStats struct {
-	AsOf          time.Time            `json:"as_of"`
-	Users         UserCounts           `json:"users"`
-	Forecasts     ForecastCounts       `json:"forecasts"`
-	Props         PropCounts           `json:"props"`
-	Competitions  CompetitionsStats    `json:"competitions"`
-	Suggestions   SuggestionCounts     `json:"suggestions"`
+	AsOf         time.Time         `json:"as_of"`
+	Users        UserCounts        `json:"users"`
+	Forecasts    ForecastCounts    `json:"forecasts"`
+	Props        PropCounts        `json:"props"`
+	Competitions CompetitionsStats `json:"competitions"`
+	Suggestions  SuggestionCounts  `json:"suggestions"`
+	// Notifications has one row per OptionalNotificationType, in the
+	// registry's order.
 	Notifications []NotificationOptOut `json:"notifications"`
 	ActiveUsers   ActiveUserStats      `json:"active_users"`
 	// SignupsByMonth is 12 UTC months, oldest first.
@@ -146,11 +148,14 @@ type ActiveUserStats struct {
 	Last7Days int64 `json:"last_7_days"`
 	// Last30Days keeps everyone active then; Last30DaysStillActive only
 	// accounts not since deactivated.
-	Last30Days            int64         `json:"last_30_days"`
-	Last30DaysStillActive int64         `json:"last_30_days_still_active"`
-	Daily                 []PeriodCount `json:"daily"`
-	Weekly                []PeriodCount `json:"weekly"`
-	Monthly               []PeriodCount `json:"monthly"`
+	Last30Days            int64 `json:"last_30_days"`
+	Last30DaysStillActive int64 `json:"last_30_days_still_active"`
+	// Daily is the last 30 UTC days.
+	Daily []PeriodCount `json:"daily"`
+	// Weekly is the last 26 UTC weeks (Monday start).
+	Weekly []PeriodCount `json:"weekly"`
+	// Monthly is the last 12 UTC months.
+	Monthly []PeriodCount `json:"monthly"`
 }
 
 // PeriodCount is one bucket of a series.

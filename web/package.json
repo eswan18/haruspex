@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "types:check": "cd ../api && go run ./cmd/gentypes -check ../web/src/api/types.gen.ts"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.0",

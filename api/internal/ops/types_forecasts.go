@@ -15,24 +15,26 @@ func init() {
 type VForecast struct {
 	ForecastID int64 `json:"forecast_id"`
 	// Forecast is null for a choice prop.
-	Forecast                      *float64   `json:"forecast"`
-	ForecastCreatedAt             time.Time  `json:"forecast_created_at"`
-	ForecastUpdatedAt             time.Time  `json:"forecast_updated_at"`
-	UserID                        int64      `json:"user_id"`
-	UserName                      string     `json:"user_name"`
-	PropID                        int64      `json:"prop_id"`
-	PropText                      string     `json:"prop_text"`
-	PropNotes                     *string    `json:"prop_notes"`
-	PropKind                      PropKind   `json:"prop_kind"`
-	PropUserID                    *int64     `json:"prop_user_id"`
-	PropForecastsDueDate          *time.Time `json:"prop_forecasts_due_date"`
-	PropResolutionDueDate         *time.Time `json:"prop_resolution_due_date"`
-	PropCreatedByUserID           *int64     `json:"prop_created_by_user_id"`
-	CategoryID                    *int64     `json:"category_id"`
-	CategoryName                  *string    `json:"category_name"`
-	CompetitionID                 *int64     `json:"competition_id"`
-	CompetitionName               *string    `json:"competition_name"`
-	CompetitionIsPrivate          *bool      `json:"competition_is_private"`
+	Forecast              *float64   `json:"forecast"`
+	ForecastCreatedAt     time.Time  `json:"forecast_created_at"`
+	ForecastUpdatedAt     time.Time  `json:"forecast_updated_at"`
+	UserID                int64      `json:"user_id"`
+	UserName              string     `json:"user_name"`
+	PropID                int64      `json:"prop_id"`
+	PropText              string     `json:"prop_text"`
+	PropNotes             *string    `json:"prop_notes"`
+	PropKind              PropKind   `json:"prop_kind"`
+	PropUserID            *int64     `json:"prop_user_id"`
+	PropForecastsDueDate  *time.Time `json:"prop_forecasts_due_date"`
+	PropResolutionDueDate *time.Time `json:"prop_resolution_due_date"`
+	PropCreatedByUserID   *int64     `json:"prop_created_by_user_id"`
+	CategoryID            *int64     `json:"category_id"`
+	CategoryName          *string    `json:"category_name"`
+	CompetitionID         *int64     `json:"competition_id"`
+	CompetitionName       *string    `json:"competition_name"`
+	CompetitionIsPrivate  *bool      `json:"competition_is_private"`
+	// CompetitionForecastsCloseDate is the EFFECTIVE forecast deadline, as
+	// on VProp.
 	CompetitionForecastsCloseDate *time.Time `json:"competition_forecasts_close_date"`
 	CompetitionForecastsOpenDate  *time.Time `json:"competition_forecasts_open_date"`
 	ResolutionID                  *int64     `json:"resolution_id"`
@@ -62,10 +64,12 @@ type ForecastCreate struct {
 }
 
 // ForecastUpdate is the body of E22, which must have exactly this one
-// member (the operation is told the body's member names). A null reaches
-// the database as NULL and is refused there, as before.
+// member (the operation is told the body's member names): a client must
+// send it, although {} is let through the decoder so that the operation
+// refuses it as before ("Unauthorized"). A null reaches the database as
+// NULL and is refused there, as before.
 type ForecastUpdate struct {
-	Forecast Optional[float64] `json:"forecast,omitempty" ts:"nonnull"`
+	Forecast Optional[float64] `json:"forecast,omitempty" ts:"nonnull,required"`
 }
 
 // ChoiceForecastSave is the body of E23.

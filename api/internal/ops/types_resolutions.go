@@ -18,11 +18,16 @@ func init() {
 type ResolveRequest struct {
 	// Resolution is the answer of a yes/no prop.
 	Resolution *bool `json:"resolution,omitempty"`
-	// Outcomes are a choice prop's outcome per option.
-	Outcomes []OptionOutcome `json:"outcomes,omitempty"`
-	// Voided settles the prop with no outcome.
-	Voided VoidedFlag       `json:"voided,omitempty"`
-	Notes  Optional[string] `json:"notes,omitempty"`
+	// Outcomes are a choice prop's outcome per option; null is the same as
+	// absent.
+	Outcomes []OptionOutcome `json:"outcomes,omitempty" ts:"nullable"`
+	// Voided settles the prop with no outcome. A null is not in the
+	// contract's type, but the server lets it through to the operation,
+	// which answers it with "voided must be true or false".
+	Voided VoidedFlag `json:"voided,omitempty" ts:"nonnull,acceptnull"`
+	// Notes: absent is "not supplied" and null is "clear" (E27 says what
+	// each does when overwriting).
+	Notes Optional[string] `json:"notes,omitempty"`
 	// Overwrite allows replacing an existing resolution or void.
 	Overwrite bool `json:"overwrite,omitempty"`
 }
@@ -71,5 +76,7 @@ func (v VoidedFlag) MarshalJSON() ([]byte, error) {
 }
 
 // OptionalType reports bool, so the body decoder lets a null through to the
-// operation and the type generator writes the member as an optional boolean.
+// operation (the field's ts tag is not a bare "nonnull") and the type
+// generator writes the member as an optional boolean (the tag's nonnull
+// keeps "| null" off it).
 func (VoidedFlag) OptionalType() reflect.Type { return reflect.TypeFor[bool]() }

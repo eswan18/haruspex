@@ -11,8 +11,7 @@ func init() {
 // three members; the names are the type strings themselves, dots included.
 //
 // It is a struct and not a map so the member set is fixed in the type. (The
-// generator must quote these names in TypeScript; see
-// docs/rewrite/notes/types-diff.md.)
+// generator writes these names quoted in TypeScript.)
 type NotificationPreferences struct {
 	MemberAdded  bool `json:"competition.member_added"`
 	PropAdded    bool `json:"competition.prop_added"`
