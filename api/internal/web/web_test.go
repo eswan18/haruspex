@@ -134,7 +134,7 @@ func TestWithPolicySendsTheContentSecurityPolicy(t *testing.T) {
 	)
 	want := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 		"img-src 'self' data: blob: https://img.example; font-src 'self' data:; " +
-		"connect-src 'self' https://errors.example; worker-src 'self' blob:; object-src 'none'; " +
+		"connect-src 'self' https://errors.example; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; " +
 		"base-uri 'self'; form-action 'self' https://idp.example; frame-ancestors 'none'"
 	for _, target := range []string{"/", "/competitions/3", "/index.html"} {
 		rec := httptest.NewRecorder()

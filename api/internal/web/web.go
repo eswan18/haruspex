@@ -44,7 +44,9 @@ type Handler struct {
 // This is the wall behind the software factory's frontend rules
 // (.github/guard/sensitive.ts): frontend changes can merge with nobody
 // having read them, and whatever such a change does, the browser will not
-// let it load code from, or send what it reads to, anywhere but here.
+// let it load code from, or make a request to, anywhere but here. It does
+// not stop a page sending the reader somewhere else by navigating: that is
+// what the text check and the owner's reading are for.
 // Styles may be inline because every sheet injects its own. formAction is
 // where a form may end up besides here: identity, which signing in and out
 // redirect to, and browsers apply this directive to those redirects.
@@ -63,6 +65,7 @@ func (h *Handler) WithPolicy(imgSrc, connectSrc, formAction []string) *Handler {
 		"font-src 'self' data:",
 		"connect-src 'self'" + list(connectSrc),
 		"worker-src 'self' blob:",
+		"frame-src 'none'",
 		"object-src 'none'",
 		"base-uri 'self'",
 		"form-action 'self'" + list(formAction),

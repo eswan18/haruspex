@@ -202,7 +202,7 @@ const RULES_FILE_NAME = /^[a-z0-9]+(?:_test)?\.go$/;
  * purpose: Vite's `import.meta.env` is how the frontend reads its settings.
  */
 const UNCHECKABLE_LOADING =
-  /\bimport\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\(\s*(?!["'][^"'`$\\\n?]*["']\s*\))|\b(?:require|createRequire|getBuiltinModule|eval|Function|globalThis|Reflect|Proxy|importScripts)\b|(?<![-.\w])global(?![-\w])|\b(?:window|self|top|parent|frames|document)\s*(?:\?\.|!)?\s*\[|\(\s*(?:window|self|top|parent|frames|document)\b[^()]*\)\s*(?:\?\.|!)?\s*\[|=\s*(?:window|self|top|parent|frames)\s*(?:[;,)\n]|as\b|$)|\.constructor\b|\bnew\s+(?:Worker|SharedWorker)\b|\bserviceWorker\b|\bset(?:Timeout|Interval)\s*\(\s*["'`]|\\(?:x[0-9a-fA-F]|u[0-9a-fA-F{])/;
+  /\bimport\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\(\s*(?!["'][^"'`$\\\n?]*["']\s*\))|\b(?:require|createRequire|getBuiltinModule|eval|Function|globalThis|Reflect|Proxy|importScripts)\b|\bglobal\s*(?:\?\.|!)?\s*[.[]|(?<![-.\w])global(?![-\w])|\bdefaultView\b|\b(?:window|self|top|parent|frames|document)\s*(?:\?\.|!)?\s*\[|\(\s*(?:window|self|top|parent|frames|document)\b[^()]*\)\s*(?:\?\.|!)?\s*\[|=\s*\(*\s*(?:window|self|top|parent|frames|document)\s*\)*\s*(?:[;,)\n]|as\b|$)|\.constructor\b|\bnew\s+(?:Worker|SharedWorker)\b|\bserviceWorker\b|\bset(?:Timeout|Interval)\s*\(\s*["'`]|\\(?:x[0-9a-fA-F]|u[0-9a-fA-F{])/;
 
 /**
  * Reaching the machine the build and the tests run on. Frontend modules are

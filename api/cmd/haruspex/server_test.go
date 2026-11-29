@@ -313,3 +313,39 @@ func TestRouterAnswers(t *testing.T) {
 		}
 	})
 }
+
+// Every response from the origin carries a content security policy: pages
+// the frontend's own, everything else one that lets a browser load nothing.
+func TestEveryResponseCarriesAContentSecurityPolicy(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, listener, newHandler(Deps{}, web.New(dir).WithPolicy(nil, nil, nil)))
+	}()
+	base := "http://" + listener.Addr().String()
+	for _, c := range []struct{ method, path, want string }{
+		{"GET", "/api/health", nonPagePolicy},
+		{"GET", "/api/v1/no-such-thing", nonPagePolicy},
+		{"DELETE", "/api/health", nonPagePolicy},
+		{"GET", "/mcp/nope", nonPagePolicy},
+		{"GET", "/", "script-src 'self'"},
+		{"GET", "/competitions/3", "script-src 'self'"},
+	} {
+		resp, _ := do(t, c.method, base+c.path, nil)
+		if got := resp.Header.Get("Content-Security-Policy"); !strings.Contains(got, c.want) {
+			t.Errorf("%s %s: policy = %q, want it to contain %q", c.method, c.path, got, c.want)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("serve returned %v", err)
+	}
+}

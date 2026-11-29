@@ -10,6 +10,10 @@ import (
 	"github.com/eswan18/haruspex/api/internal/web"
 )
 
+// nonPagePolicy is the content security policy of every response the
+// frontend handler does not write.
+const nonPagePolicy = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
 // apiPrefix is the JSON API. The cross-site check guards exactly this.
 const apiPrefix = "/api/v1/"
 
@@ -34,6 +38,12 @@ func assemble(mux *http.ServeMux, d Deps, frontend http.Handler) http.Handler {
 	crossSite := httpx.CrossSite{AllowedOrigin: d.Config.AppBaseURL, Exempt: auth.HasAuthorization}
 	guarded := crossSite.Middleware(d.Auth.Middleware(routed))
 	top := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Every response from this origin carries a content security
+		// policy. This one is for everything that is not a page: an API,
+		// MCP, health or error response opened directly in a browser may
+		// load and run nothing. The frontend handler replaces it with the
+		// page's own policy (web.WithPolicy).
+		w.Header().Set("Content-Security-Policy", nonPagePolicy)
 		// Applied here, by path, so no route under /api/v1/ can be
 		// registered without it. /api/unsubscribe (a mail client's
 		// one-click POST) and /mcp are deliberately outside.
