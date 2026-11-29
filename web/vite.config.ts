@@ -2,7 +2,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { sentryVitePlugin } from "@sentry/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
@@ -17,41 +16,20 @@ const API_TARGET = process.env.HARUSPEX_API_TARGET ?? "http://localhost:3000";
 const proxied = ["/api", "/oauth", "/mcp", "/.well-known"];
 
 // Source maps exist for one reader: Sentry, so browser stack traces are
-// legible. They are built and uploaded only when SENTRY_AUTH_TOKEN is set (the
-// main image build; see the Dockerfile's `web` stage). Without a token (a
-// local `npm run build`, CI, a preview image) no maps are emitted and the
-// plugin is not loaded at all, so nothing here can reach the network.
+// legible. They are written only when SENTRY_SOURCEMAPS is "1" (the main
+// image build), and uploaded by a later step of the Dockerfile, not here.
+// That is deliberate: this build runs the frontend's own code, some of which
+// the software factory may merge unread, so the Sentry token must never be
+// in this process's environment. Do not add an upload plugin back.
 //
 // "hidden" writes the .map files without a sourceMappingURL comment in the
-// bundle: Sentry pairs them by the debug IDs the plugin injects, and the maps
-// themselves are deleted once uploaded, so a browser is never pointed at a
-// file the server does not have. The Dockerfile deletes any stray .map again
-// as a backstop; the application's source must not be served.
-const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN || undefined;
-const uploadSourceMaps = sentryAuthToken !== undefined;
-
-const sentry = uploadSourceMaps
-  ? sentryVitePlugin({
-      org: process.env.SENTRY_ORG || undefined,
-      project: process.env.SENTRY_PROJECT || undefined,
-      authToken: sentryAuthToken,
-      // The same name the browser client reports (src/lib/sentry.ts reads
-      // VITE_SENTRY_RELEASE) and the Go server's main.release: the short SHA.
-      release: {
-        name:
-          process.env.VITE_SENTRY_RELEASE ||
-          process.env.SENTRY_RELEASE ||
-          undefined,
-      },
-      sourcemaps: { filesToDeleteAfterUpload: ["./dist/**/*.map"] },
-      silent: !process.env.SENTRY_VERBOSE,
-      telemetry: false,
-    })
-  : [];
+// bundle: Sentry pairs them by debug ID, and the Dockerfile deletes the maps
+// before the image is assembled, so a browser is never pointed at a file the
+// server does not have.
+const writeSourceMaps = process.env.SENTRY_SOURCEMAPS === "1";
 
 export default defineConfig({
-  // Sentry's plugin goes last, as its documentation asks.
-  plugins: [react(), tailwindcss(), sentry],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       "@": path.resolve(dirname, "./src"),
@@ -64,7 +42,7 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    sourcemap: uploadSourceMaps ? "hidden" : false,
+    sourcemap: writeSourceMaps ? "hidden" : false,
   },
   test: {
     name: "web",

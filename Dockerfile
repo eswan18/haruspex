@@ -8,9 +8,10 @@
 # Build args (all optional; a bare `docker build .` works):
 #   SENTRY_RELEASE       the commit's short SHA. Stamped into the Go binary
 #                        (main.release) and the browser bundle.
-#   SENTRY_AUTH_TOKEN    when set, the frontend build emits source maps and
-#                        uploads them to Sentry; when absent it does neither.
-#   SENTRY_ORG, SENTRY_PROJECT, SENTRY_VERBOSE   for that upload only.
+#   SENTRY_SOURCEMAPS    "1" makes the frontend build write source maps.
+#   SENTRY_AUTH_TOKEN    when set, those maps are uploaded to Sentry in a
+#                        step of their own. The frontend build never sees it.
+#   SENTRY_ORG, SENTRY_PROJECT   for that upload only.
 #   VITE_SENTRY_DSN      the browser's DSN; defaults to the shared one below.
 #   VITE_SENTRY_RELEASE  defaults to SENTRY_RELEASE.
 ARG SENTRY_RELEASE=""
@@ -50,21 +51,33 @@ COPY web/ ./
 ARG VITE_SENTRY_DSN="https://42fb7fde7d5842831f2324ed33c7f50f@o4509062063587328.ingest.us.sentry.io/4509062066012160"
 ARG SENTRY_RELEASE
 ARG VITE_SENTRY_RELEASE=$SENTRY_RELEASE
-# Source-map upload (web/vite.config.ts). Declared as ARG only, never ENV, and
-# only in this stage: the token is in the environment of the one RUN below and
-# in nothing the final image is built from.
+# The build runs the frontend's own code (its stylesheet plugins, anything a
+# module does at import), and some of that code can be merged by the software
+# factory with nobody having read it. So nothing secret may be in this step's
+# environment. SENTRY_SOURCEMAPS only asks for .map files to be written.
+ARG SENTRY_SOURCEMAPS
+RUN VITE_SENTRY_DSN="$VITE_SENTRY_DSN" VITE_SENTRY_RELEASE="$VITE_SENTRY_RELEASE" \
+    SENTRY_SOURCEMAPS="$SENTRY_SOURCEMAPS" npm run build \
+    && test -f dist/index.html
+
+# Source maps go to Sentry here, in a step of their own, where the token is
+# present and no frontend code runs: the CLI only reads dist/. These ARGs are
+# declared after the build on purpose, so the build above cannot see them,
+# and never as ENV, so nothing the final image is built from holds them. The
+# upload injects debug IDs into the bundle, which is how Sentry pairs a stack
+# trace with its map. A failed upload costs legible stack traces, not the
+# deploy, so it warns and carries on.
 ARG SENTRY_ORG
 ARG SENTRY_PROJECT
 ARG SENTRY_AUTH_TOKEN
-ARG SENTRY_VERBOSE
+RUN if [ -n "$SENTRY_AUTH_TOKEN" ] && [ -n "$(find dist -name '*.map')" ]; then \
+      ./node_modules/.bin/sentry sourcemaps upload dist --release "$VITE_SENTRY_RELEASE" \
+        || echo "WARNING: source maps were not uploaded to Sentry"; \
+    fi
 
-# Source maps are for Sentry, never for browsers. The plugin deletes them after
-# uploading; the `find` is the backstop, and the `test` makes a build that
-# would ship one fail here.
-RUN VITE_SENTRY_DSN="$VITE_SENTRY_DSN" VITE_SENTRY_RELEASE="$VITE_SENTRY_RELEASE" npm run build \
-    && find dist -name '*.map' -delete \
-    && test -z "$(find dist -name '*.map')" \
-    && test -f dist/index.html
+# Source maps are for Sentry, never for browsers: the application's source
+# must not be served. A build that would ship one fails here.
+RUN find dist -name '*.map' -delete && test -z "$(find dist -name '*.map')"
 
 # ---------------------------------------------------------------------------
 # The server. The Go version is the one api/go.mod pins.
