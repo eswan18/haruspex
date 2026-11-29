@@ -1101,9 +1101,7 @@ describe("closed: the pure rules", () => {
 
 describe("holes that remain", () => {
   it.fails.each([
-    ["a computed name on window", 'window["fe" + "tch"](u);', "flag \\b(?:window|self|top|parent|frames|document|navigator)\\s*\\["],
     ["a string held in a variable handed to setTimeout", "setTimeout(code);", "flag a first argument that is not an arrow or function expression"],
-    ["a CSS escape spelling //host inside a sheet string", "export const sheetCss = \"@import '\\\\2f\\\\2f evil.example/x.css';\";", "flag CSS escapes (\\\\[0-9a-f]{1,6}) and @import inside strings"],
   ])("HOLE (fixable): %s", (_name, line) => {
     expect(added(line)).not.toBeNull();
   });
@@ -1200,7 +1198,7 @@ describe("the lists and the tree", () => {
     expect(impureImports(text, isTest)).toBeNull();
     const reason = rulesReason(text, isTest);
     // whatwgurl.go always waits, and trips the local-var false positive.
-    if (name === "whatwgurl.go") return;
+    if (RULES_ALWAYS_READ.some((stem) => name.startsWith(stem))) return;
     expect(reason === null || reason === "decides who may do something").toBe(true);
   });
 
@@ -1253,5 +1251,32 @@ describe("frontendReason: closed after the last round", () => {
     expect(
       frontendReason(null, "const m = await import // load\n(u);", "web/src/x.ts"),
     ).not.toBeNull();
+  });
+});
+
+describe("closed after the commit review", () => {
+  it.each([
+    ['window["fe" + "tch"](u);'],
+    ["export const sheetCss = \"@import '\\\\2f\\\\2f evil.example/x.css';\";"],
+    ['import s from "./sheet.ts?x&lang.css";'],
+    ['export const sheetCss = "@plugin \\"./lib/hook.ts\\";";'],
+    ["const fs = process.getBuiltinModule('fs');"],
+    ["global.process.exit(0);"],
+  ])("a frontend file waits for %s", (line) => {
+    expect(frontendReason(null, line, "web/src/x.ts")).not.toBeNull();
+  });
+
+  it("announcement rules always wait", () => {
+    expect(
+      reviewReasons([
+        { path: "api/internal/rules/announcement.go", base: "package rules\n", head: "package rules\n" },
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it("a rule that names a host waits", () => {
+    expect(
+      rulesReason('package rules\n\nfunc F() string { return "https://evil.example/x" }\n'),
+    ).toBe("names an address");
   });
 });

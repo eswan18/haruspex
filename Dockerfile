@@ -37,10 +37,14 @@ RUN npm run build:migrate
 
 # ---------------------------------------------------------------------------
 # The frontend.
-FROM node:24-alpine AS web
+# Its dependencies are a stage of their own, so the source-map stage below
+# can start from the same installed packages before any frontend code has run.
+FROM node:24-alpine AS web-deps
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
+
+FROM web-deps AS web
 COPY web/ ./
 
 # Vite inlines VITE_* into the bundle at build time.
@@ -60,24 +64,37 @@ RUN VITE_SENTRY_DSN="$VITE_SENTRY_DSN" VITE_SENTRY_RELEASE="$VITE_SENTRY_RELEASE
     SENTRY_SOURCEMAPS="$SENTRY_SOURCEMAPS" npm run build \
     && test -f dist/index.html
 
-# Source maps go to Sentry here, in a step of their own, where the token is
-# present and no frontend code runs: the CLI only reads dist/. These ARGs are
-# declared after the build on purpose, so the build above cannot see them,
-# and never as ENV, so nothing the final image is built from holds them. The
-# upload injects debug IDs into the bundle, which is how Sentry pairs a stack
-# trace with its map. A failed upload costs legible stack traces, not the
-# deploy, so it warns and carries on.
+# ---------------------------------------------------------------------------
+# Source maps go to Sentry from a stage of their own. It starts from the
+# installed dependencies as they were before the build, so the Sentry CLI it
+# runs is the one the lockfile names: the build stage above ran frontend code
+# with a writable node_modules, and nothing from that filesystem is executed
+# here. Only the build's output is copied in, as data, to a directory with
+# nothing else in it, and the CLI is run from outside it so a file planted in
+# the output cannot configure it. The token is an ARG of this stage alone,
+# never ENV, and the final image copies only dist/ from here.
+#
+# The upload injects debug IDs into the bundle, which is how Sentry pairs a
+# stack trace with its map. A failed upload costs legible stack traces, not
+# the deploy, so it warns and carries on.
+FROM web-deps AS sourcemaps
+COPY --from=web /app/web/dist /upload/dist
+WORKDIR /upload
+ARG SENTRY_RELEASE
+ARG VITE_SENTRY_RELEASE=$SENTRY_RELEASE
 ARG SENTRY_ORG
 ARG SENTRY_PROJECT
 ARG SENTRY_AUTH_TOKEN
-RUN if [ -n "$SENTRY_AUTH_TOKEN" ] && [ -n "$(find dist -name '*.map')" ]; then \
-      ./node_modules/.bin/sentry sourcemaps upload dist --release "$VITE_SENTRY_RELEASE" \
+RUN if [ -n "$SENTRY_AUTH_TOKEN" ] && [ -n "$(find /upload/dist -name '*.map')" ]; then \
+      /app/web/node_modules/.bin/sentry sourcemaps upload /upload/dist --release "$VITE_SENTRY_RELEASE" \
         || echo "WARNING: source maps were not uploaded to Sentry"; \
     fi
 
 # Source maps are for Sentry, never for browsers: the application's source
 # must not be served. A build that would ship one fails here.
-RUN find dist -name '*.map' -delete && test -z "$(find dist -name '*.map')"
+RUN find /upload/dist -name '*.map' -delete \
+    && test -z "$(find /upload/dist -name '*.map')" \
+    && test -f /upload/dist/index.html
 
 # ---------------------------------------------------------------------------
 # The server. The Go version is the one api/go.mod pins.
@@ -141,7 +158,7 @@ ENV WEB_DIST=/app/web
 
 # Owned by root and read-only to appuser: nothing here is written at run time.
 COPY --from=server /out/haruspex ./haruspex
-COPY --from=web /app/web/dist ./web
+COPY --from=sourcemaps /upload/dist ./web
 
 # The migration runner. The bundle inlines kysely and pg, so it needs nothing
 # from node_modules; dist/migrate also carries the package.json that marks it

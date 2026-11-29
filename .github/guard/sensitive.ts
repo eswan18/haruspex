@@ -164,7 +164,13 @@ function packageState(text: string): string | null {
  * Deadlines and scoring stay unread: they are pinned by tests the agent
  * cannot edit, and a wrong one is visible, not a way in.
  */
-export const RULES_ALWAYS_READ = ["propwriteaccess", "safereturnpath", "whatwgurl"];
+export const RULES_ALWAYS_READ = [
+  "propwriteaccess",
+  "safereturnpath",
+  "whatwgurl",
+  // Decides which links an announcement's mail may carry.
+  "announcement",
+];
 
 const ACCESS_NAMES =
   /\b(?:Can|May)[A-Z]\w*|\b\w*Admin\w*|\b\w*Role\w*|\b\w*(?:Permission|Authoriz|Impersonat|WriteAccess)\w*|\bis_admin\b/;
@@ -177,7 +183,10 @@ export function rulesReason(text: string, isTest = false): string | null {
   for (const [pattern, meaning] of RULES_MARKERS) {
     if (pattern.test(text)) return meaning;
   }
-  return isTest ? null : packageState(text);
+  // A rule has no business naming anywhere on the network.
+  if (isTest) return null;
+  if (outsideHosts(text).size > 0) return "names an address";
+  return packageState(text);
 }
 
 /** Plain names only: a suffix like _linux or _arm64 is a build constraint. */
@@ -191,7 +200,7 @@ const RULES_FILE_NAME = /^[a-z0-9]+(?:_test)?\.go$/;
  * purpose: Vite's `import.meta.env` is how the frontend reads its settings.
  */
 const UNCHECKABLE_LOADING =
-  /\bimport\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\(\s*(?!["'][^"'`$\\\n?]*["']\s*\))|\b(?:require|createRequire|eval|Function|globalThis|Reflect|Proxy|importScripts)\b|\.constructor\b|\bnew\s+(?:Worker|SharedWorker)\b|\bserviceWorker\b|\bset(?:Timeout|Interval)\s*\(\s*["'`]|\\(?:x[0-9a-fA-F]|u[0-9a-fA-F{])/;
+  /\bimport\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\(\s*(?!["'][^"'`$\\\n?]*["']\s*\))|\b(?:require|createRequire|getBuiltinModule|eval|Function|globalThis|Reflect|Proxy|importScripts)\b|\bglobal\s*[.[]|\b(?:window|self|top|parent|frames|document)\s*(?:\?\.)?\s*\[|\.constructor\b|\bnew\s+(?:Worker|SharedWorker)\b|\bserviceWorker\b|\bset(?:Timeout|Interval)\s*\(\s*["'`]|\\(?:x[0-9a-fA-F]|u[0-9a-fA-F{])/;
 
 /**
  * Reaching the machine the build and the tests run on. Frontend modules are
@@ -210,7 +219,12 @@ const BUILD_MACHINE: [RegExp, string][] = [
     /\bimport\.meta\b(?!\.env\.(?:VITE_\w+|MODE|DEV|PROD|SSR|BASE_URL)\b)/,
     "asks the bundler for more than its settings",
   ],
-  [/["'`][^"'`\n]*[?&](?:raw|url|inline|worker|sharedworker|init)\b[^"'`\n]*["'`]/, "imports a file as data"],
+  // Any query on a module path: the bundler reads many (?raw, ?url,
+  // &lang.css, ...) and will read more.
+  [
+    /\b(?:from|import)\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\(?\s*["'`][^"'`\n]*\?|["'`](?:\.\.?|@)?\/[^"'`\n\s]*[?&](?:raw|url|inline|worker|sharedworker|init|lang)\b/,
+    "imports a file as data",
+  ],
   [
     /\b(?:from|import)\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\(?\s*["'`](?:\/|~|[a-zA-Z]:[\\/]|file:)/,
     "imports by an absolute path",
@@ -366,7 +380,9 @@ export function frontendReason(
   if (head === null) return null;
   if (climbsOut(path, head)) return "imports from outside the frontend";
 
-  if (path.endsWith(".css")) {
+  // In any file, not only stylesheets: the bundler can be told to read a
+  // module as CSS.
+  {
     const before = new Set((base ?? "").match(CSS_LOADERS) ?? []);
     const added = (head.match(CSS_LOADERS) ?? []).find((line) => !before.has(line));
     if (added !== undefined) {
