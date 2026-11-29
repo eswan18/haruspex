@@ -273,10 +273,10 @@ Collected from the inventories; each has a file and line there.
     blocker may now drop them. A tunnel in the Go server is a small
     follow-up if that matters.
 
-43. **NOT DONE: source maps are not uploaded.** The old build uploaded them,
-    so browser stack traces were readable. Nothing does that for the new
-    build yet, so traces will be minified until the image build runs the
-    Sentry Vite plugin or `sentry-cli`. To do with the Docker image.
+43. **Source maps are uploaded by a stage of the image build that runs no
+    frontend code,** not by a bundler plugin. The frontend build runs code
+    the factory may merge unread, so it must never hold the Sentry token.
+    The upload itself has not yet been seen to work (CUTOVER.md, section 8).
 
 44. **The frontend's main bundle grew to about 290 kB gzipped** with Sentry,
     replay and tracing in it. Splitting it is a follow-up.

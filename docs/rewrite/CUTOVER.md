@@ -210,57 +210,42 @@ past that point means writing a down-migration first.
 
 ## 8. Not done yet
 
-As found on 2026-11-28. Each is something the rewrite still lacks for
-deployment, or something this document asserts that nobody has seen happen.
+As of 2026-11-29, after the rehearsal on a preview. The list written on
+2026-11-28 is in this file's history; what was on it and is now done: the
+API and `/mcp` are complete, CI checks the new stack, the smoke suite runs
+against the Go server, a page open across a deploy reloads itself once, the
+README, `CLAUDE.md` and the factory's rules describe the new layout, the
+database tests run, and the image has been built by Cloud Build (amd64) and
+run on a preview against real identity and a Neon branch.
 
-1. **The API is incomplete and `/mcp` is not registered.**
-   `api/cmd/haruspex/routes.go` still lists `mcp.Register` under "Still to
-   come". Until it is, `/mcp` and
-   `/.well-known/oauth-protected-resource/mcp` return a JSON 404.
-2. **The source-map upload has never run.** With no token the build is
-   verified (no maps emitted, none in the image, none served). With a token,
-   only the configuration was checked (`build.sourcemap` becomes `hidden` and
-   the Sentry plugin is loaded); no upload was attempted, because that means
-   contacting Sentry. The first main build is the test: if it fails, the
-   image build fails, and nothing deploys.
-3. **The Sentry token is a build arg, not a BuildKit secret.** That matches
-   the old Dockerfile (which went further and made it an `ENV`). It is scoped
-   to the `web` stage and is not in the final image, but `--secret` would keep
-   it out of build history altogether.
-4. **A page open across a later deploy can fail to load a route.** Route
-   chunks are hashed files; after a deploy the old names are gone and the
-   server answers 404 for them. Nothing in `web/src` handles
-   `vite:preloadError` by reloading. This is the new form of the trap the
-   server-action key existed for (`platform.md` T8).
-5. **CI still checks the Next app.** `.github/workflows/pr-checks.yml` runs
-   `npm run build` at the root and knows nothing of `api/` or `web/`: no
-   `go test`, no `web` typecheck/lint/test, no check that
-   `types.gen.ts` is current. (The image build does check the migration
-   manifest.)
-6. **The smoke suite is not retargeted** at the Go binary, and the server has
-   no bind-address setting, which the e2e harness wanted (`LEDGER.md`).
-7. **No rehearsal has happened.** The image has only run on a laptop against
-   an empty database loaded from the test schema snapshot, with made-up
-   identity URLs: no sign-in, no Pub/Sub, no real data.
-8. **The image has only been built for arm64.** Cloud Build builds amd64.
-   Nothing in the Dockerfile is architecture-specific, but it has not been
-   seen to work there.
-9. **Mixed pods during a rollout.** With two replicas, old and new pods share
+1. **The source-map upload has never run.** It is now a Dockerfile stage of
+   its own (`sourcemaps`), using the `sentry` CLI, so that the frontend
+   build never sees the token. Without a token it is verified (maps are
+   written when asked, none reach the image). With a token nothing has
+   been tried. A failed upload only warns: the first main build's log says
+   whether it worked, and the Sentry check in section 2 is the proof.
+2. **The Sentry token is a build arg, not a BuildKit secret.** It is scoped
+   to the `sourcemaps` stage and is not in the final image.
+3. **Mixed pods during a rollout.** With two replicas, old and new pods share
    the Service for a few seconds, and the frontend of one cannot use the
-   other. Accepted as a blip for this cutover; it also applies in miniature
-   to every later deploy (see 4).
-10. **Server-side Sentry is now on** in staging and prod (decision 48; in the
-    old app it appears never to have run there). Expect server events where
-    there were none. Panics only; no traces.
-11. **Browser events are no longer tunnelled** through `/monitoring`
-    (decision 42).
-12. **The runtime image still carries `npm` and `yarn`** from `node:24-alpine`
-    (about 167 MB of the image's 192 MB is that base). Node is needed only for
-    the migration runner; porting the migrations to a Go tool (decision 6)
-    would let the image be a few tens of megabytes.
-13. **The README, the repository's `CLAUDE.md`, the factory's rules and the
-    bifrost registry comments** still describe the Next app.
-14. **The foundation's database tests** were recorded as never run
-    (`notes/foundation.md`). The startup schema check was exercised by hand
-    for this document (it refuses to start, exit 1, when one
-    `kysely_migration` row is missing), but that is not the test suite.
+   other. Accepted as a blip.
+4. **Server-side Sentry is now on** in staging and prod (decision 48).
+   Expect server events where there were none. Panics only.
+5. **Browser events are no longer tunnelled** through `/monitoring`
+   (decision 42).
+6. **The runtime image still carries `npm` and `yarn`** from `node:24-alpine`.
+   Node is needed only for the migration runner.
+7. **Not seen working anywhere real:** Pub/Sub publishing (one notification of
+   each type on staging), a real MCP client, Sentry receiving a browser
+   event and a server panic.
+8. **Prod's database URL is Neon's pooled host.** Decision 68 is what makes
+   that safe; it was found in the rehearsal, not reproduced in a test,
+   because no test runs behind a pooler.
+9. **Follow-ups, none blocking:** certificate verification for the database
+   connection (off, as in the old app, in both `db/runner/runner.ts` and
+   `api/internal/db`); Storybook was not carried over; the two
+   Docker-backed tests of the compiled migration runner were deleted with
+   the old test harness; sign-out fires one stray request that gets a 401
+   (smoke finding F2); the bifrost registry's comments and the fleet notes
+   still describe Next; `K8S` stays in the base configmap until rolling back
+   to a Next image is off the table; bundle size (decision 44).
