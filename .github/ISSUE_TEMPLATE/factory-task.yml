@@ -10,11 +10,15 @@ body:
         pull request should wait for a person even when automatic merging
         is on.
 
-        The agent can change `.ts`, `.tsx` and `.css` files under `app/`,
-        `components/`, `lib/`, `hooks/` and `types/`: at most 25 files and 800
-        lines. It may add new test files where the change merits one. It
-        cannot change the database schema, dependencies, configuration or
-        existing tests, and it cannot run the app. It reads
+        The agent can change the frontend (`web/src/`) and the Go server's
+        rules, operations, queries, handlers and notifications
+        (`api/internal/{rules,ops,store,api,notify}`): at most 25 files and
+        800 lines. A change to the frontend or the pure rules can merge
+        without you; anything else in the server waits for you to read it.
+        It may add new test files where the change merits one. It cannot
+        add or remove an API endpoint, or change sign-in, the database
+        schema, dependencies, configuration or existing tests, and it cannot
+        run the app. It reads
         this issue's title, the fields below, and comments written by the
         owner. Comments from anyone else never reach it.
   - type: textarea

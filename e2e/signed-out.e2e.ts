@@ -8,7 +8,8 @@ test.describe("signed out", () => {
     page,
   }) => {
     await page.goto("/");
-    // proxy.ts servesAnonymous("/"): visitors get SignedOutLanding in place.
+    // "/" is a public route (web/src/routes/route-table.tsx): visitors get the
+    // signed-out landing page in place, as the old proxy served it.
     await expect(page).toHaveURL(/\/$/);
     await expect(
       page.getByRole("link", { name: "Sign in to forecast" }),
@@ -45,7 +46,8 @@ test.describe("signed out", () => {
     expect(location.searchParams.get("code_challenge_method")).toBe("S256");
   });
 
-  test("SURPRISE: rejects a token with the wrong audience by treating it as signed out, not by redirecting", async ({
+  // FINDING F1 (docs/rewrite/notes/smoke.md): the new app redirects to /login, as DECISIONS.md 31 intends.
+  test.fixme("SURPRISE: rejects a token with the wrong audience by treating it as signed out, not by redirecting", async ({
     page,
     context,
   }) => {
@@ -64,8 +66,8 @@ test.describe("signed out", () => {
         sameSite: "Lax",
       },
     ]);
-    // proxy.ts only checks that a token exists and has not expired; the page
-    // is what refuses it, so there is no redirect to /login.
+    // The old proxy only checked that a token existed and had not expired; the
+    // page was what refused it, so there was no redirect to /login.
     await page.goto("/account");
     await expect(page.getByText("You are not signed in.")).toBeVisible();
     await expect(page.getByText("E2E Reader")).toHaveCount(0);
@@ -78,9 +80,42 @@ test.describe("signed out", () => {
     await expect(page.getByText("Public competitions")).toHaveCount(0);
   });
 
+  test("a token with the wrong audience is refused: the visitor is signed out", async ({
+    page,
+    context,
+  }) => {
+    const token = fs.readFileSync(STATE.wrongAudienceToken, "utf8");
+    // The same well-formed, correctly signed token for another app's
+    // audience as the SURPRISE check above. Whatever the page then does
+    // (DECISIONS.md 31: the guard sends a signed-out reader to /login), the
+    // server must not take it for the seeded reader.
+    await context.addCookies([
+      {
+        name: "token",
+        value: token,
+        domain: APP_HOST,
+        path: "/",
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]);
+    const me = await page.request.get("/api/v1/me");
+    expect(await me.json()).toEqual({ user: null, impersonating: false });
+
+    await page.goto("/account");
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/login");
+    await expect(page.getByText("E2E Reader")).toHaveCount(0);
+    await page.goto("/");
+    await expect(
+      page.getByRole("link", { name: "Sign in to forecast" }),
+    ).toBeVisible();
+    await expect(page.getByText("Public competitions")).toHaveCount(0);
+  });
+
   test("/help is served to signed-out visitors", async ({ page }) => {
     await page.goto("/help");
-    // Not in PUBLIC_ROUTES, but servesAnonymous() lets it through.
+    // A public route, as the old proxy's servesAnonymous() made it.
     await expect(page).toHaveURL(/\/help$/);
     await expect(
       page.getByRole("heading", { name: "Help", level: 1 }),

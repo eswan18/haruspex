@@ -1,0 +1,16 @@
+/*
+ * The four faces the old root layout loaded through next/font/google, now
+ * self-hosted: the @fontsource-variable packages are imported in main.tsx and
+ * Vite bundles their woff2 files, so nothing is requested from Google at
+ * runtime.
+ *
+ * next/font exposed each face as a CSS variable on <html>. The names below
+ * are the same ones, because globals.css (`--font-sans`, `--font-mono`),
+ * every sheet and the wordmark read them.
+ */
+:root {
+  --font-geist-sans: "Geist Variable";
+  --font-geist-mono: "Geist Mono Variable";
+  --font-archivo: "Archivo Variable";
+  --font-roboto-mono: "Roboto Mono Variable";
+}

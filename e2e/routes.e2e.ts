@@ -2,12 +2,13 @@
  * Every page in the app renders. Each page no other spec visits is opened
  * once, as a seeded user who may see it, and must show its level-1 heading
  * (plus a landmark of its own where the heading is shared with another page,
- * such as a competition's name). The fixture fails the check on any 5xx or
- * uncaught page error along the way.
+ * such as a competition's name). The fixture fails the check on any 5xx, any
+ * unexpected failed API request or uncaught page error along the way.
  *
- * The first check keeps the lists below honest: a page added under app/
- * fails the suite until it is swept here, named as covered by another spec,
- * or skipped with a reason.
+ * The first check keeps the lists below honest: a route added to the
+ * frontend's route table (web/src/routes/route-table.tsx) fails the suite
+ * until it is swept here, named as covered by another spec, or skipped with
+ * a reason.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -20,7 +21,10 @@ import { APP_JWT_SECRET, ROOT, STATE, readSeed } from "./support/harness";
 
 const seed = readSeed();
 
-/** A page as app/ names it: its folder under app/, dynamic segments and all. */
+/**
+ * A page as the route table names it: its React Router path pattern, dynamic
+ * segments and all (`/competitions/:competitionId`).
+ */
 type Route = `/${string}`;
 
 interface Sweep {
@@ -40,7 +44,7 @@ const h1 = (page: Page, name: string) =>
 const h2 = (page: Page, name: RegExp) =>
   expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
 
-/** An unsubscribe link as the app signs one (lib/notifications/unsubscribe-token.ts). */
+/** An unsubscribe link as the app signs one (api/internal/notify, integrations.md §5). */
 function unsubscribeToken(userId: number): string {
   const data = `${userId}:competition.prop_added`;
   const signature = crypto
@@ -58,7 +62,7 @@ const SWEEP: Sweep[] = [
     shows: (page) => h1(page, "Competitions"),
   },
   {
-    route: "/competitions/[competitionId]/forecast-stats",
+    route: "/competitions/:competitionId/forecast-stats",
     url: `/competitions/${seed.competition.id}/forecast-stats`,
     as: "reader",
     shows: async (page) => {
@@ -67,7 +71,7 @@ const SWEEP: Sweep[] = [
     },
   },
   {
-    route: "/competitions/[competitionId]/members",
+    route: "/competitions/:competitionId/members",
     // Only a private competition has a members list.
     url: `/competitions/${seed.privateCompetition.id}/members`,
     as: "reader",
@@ -77,7 +81,7 @@ const SWEEP: Sweep[] = [
     },
   },
   {
-    route: "/competitions/[competitionId]/props/awaiting",
+    route: "/competitions/:competitionId/props/awaiting",
     url: `/competitions/${seed.competition.id}/props/awaiting`,
     as: "reader",
     shows: async (page) => {
@@ -86,7 +90,7 @@ const SWEEP: Sweep[] = [
     },
   },
   {
-    route: "/competitions/[competitionId]/props/new",
+    route: "/competitions/:competitionId/props/new",
     // In a public competition, only a site admin may write props.
     url: `/competitions/${seed.competition.id}/props/new`,
     as: "admin",
@@ -96,7 +100,7 @@ const SWEEP: Sweep[] = [
     },
   },
   {
-    route: "/competitions/[competitionId]/scores/user/[userId]",
+    route: "/competitions/:competitionId/scores/user/:userId",
     url: `/competitions/${seed.standingsCompetition.id}/scores/user/${seed.user.id}`,
     as: "reader",
     shows: async (page) => {
@@ -123,7 +127,7 @@ const SWEEP: Sweep[] = [
     },
   },
   {
-    route: "/props/[propId]",
+    route: "/props/:propId",
     url: `/props/${seed.personalProp.id}`,
     as: "reader",
     shows: async (page) => {
@@ -190,13 +194,13 @@ const SWEEP: Sweep[] = [
     shows: (page) => h1(page, "Suggested props"),
   },
   {
-    route: "/admin/users/[userId]",
+    route: "/admin/users/:userId",
     url: `/admin/users/${seed.user.id}`,
     as: "admin",
     shows: (page) => h1(page, seed.user.name),
   },
   {
-    route: "/admin/users/[userId]/email",
+    route: "/admin/users/:userId/email",
     url: `/admin/users/${seed.user.id}/email`,
     as: "admin",
     shows: (page) => h1(page, `Email ${seed.user.name}`),
@@ -208,58 +212,59 @@ const COVERED: Record<Route, string> = {
   "/": "signed-out.e2e.ts (landing), reader.e2e.ts (dashboard)",
   "/login": "signed-out.e2e.ts, sign-in.e2e.ts",
   "/help": "signed-out.e2e.ts, reader.e2e.ts",
-  "/account": "reader.e2e.ts, sign-in.e2e.ts",
+  "/account": "reader.e2e.ts, sign-in.e2e.ts, notification-preferences.e2e.ts",
   "/admin": "admin.e2e.ts",
   "/admin/users": "admin.e2e.ts",
-  "/competitions/[competitionId]": "reader.e2e.ts",
-  "/competitions/[competitionId]/standings": "reader.e2e.ts",
-  "/competitions/[competitionId]/props/open": "reader.e2e.ts",
-  "/competitions/[competitionId]/props/resolved": "reader.e2e.ts, admin.e2e.ts",
-  "/competitions/[competitionId]/props/[propId]":
-    "reader.e2e.ts (forecast), admin.e2e.ts (resolve)",
+  "/competitions/:competitionId": "reader.e2e.ts",
+  "/competitions/:competitionId/standings": "reader.e2e.ts",
+  "/competitions/:competitionId/props/open": "reader.e2e.ts",
+  "/competitions/:competitionId/props/resolved": "reader.e2e.ts, admin.e2e.ts",
+  "/competitions/:competitionId/props/:propId":
+    "reader.e2e.ts, forecast-*.e2e.ts, edit-prop.e2e.ts, resolve-props.e2e.ts",
 };
 
 /** Pages deliberately not rendered by any check, each with the reason. */
 const SKIPPED: Record<Route, string> = {};
 
+const ROUTE_TABLE = path.join(ROOT, "web", "src", "routes", "route-table.tsx");
+
 /**
- * The routes app/ defines: one per `page.*` file, its folder path with route
- * groups `(name)` and parallel-route slots `@name` dropped, and private
- * folders `_name` (not routes at all) left out.
+ * The routes the frontend defines: every `path: "..."` in the route table's
+ * rows. Read as text, not imported: the table imports every page, and a page
+ * is React code this process cannot load. The router's own "*" (the 404
+ * sheet) is not in the table.
  */
-function routesOnDisk(): Route[] {
-  const app = path.join(ROOT, "app");
-  return fs
-    .readdirSync(app, { recursive: true, encoding: "utf8" })
-    .filter((file) => /^page\.(tsx?|jsx?|mdx)$/.test(path.basename(file)))
-    .map((file) => path.dirname(file).split(path.sep))
-    .filter((segments) => !segments.some((s) => s.startsWith("_")))
-    .map(
-      (segments) =>
-        `/${segments
-          .filter((s) => s !== "." && !/^\(.*\)$/.test(s) && !s.startsWith("@"))
-          .join("/")}` as Route,
+function routesInTable(): Route[] {
+  const source = fs.readFileSync(ROUTE_TABLE, "utf8");
+  const paths = [...source.matchAll(/^\s*path:\s*"([^"]+)",?\s*$/gm)].map(
+    (match) => match[1] as Route,
+  );
+  if (paths.length === 0) {
+    throw new Error(
+      `Found no routes in ${ROUTE_TABLE}: has its shape changed? Update routesInTable in e2e/routes.e2e.ts.`,
     );
+  }
+  return paths;
 }
 
-test("every page in app/ is swept here, covered by another spec, or skipped with a reason", () => {
+test("every route in the frontend's route table is swept here, covered by another spec, or skipped with a reason", () => {
   const listed = new Set<string>([
     ...SWEEP.map((sweep) => sweep.route),
     ...Object.keys(COVERED),
     ...Object.keys(SKIPPED),
   ]);
-  const onDisk = new Set<string>(routesOnDisk());
-  const unlisted = [...onDisk].filter((route) => !listed.has(route)).sort();
-  const gone = [...listed].filter((route) => !onDisk.has(route)).sort();
+  const inTable = new Set<string>(routesInTable());
+  const unlisted = [...inTable].filter((route) => !listed.has(route)).sort();
+  const gone = [...listed].filter((route) => !inTable.has(route)).sort();
   expect
     .soft(
       unlisted,
-      `Pages no smoke check renders: ${unlisted.join(", ")}. Add each to SWEEP in e2e/routes.e2e.ts, or to COVERED (naming the spec that renders it) or SKIPPED (with the reason).`,
+      `Routes no smoke check renders: ${unlisted.join(", ")}. Add each to SWEEP in e2e/routes.e2e.ts, or to COVERED (naming the spec that renders it) or SKIPPED (with the reason).`,
     )
     .toEqual([]);
   expect(
     gone,
-    `Listed in e2e/routes.e2e.ts but no longer a page under app/: ${gone.join(", ")}. Remove them.`,
+    `Listed in e2e/routes.e2e.ts but no longer in web/src/routes/route-table.tsx: ${gone.join(", ")}. Remove them.`,
   ).toEqual([]);
 });
 

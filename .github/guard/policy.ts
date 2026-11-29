@@ -11,21 +11,55 @@
 
 export const LIMITS = { maxFiles: 25, maxLines: 800 } as const;
 
-/** Directories of application source a bot may edit. */
-const ALLOWED_DIRS = ["app/", "components/", "lib/", "hooks/", "types/"];
-
-/** Individual root files a bot may edit. */
-const ALLOWED_FILES = ["proxy.ts"];
-
-/** Carved out of the allowed directories. */
-const BLOCKED_DIRS = [
-  // The check that stops a deploy when the schema and the code disagree.
-  "lib/migrations/",
+/**
+ * Where a bot may edit, and the one kind of file each place is made of.
+ *
+ * web/src is the whole frontend. In the Go module only the packages that hold
+ * the application's own behaviour are listed: the pure rules, the operations,
+ * their queries and handlers, and notifications. Sign-in (auth), the
+ * connection and row-level security (db), the request plumbing (httpx), the
+ * agent-facing gate (mcp), configuration, the schema check, the static file
+ * server, the test database and every command are absent, so they are
+ * blocked. Which of the allowed places may merge unread is a separate
+ * question: sensitive.ts.
+ */
+const ALLOWED_AREAS: { dir: string; extensions: string[] }[] = [
+  { dir: "web/src/", extensions: [".ts", ".tsx", ".css"] },
+  { dir: "api/internal/rules/", extensions: [".go"] },
+  { dir: "api/internal/ops/", extensions: [".go"] },
+  { dir: "api/internal/store/", extensions: [".go"] },
+  { dir: "api/internal/api/", extensions: [".go"] },
+  { dir: "api/internal/notify/", extensions: [".go"] },
 ];
 
-/** Dependency manifests, which only the bump bot's PRs may change. */
-const PACKAGE_JSON = "package.json";
-const LOCKFILE = "package-lock.json";
+/**
+ * The frontend's stand-in server. Tests are built on it, which would normally
+ * put it out of reach, but a change to what an endpoint returns has to change
+ * it too, and CI compares it with the real server's responses, so a bot
+ * cannot make it say something the backend does not.
+ */
+const CHECKED_MOCKS = "web/src/mocks/";
+
+/**
+ * Exactly the files that comparison loads (e2e/support/mock-truth/mocks.ts):
+ * the .ts files directly in the directory, except the one that starts the
+ * stand-in server for the tests, which it does not load.
+ */
+function isCheckedMock(path: string): boolean {
+  if (!path.startsWith(CHECKED_MOCKS)) return false;
+  const name = path.slice(CHECKED_MOCKS.length);
+  return !name.includes("/") && name.endsWith(".ts") && name !== "server.ts";
+}
+
+/**
+ * Dependency manifests, which only the bump bot's PRs may change: the root
+ * package (the migration runner, the browser suite, these rules' tests), the
+ * frontend, and the Go module.
+ */
+const PACKAGE_JSONS = ["package.json", "web/package.json"];
+const LOCKFILES = ["package-lock.json", "web/package-lock.json", "api/go.sum"];
+const GO_MOD = "api/go.mod";
+const MANIFESTS = [...PACKAGE_JSONS, ...LOCKFILES, GO_MOD];
 
 /** The parts of package.json a dependency bump is allowed to change. */
 const DEPENDENCY_SECTIONS = [
@@ -66,8 +100,11 @@ export interface GuardInput {
   contributors?: (Author | null)[];
   /** True when the file list may be incomplete (API cap reached). */
   truncated?: boolean;
-  /** package.json at the base and head commits, when the PR changes it. */
-  packageJson?: { base: string; head: string };
+  /**
+   * Each package.json the PR changes, by path, at the base and head commits.
+   * One that is changed but missing here could not be compared.
+   */
+  packageJsons?: Record<string, { base: string; head: string }>;
   /**
    * True for an agent's PR written from an issue (issue.ts). It lets the
    * agent add new test files. It never lets it edit, rename or delete one
@@ -86,7 +123,7 @@ export interface GuardResult {
  * type, and only an App can be a "Bot".
  */
 export function classifyAuthor(author: Author): AuthorKind {
-  if (author.type !== "Bot") return "human";
+  if (author.type === "User") return "human";
   return BUMP_BOT_LOGINS.includes(author.login) ? "bump-bot" : "agent";
 }
 
@@ -98,7 +135,11 @@ const TEST_DIRS = [
   "mocks",
   "fixtures",
   "testing",
+  "test",
   "test-utils",
+  // Go: files a test reads, and the helper package the operation tests share.
+  "testdata",
+  "opstest",
 ];
 
 /**
@@ -108,6 +149,11 @@ const TEST_DIRS = [
 function isTestFile(path: string): boolean {
   const segments = path.split("/");
   const name = segments[segments.length - 1];
+  if (name.endsWith("_test.go")) return true;
+  if (isCheckedMock(path)) {
+    // The stand-in server itself is source; a test of it is still a test.
+    return /\.(test|spec)\.[^/]+$/.test(name);
+  }
   return (
     segments.slice(0, -1).some((dir) => TEST_DIRS.includes(dir)) ||
     /\.(test|spec|mock|mocks|fixture|fixtures)\.[^/]+$/.test(name) ||
@@ -115,40 +161,38 @@ function isTestFile(path: string): boolean {
   );
 }
 
-/** The only kinds of file application source is made of here. */
-const SOURCE_EXTENSIONS = [".ts", ".tsx", ".css"];
-
-/** Dot-directories that are part of the app's URL space, not tooling. */
-const ALLOWED_DOT_DIRS = [".well-known"];
-
 /**
- * A file of the kinds the app is written in, somewhere a bot may write.
+ * A file of the kind its area is written in, somewhere a bot may write.
  * Says nothing about whether it is a test; see isSourceFile and isNewTestPath.
  */
 function isAppPath(path: string): boolean {
   // Refuse anything that is not a plain repo-relative path before matching
-  // prefixes, so "app/../.github/x" cannot ride in on "app/".
-  if (path.startsWith("/") || path.split("/").includes("..")) return false;
+  // prefixes, so "web/src/../../.github/x" cannot ride in on "web/src/".
+  const segments = path.split("/");
+  if (path.startsWith("/") || segments.includes("..") || segments.includes("")) {
+    return false;
+  }
   // Being inside an allowed directory is not enough. Dotfiles and anything
   // that is not source would let a bot plant tooling config or instructions
-  // for a later agent run: lib/.gitattributes, app/CLAUDE.md, app/package.json.
-  const hidden = path
-    .split("/")
-    .some((part) => part.startsWith(".") && !ALLOWED_DOT_DIRS.includes(part));
-  if (hidden) return false;
-  // A nested node_modules would be picked up ahead of the real package by
-  // anything importing from beside it: a dependency change by another name.
-  if (path.split("/").includes("node_modules")) return false;
-  if (!SOURCE_EXTENSIONS.some((ext) => path.endsWith(ext))) return false;
+  // for a later agent run: web/src/.eslintrc, api/internal/ops/CLAUDE.md.
+  // A leading underscore hides a file from the Go toolchain the same way.
+  if (segments.some((part) => part.startsWith(".") || part.startsWith("_"))) {
+    return false;
+  }
+  // A nested node_modules or vendor would be picked up ahead of the real
+  // package by anything importing from beside it: a dependency change by
+  // another name.
+  if (segments.includes("node_modules") || segments.includes("vendor")) {
+    return false;
+  }
+  const area = ALLOWED_AREAS.find((allowed) => path.startsWith(allowed.dir));
+  if (!area) return false;
+  if (!area.extensions.some((ext) => path.endsWith(ext))) return false;
   // Tool configuration is not source, whatever directory it sits in. Some
   // tools look for theirs beside the file they are processing.
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const name = segments[segments.length - 1];
   if (/\.(config|workspace|setup)\.[^.]+$/.test(name)) return false;
-  if (BLOCKED_DIRS.some((dir) => path.startsWith(dir))) return false;
-  return (
-    ALLOWED_FILES.includes(path) ||
-    ALLOWED_DIRS.some((dir) => path.startsWith(dir))
-  );
+  return true;
 }
 
 function isSourceFile(path: string): boolean {
@@ -156,17 +200,18 @@ function isSourceFile(path: string): boolean {
 }
 
 /**
- * Where an agent may put a test it writes: beside the code, named *.test.ts
- * or *.spec.ts (or .tsx). Fixtures, mocks and shared test helpers stay out of
- * reach, because other tests are built on them.
+ * Where an agent may put a test it writes: beside the code, named *_test.go,
+ * or *.test.ts / *.spec.ts (or .tsx). Fixtures, mocks and shared test helpers
+ * stay out of reach, because other tests are built on them.
  */
 function isNewTestPath(path: string): boolean {
   if (!isAppPath(path)) return false;
   const segments = path.split("/");
   if (segments.slice(0, -1).some((dir) => TEST_DIRS.includes(dir))) {
-    return false;
+    return isCheckedMock(path) && /\.(test|spec)\.ts$/.test(path);
   }
-  return /\.(test|spec)\.tsx?$/.test(segments[segments.length - 1]);
+  const name = segments[segments.length - 1];
+  return name.endsWith("_test.go") || /\.(test|spec)\.tsx?$/.test(name);
 }
 
 function isAllowed(
@@ -175,7 +220,7 @@ function isAllowed(
   kind: AuthorKind,
   allowNewTests: boolean,
 ): boolean {
-  if (kind === "bump-bot" && (path === PACKAGE_JSON || path === LOCKFILE)) {
+  if (kind === "bump-bot" && MANIFESTS.includes(path)) {
     return true;
   }
   if (isSourceFile(path)) return true;
@@ -221,11 +266,12 @@ function canonical(value: unknown): string {
 export function packageJsonViolations(
   baseText: string,
   headText: string,
+  path = "package.json",
 ): string[] {
   const base = parseObject(baseText);
   const head = parseObject(headText);
   if (!base || !head) {
-    return [`${PACKAGE_JSON}: could not be read as a JSON object`];
+    return [`${path}: could not be read as a JSON object`];
   }
 
   const keys = new Set([...Object.keys(base), ...Object.keys(head)]);
@@ -236,7 +282,7 @@ export function packageJsonViolations(
 
   return changed.map(
     (key) =>
-      `${PACKAGE_JSON}: "${key}" changed; a bot may only change dependency sections`,
+      `${path}: "${key}" changed; a bot may only change dependency sections`,
   );
 }
 
@@ -283,7 +329,9 @@ export function evaluate(input: GuardInput): GuardResult {
     }
   }
 
-  const counted = input.files.filter((file) => file.filename !== LOCKFILE);
+  const counted = input.files.filter(
+    (file) => !LOCKFILES.includes(file.filename),
+  );
   if (counted.length > LIMITS.maxFiles) {
     violations.push(
       `${counted.length} files changed; the limit is ${LIMITS.maxFiles}`,
@@ -297,18 +345,19 @@ export function evaluate(input: GuardInput): GuardResult {
     violations.push(`${lines} lines changed; the limit is ${LIMITS.maxLines}`);
   }
 
-  if (
-    kind === "bump-bot" &&
-    input.files.some(
-      (file) =>
-        file.filename === PACKAGE_JSON || file.previous_filename === PACKAGE_JSON,
-    )
-  ) {
-    violations.push(
-      ...(input.packageJson
-        ? packageJsonViolations(input.packageJson.base, input.packageJson.head)
-        : [`${PACKAGE_JSON}: changed, but its contents could not be compared`]),
-    );
+  if (kind === "bump-bot") {
+    for (const path of PACKAGE_JSONS) {
+      const changed = input.files.some(
+        (file) => file.filename === path || file.previous_filename === path,
+      );
+      if (!changed) continue;
+      const texts = input.packageJsons?.[path];
+      violations.push(
+        ...(texts
+          ? packageJsonViolations(texts.base, texts.head, path)
+          : [`${path}: changed, but its contents could not be compared`]),
+      );
+    }
   }
 
   return { kind, violations };

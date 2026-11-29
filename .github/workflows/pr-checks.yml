@@ -1,5 +1,9 @@
 name: PR Checks
 
+# Runs the pull request's own code, so it has no secrets and a read-only
+# token. The factory's workflows wait on this workflow by name, and branch
+# protection requires the two jobs by name ("PR Checks", "Smoke"): rename
+# neither without changing those.
 on:
   pull_request:
 
@@ -14,54 +18,126 @@ jobs:
   pr-checks:
     name: PR Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
 
-      - name: Install dependencies
+      # --- The Go server -------------------------------------------------
+
+      # The factory's review rule reads Go files in gofmt's layout
+      # (.github/guard/sensitive.ts), so unformatted code must not pass.
+      - name: Go formatting
+        working-directory: api
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt-formatted:"
+            echo "$unformatted"
+            gofmt -d .
+            exit 1
+          fi
+
+      - name: Go vet
+        working-directory: api
+        run: go vet ./...
+
+      # Database tests start Postgres in Docker and run as the non-owner
+      # role. -count=1 so a cached pass is never reported.
+      - name: Go tests
+        working-directory: api
+        run: go test -count=1 ./...
+
+      # Prints the diff it wants when web/src/api/types.gen.ts is stale.
+      - name: Frontend types match the Go types
+        run: make types-check
+
+      # --- The frontend --------------------------------------------------
+
+      - name: Install frontend dependencies
+        working-directory: web
         run: npm ci
 
-      - name: Run ESLint
+      - name: Frontend lint
+        working-directory: web
         run: npm run lint
 
-      - name: Run TypeScript type check
-        run: npx tsc --noEmit
+      - name: Frontend type check
+        working-directory: web
+        run: npm run typecheck
 
-      - name: Run tests with containers
-        run: npm run test:containers
+      - name: Frontend tests
+        working-directory: web
+        run: npm test
 
-      - name: Build application
+      - name: Frontend build
+        working-directory: web
         run: npm run build
-        env:
-          NODE_ENV: production
-          DATABASE_URL: postgresql://dummy:dummy@localhost:5432/dummy
-          IDP_BASE_URL: http://dummy
-          IDP_PUBLIC_URL: http://dummy
+
+      # --- The tools package: migrations, the factory's rules, e2e -------
+
+      - name: Install tools dependencies
+        run: npm ci
+
+      - name: Tools lint
+        run: npm run lint
+
+      - name: Tools type check
+        run: npm run typecheck
+
+      - name: Factory guard tests
+        run: npm run test:guard
+
+      # Fails when the migrations and the manifest the server checks at
+      # start-up disagree.
+      - name: Migration runner builds
+        run: npm run build:migrate
 
   smoke:
     name: Smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
 
-      - name: Install dependencies
+      - name: Install tools dependencies
+        run: npm ci
+
+      - name: Install frontend dependencies
+        working-directory: web
         run: npm ci
 
       - name: Get Playwright version
@@ -77,14 +153,9 @@ jobs:
       - name: Install Playwright browser and system dependencies
         run: npx playwright install --with-deps chromium
 
-      - name: Build application
-        run: npm run build
-        env:
-          NODE_ENV: production
-          DATABASE_URL: postgresql://dummy:dummy@localhost:5432/dummy
-          IDP_BASE_URL: http://dummy
-          IDP_PUBLIC_URL: http://dummy
-
+      # Builds the frontend and the Go server itself, starts them on a real
+      # Postgres with a stub identity provider, and drives a browser. It also
+      # compares the frontend's stand-in server with the real one's answers.
       - name: Run smoke suite
         run: npm run test:e2e
 

@@ -11,15 +11,16 @@ steps:
   # registry cache: --cache-from without --cache-to, so preview branches get
   # warm layers without polluting the cache mainline builds depend on.
   #
-  # No Sentry build args, and so no availableSecrets block: previews upload
-  # nothing to Sentry. A source-map upload and a release per preview build is
-  # noise, and previews are short-lived tailnet-only environments. This works
-  # because the build tolerates a missing token — next.config.mjs defaults
-  # org/project to "" and @sentry/nextjs skips the upload rather than failing,
-  # confirmed by running this exact arg set through a real `docker build`
-  # (image built, `next build` compiled clean). If a Sentry or Next upgrade
-  # ever makes the token mandatory, the fix is a no-upload mode here, not
-  # wiring the secret in — uploading from previews is the thing being avoided.
+  # No build args, and so no availableSecrets block: previews upload nothing
+  # to Sentry. A source-map upload and a release per preview build is noise,
+  # and previews are short-lived tailnet-only environments. This works because
+  # every build arg in the Dockerfile is optional: with no SENTRY_AUTH_TOKEN
+  # web/vite.config.ts emits no source maps and does not load the Sentry
+  # plugin at all, and with no SENTRY_RELEASE the binary and the bundle simply
+  # carry no release. Confirmed by running this exact arg set through a real
+  # `docker build`. If an upgrade ever makes the token mandatory, the fix is a
+  # no-upload mode here, not wiring the secret in: uploading from previews is
+  # the thing being avoided.
   #
   # The preview-{sha} tag deliberately fails the staging ImageUpdater
   # allowTags regexp (^[a-f0-9]{7,}$, in k8s/argocd/image-updater.yaml), so a

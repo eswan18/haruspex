@@ -51,7 +51,7 @@ test.describe("reader", () => {
   }) => {
     await page.goto(`${competitionUrl}/props/resolved`);
     await expect(page.getByText(seed.resolvedProp.text)).toBeVisible();
-    // The list is streamed: the open prop's absence only means something once
+    // The list loads after the page: the open prop's absence only means something once
     // the resolved prop, which is on the same page, has rendered.
     await expect(page.getByText(seed.openProp.text)).toHaveCount(0);
   });
@@ -106,7 +106,7 @@ test.describe("reader", () => {
 
   test("/admin refuses a non-admin with a No access page", async ({ page }) => {
     await page.goto("/admin");
-    // Not a redirect: the admin layout renders InaccessiblePage in place.
+    // Not a redirect: the admin guard renders the "No access" sheet in place.
     await expect(page).toHaveURL(/\/admin$/);
     await expect(
       page.getByText("Only admins can see this page."),

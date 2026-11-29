@@ -1,0 +1,472 @@
+# Decisions made during the rewrite
+
+Written as they are made, for the owner to read afterwards. Each entry says
+what was decided, why, and what it costs if it turns out wrong. Entries marked
+**YOURS TO CONFIRM** are the ones worth discussing.
+
+## Standing instructions from the owner (2026-11-28)
+
+- Go backend, standalone lightweight frontend, both in this repository.
+- Reimplement everything, with the existing app as the spec.
+- Compatibility may be broken where it is purely an inconvenience.
+- A hard cutover on 2026-11-29 or 11-30; both versions supported only briefly.
+- Layout and setup are Claude's call.
+- The owner was asleep while most of this was built; nothing was merged,
+  promoted or deployed without him.
+
+## Decisions
+
+1. **Everything happens on the branch `go-rewrite`.** Nothing reaches `main`,
+   so staging and production keep running the current app until the owner
+   merges the cutover. *If wrong:* nothing; it is a branch.
+
+2. **Layout: `api/` (Go module) and `web/` (the frontend), beside the old app.**
+   The old Next app stays at the repository root until the cutover commit
+   deletes it, so the old tests keep running as the reference while the new
+   code is written. *If wrong:* a rename.
+
+3. **Go libraries.** Standard-library `net/http` routing; `pgx` for Postgres;
+   `goose` for migrations; `go-oidc` and `oauth2` for sign-in (the pattern
+   bifrost uses); the official MCP Go SDK (v1.8.0); Google's Pub/Sub client;
+   `sentry-go`; Testcontainers for database tests. Versions are pinned in
+   `api/go.mod`. *If wrong:* each is behind an internal package and
+   replaceable.
+
+4. **Behaviour is ported, quirks included.** Where the inventories mark a
+   quirk or an apparent bug, the new code reproduces it unless it falls under
+   one of three allowed kinds of change (see `DESIGN.md`, "The rule for
+   behaviour"). A rewrite that also fixes things cannot be checked against
+   the original. Known bugs found on the way are listed at the end of this
+   file for fixing afterwards. *If wrong:* each is a small change later.
+
+5. **YOURS TO CONFIRM. One image and one origin: the Go binary serves the API
+   and the built frontend.** You asked for a standalone frontend; it is one,
+   as a codebase, a build and a test target, and it runs against mocks. But
+   it ships inside the same image, under the same hostname, with the API at
+   `/api/v1`. That avoids cross-origin setup, a second Deployment, a second
+   tunnel route, and any window where the two are at different versions.
+   *If wrong:* serving `web/dist` from a CDN or nginx later is a deploy
+   change, not a code change.
+
+6. **YOURS TO CONFIRM. The migrations and their Node runner are kept exactly
+   as they are for the cutover.** The inventory found that the migration
+   files cannot rebuild the database: the original tables predate them, and
+   the only copy of that baseline is a test approximation that differs from
+   production. Porting the history to a Go tool needs a schema dump from the
+   real database, which means database credentials, which I will not fetch
+   unattended. The schema does not change at the cutover, so the new image
+   carries the existing `migrate` bundle and a Node runtime for it, and the
+   Go app keeps the same fail-closed startup check against
+   `kysely_migration`. *Cost:* the image is larger than a pure Go one, and
+   schema changes are still written in TypeScript until this is revisited.
+
+7. **Sessions keep their shape** (IdP access token in an httpOnly cookie,
+   refresh token beside it, no server-side store), but every request now
+   verifies the token fully, and parallel refreshes are collapsed. Readers
+   sign in again once at the cutover. *If wrong:* a session store can be
+   added behind the same cookie.
+
+8. **YOURS TO CONFIRM. The user-facing API is `/api/v1` with the bearer
+   tokens identity already issues for MCP,** same audience and the same two
+   scopes, and it sees the "member" view as MCP does. That gave a public API
+   with no new OAuth setup in identity. *If wrong:* a separate audience or
+   scope for the REST API is a config and identity change.
+
+9. **Owner fields come from the session, never the request.** The old
+   `createForecast` took `user_id` from the caller and relied on row-level
+   security, which let a site admin write forecasts in anyone's name. The
+   API has no such field. *Cost:* if you ever used that deliberately, it is
+   gone.
+
+10. **No code generation on the Go side.** Plain `pgx` queries and
+    hand-written handlers, with the frontend's types generated from the Go
+    structs by a small program in the repo. `sqlc` and OpenAPI generators
+    would add toolchains to a two-day job. *If wrong:* both can be adopted
+    package by package later.
+
+## Bugs found in the old app (not fixed here unless noted)
+
+Collected from the inventories; each has a file and line there.
+
+- Server-side Sentry appears to be off in staging and prod: the server
+  config is only imported outside Kubernetes.
+- `list_props` over MCP always returns an empty `options` list for choice props.
+- The email preview and comms use different major versions of the markdown
+  parser, so tables and heading levels render differently in the real mail.
+- Sign-out clears only the access-token cookie; the refresh token and any
+  impersonation cookie survive.
+- Parallel token refreshes can spend one single-use refresh token twice,
+  which makes identity revoke the whole sign-in.
+- Several updates and deletes report success when row-level security matched
+  no rows.
+- With `JWT_SECRET` unset, adding a member reports failure after the member
+  was committed. With `APP_BASE_URL` unset, email links read `undefined/...`.
+
+## Decisions made while writing the API contract (`API.md`)
+
+11. **JSON names are snake_case everywhere.** Most already were, because the
+    old components read view and table column names. Scores, admin stats and
+    a few inputs were camelCase in the old TypeScript and are renamed;
+    `API.md` §8 lists each one. *Cost:* a rename in the components that read
+    them.
+
+12. **Reads that used to succeed with "nothing" still do.** Looking up a
+    prop, user or suggested prop that does not exist returns 200 with `null`,
+    as the old operations did, not a 404. *If wrong:* a per-endpoint change.
+
+13. **`createForecast`, `updateForecast` and `deleteProp` now require a
+    session.** They had no sign-in check of their own and leaned on
+    row-level security. They answer 401 with the wording the old proxy used.
+
+14. **Two endpoints have no old operation behind them.** `GET /config`
+    (environment name, identity's public URL, the MCP URL) and
+    `GET /unsubscribe-preview` (checks an unsubscribe token without writing).
+    The old pages read these while rendering on the server; a browser cannot.
+
+15. **Bearer tokens get the "member" view everywhere.** *(Changed after a
+    security review; this was first built the other way and marked for you
+    to confirm.)* In the old app only four reads had a member view, so the
+    first version let a site admin's bearer token read private competitions
+    and other people's personal props through the other endpoints, as a
+    site admin's browser session can. A bearer token now sees only
+    competitions its user is a member of and personal props it owns, on
+    every read and before every write, and a hidden prop looks exactly like
+    a missing one. Browser sessions are unchanged. *Cost:* a site admin
+    cannot administer other people's private competitions through the API,
+    only through the site.
+
+16. **Bearer requests are exempt from the same-origin check,** since a
+    non-browser client sends no `Origin`. They cannot start impersonation or
+    sign out. Cookie requests are checked as designed.
+
+17. **Sign-out is `POST /api/v1/logout`** and keeps the old behaviour of
+    clearing only the access-token cookie. (Listed above as a bug to fix
+    afterwards; reproduced for now.)
+
+18. **Sorting takes `sort=<key>&order=asc|desc` from an allow-list.** The old
+    operations accepted a raw ordering expression from the caller. No page
+    used it, so the allowed keys are a judgement.
+
+## Decisions made while porting the rules
+
+19. **Text limits count as JavaScript counted them** (UTF-16 units, and
+    JavaScript's notion of whitespace for trimming), so the carried-over
+    browser forms and the server can never disagree about a length. An emoji
+    counts as two.
+
+20. **Deadlines compare at whole milliseconds,** as the old driver and
+    `new Date()` did. The `<=` boundary is kept: a forecast at exactly the
+    deadline is refused.
+
+21. **Three unreachable edge cases behave differently, all in the safe
+    direction.** A return path of the form `blob:https://…` now goes to `/`
+    (the old function returned an absolute URL where a path was promised);
+    a non-http base URL goes to `/`; and the calibration maths no longer
+    throws on a bin count below one.
+
+22. **An announcement button linking to an internationalised host name**
+    (`https://bücher.example/`) is refused with the usual message, where the
+    old code accepted it. Supporting it needs one extra library call in the
+    operation; not done yet. *Cost:* none unless you link to such a host.
+
+## Decisions made while scaffolding the frontend
+
+23. **The login redirect is encoded once.** The old double encoding was an
+    artefact of Next's middleware.
+
+24. **A signed-out reader who submits a form sees "You've been signed out.
+    Sign in again to send this."** and stays on the page with their input,
+    whichever endpoint refused. Same words as before.
+
+25. **An unknown URL sends a signed-out visitor to the login page** and shows
+    a signed-in one the 404 sheet, as the old proxy did.
+
+26. **The environment banner appears a moment after first paint,** once the
+    browser has asked the server which environment this is. One image serves
+    every environment, so it cannot be built in.
+
+27. **Dates arrive as text and are turned into dates in one place,** the API
+    client, by member name. Components keep receiving real dates, as they did.
+
+28. **Not yet wired, and the UI currently overstates it:** the two error
+    sheets say "The failure has been reported." Browser Sentry and the bug
+    report button are stubbed until that task is done.
+
+## Decisions made while porting the pages
+
+29. **Quirks were reproduced, not fixed.** Among them: a site admin who is
+    not a member of a private competition is refused its pages; upcoming
+    seasons are hidden from admins on the dashboard but not on the
+    competitions list; the user-scores page and the new-prop page skip the
+    competition access check the other competition pages make, so a site
+    admin can open the new-prop form of an upcoming public competition; the
+    empty personal-props list says "…in this competition". Each is how the
+    app behaves today.
+
+30. **A reader without the personal-props flag sees "Not available"** even
+    when the flag could not be read, where the old page showed an error.
+
+31. **The "Not signed in" sheets some pages had are gone,** because the
+    access guard sends a signed-out reader to the login page first.
+
+## Decisions made while building sign-in and sessions
+
+32. **`IDP_AUDIENCE` is now required.** Unset, the old app accepted any other
+    app's token as a haruspex session. The new one refuses to start a
+    session without it. It is set in both environments today, so nothing
+    changes in practice.
+
+33. **Session tokens must be ES256 and must carry an expiry and a subject.**
+    The old check accepted whatever the key allowed, and a token with no
+    expiry never expired.
+
+34. **Parallel token refreshes are collapsed, and the result is remembered
+    for 10 seconds.** identity's refresh tokens are single-use, and spending
+    one twice revokes the whole sign-in; the old app could do that under
+    parallel requests. Now one refresh happens per process, and a late
+    request from the same browser gets the same new cookies. A review
+    pointed out that remembering the result also meant answering anyone who
+    presented the spent refresh token, so the memory was cut from 60 seconds
+    to 10 and is shared only with a request that also presents the same
+    expiring access-token cookie. Two replicas can still race each other, as
+    before.
+
+35. **The server never redirects a request to the login page.** The API
+    answers 401 and the frontend redirects. A token with under a minute left
+    and no refresh token works until it actually expires.
+
+36. **Reproduced on purpose, each one a known weakness to revisit:** sign-out
+    clears only the access-token cookie; the callback updates a deactivated
+    user's profile before refusing them (issue 253); the temporary sign-in
+    cookies are cleared only on success; stopping impersonation has no
+    authorization check; a bad impersonation cookie is ignored, not cleared.
+    One of these was NOT reproduced after a review: a user who becomes an
+    admin while an impersonation cookie for them is still valid is no longer
+    impersonated.
+
+37. **Code exchange and userinfo calls now time out after 15 seconds.** The
+    old ones had no timeout.
+
+## Decisions made while building notifications
+
+38. **Adding a member can no longer fail because of the notification.** The
+    old code read the newcomer's mail preference inside the same transaction
+    and could fail the add if that read failed, or if `JWT_SECRET` was unset
+    after the member was already committed. The notice is now sent after the
+    commit and any failure is only logged. Sending the one-to-one email
+    still reports a publish failure, as before.
+
+39. **Unsubscribe links in mail already sent keep working.** The token is
+    reproduced byte for byte, including the old parser's leniencies.
+
+40. **With `APP_BASE_URL` unset, mail links are root-relative,** not the
+    literal `undefined/...` the old code produced. Both are wrong; the
+    variable is set in every environment.
+
+41. **The outgoing message's JSON keys are in a fixed order.** The content is
+    the same; comms reads it by name.
+
+## Decisions made while wiring browser error reporting
+
+42. **Browser events go straight to Sentry.** The old app tunnelled them
+    through its own `/monitoring` route, a Next feature. *Cost:* an ad
+    blocker may now drop them. A tunnel in the Go server is a small
+    follow-up if that matters.
+
+43. **Source maps are uploaded by a stage of the image build that runs no
+    frontend code,** not by a bundler plugin. The frontend build runs code
+    the factory may merge unread, so it must never hold the Sentry token.
+    The upload itself has not yet been seen to work (CUTOVER.md, section 8).
+
+44. **The frontend's main bundle grew to about 290 kB gzipped** with Sentry,
+    replay and tracing in it. Splitting it is a follow-up.
+
+45. **Server-side Sentry in Go is not initialised yet.** The old app's
+    server-side Sentry appears to have been off in staging and prod anyway
+    (see the bug list above).
+
+## Decisions made while building the first operations
+
+46. **A request that leaves out a required field, or sends `null` where null
+    is not allowed, is refused as an invalid body (400).** The old server
+    actions let such input reach the database and answered with that
+    operation's generic database error. Without this, `{"name": null}` would
+    have created a competition with an empty name.
+
+47. **Reproduced on purpose, in competitions and members:** a site admin can
+    add members to any private competition but cannot remove them or change
+    roles unless they are themselves a member-admin; the last-admin guard
+    only stops a sole admin removing *themselves*; a duplicate competition
+    name is a generic database error; leaving a date out on create stores the
+    Unix epoch as the open date. Each is pinned by a test carried over from
+    the old suite.
+
+48. **Server-side Sentry is now on,** reporting panics only, when
+    `SENTRY_DSN` is set. It was effectively off in the old app. Ordinary
+    500 responses are logged but not sent to Sentry yet.
+
+## Decisions made while building props, forecasts and resolutions
+
+49. **Three things the old code "handled" turned out to be unreachable or
+    missing in the database,** and are reproduced as found, not fixed:
+    - A forecast's probability has no range check in the database, so 1.5
+      or -0.25 is stored. The browser form limits it; the API does not.
+      **Worth fixing soon**, with a CHECK constraint or a validation rule.
+    - "A proposition with this text already exists" can never appear: there
+      is no unique constraint on a prop's text.
+    - A prop that has a forecast or a resolution cannot be deleted; it fails
+      with a generic database error, because those rows do not cascade.
+
+50. **Reproduced on purpose in this area:** a site admin can edit anyone's
+    forecast; a forecast on a prop the caller cannot see skips its checks
+    and fails at the database; editing a prop the caller may not edit
+    "succeeds" without changing anything; the prop list never includes a
+    choice prop's options (the MCP bug noted above); overwriting a
+    resolution keeps the original resolver.
+
+51. **A request that repeats a single-valued query parameter is refused,**
+    as is a non-positive `limit`. The old code had no query strings.
+
+## Changed after a security review of props and forecasts
+
+52. **A binary forecast must be a finite number from 0 to 1.** The old
+    server stored whatever it was sent; only the browser form limited it.
+    Entry 49's first bullet is therefore fixed in the API. The database
+    still has no CHECK constraint; adding one needs a migration and a look
+    at existing rows, and is a follow-up.
+
+53. **YOURS TO CONFIRM. Forecasting on a settled prop is refused.** The old
+    code checked only the deadline, so a prop resolved or voided before its
+    deadline could still be forecast on by someone who knew the outcome.
+    The API now answers "This prop has been resolved; forecasts are closed".
+    This matches what you decided for issue 251 (a resolved prop is not
+    open), but it is a rule change, not a port. A resolution racing a
+    forecast is not closed by this; that needs a lock in the database.
+
+## The owner's decisions on the factory (2026-11-28, evening)
+
+54. **The factory must keep working across the cutover,** and the new layout
+    should let its rules loosen. Decided with the owner:
+
+    | Tier | What | Rule |
+    |---|---|---|
+    | Merges unread | All of `web/`, and `api/internal/rules` | From day one |
+    | Waits for the owner | `api/internal/{ops,store,api}` | For now; **the plan is to loosen this later** |
+    | Agent cannot touch | `auth`, `db`, `httpx`, the MCP gate, migrations, deploy config, CI | Blocked by the guard |
+
+    The case for loosening the middle tier later: every operation has a
+    caller-matrix test the agent may not edit, so a change that weakens an
+    access check fails a test it cannot touch.
+
+55. **Integration tests between the two halves are required for that,** in
+    three layers, all run on every pull request whichever half it touches:
+    types generated from Go with a CI check; the browser smoke suite against
+    the real server, extended to cover every write flow; and a new check
+    that the frontend's mock responses have the same shape as the real
+    server's.
+
+56. **The member view now covers competitions and members too.** For an API
+    token, a private competition its user is not in answers exactly as one
+    that does not exist: reading it, its roster and counts, and every write.
+    A site admin's token keeps its powers over public competitions and
+    private ones it belongs to, and can still create competitions. One
+    consequence worth knowing: asking who is eligible to join a hidden
+    competition returns the whole user directory, because that is what an
+    unknown id returns and anything else would reveal who its members are.
+
+## Changed after a security review of MCP and the last operations
+
+57. **Every MCP tool checks its own scope at the point it runs.** As first
+    written, a token with only the write scope could run read tools by
+    sending the tool name in two letter-cases, or extra data after the
+    request, because the check in front of the MCP library read the body
+    differently from the library. Read tools now refuse with "This needs the
+    haruspex:read scope. Reconnect and grant it."
+
+58. **MCP input is bounded:** 1,000 items in a list argument, 100 reported
+    validation problems, 8 KiB of error text, 50 calls in one request. The
+    old server had none of these limits.
+
+59. **A user can no longer change their email through the API.** The old
+    operation allowed it with no verification, but nothing on the site
+    called it. Email is set only from the identity provider at sign-in.
+
+60. **YOURS TO CONFIRM. An admin who deactivates their own account gets
+    their updated record back.** In the old app the change was saved and
+    then an error was returned, because re-reading the record checked a
+    session that had just been ended. The old test hid this.
+
+61. **Three requests that used to act when a field was missing are now
+    refused as invalid:** an announcement with no "test" flag (it went to
+    everyone), a set-active request with no value (it deactivated the user),
+    and a suggestion status update with nothing in it.
+
+## The owner's answers on 2026-11-29
+
+Entries 5, 6, 8, 53 and 60 are confirmed as built.
+
+62. **A request body has one reading.** A body whose member names repeat,
+    or differ only by letter case, is refused as invalid. The JSON decoder
+    matches names ignoring case and lets a later one win, so the checks for
+    "required" and "may not be null" could be passed with one spelling and
+    undone with another. Three answers change as a result: a profile update
+    sending `Name` or `NAME` gets "Invalid request body" where it used to
+    get "You cannot update the following fields: NAME"; a forecast update
+    sending `Forecast` gets 400 where it used to get 403; and an `email`
+    member of any type in a profile update is refused by name.
+
+63. **Frontend changes from the factory merge to staging unread, and the
+    browser is told what a page may reach.** The API decides again who may
+    do what, so a frontend change cannot give anyone a power they lack, but
+    it runs with the session of whoever opens the page. The server now
+    sends a content security policy: scripts from this site only; requests
+    to this site and Sentry only; images from this site and identity's
+    avatar bucket only. The outside hosts come from `CSP_IMG_SRC` and
+    `CSP_CONNECT_SRC` in each environment's configmap. `CSP_IMG_SRC` must
+    equal identity's `STORAGE_PUBLIC_URL` for that environment, or avatars
+    stop loading. What this does not stop: an unread frontend change acting
+    as the reader through the API. That reaches staging only, and is listed
+    as unread at promotion.
+
+64. **The pure rules merge unread, except the ones that decide access.**
+    Scoring, deadlines and validation are pinned by tests the agent cannot
+    edit. Prop write access and the sign-in return path always wait, as
+    does any rules file that imports something able to reach outside a
+    function, keeps state, or could change how its package's tests run.
+
+65. **The MCP package is off-limits to the factory agent** for now, because
+    the token gate lives in it. An issue about an MCP tool goes to a person.
+
+66. **Every dependency bump may merge without the owner once checks pass:**
+    npm or Go, patch, minor or major. This replaces the minor-and-patch
+    rule. The week's cooldown before a version is proposed stays.
+
+67. **The frontend's stand-in server (`web/src/mocks`) is editable by the
+    agent,** because the smoke suite compares its answers with the real
+    server's. Its tests are still tests.
+
+## Changed after a review of the whole backend (2026-11-29)
+
+68. **Every query is sent in one round trip, with no prepared statement.**
+    The pool first used a describe-then-execute mode on Neon's pooled host,
+    which is two round trips; the pooler can hand the connection to another
+    client between them, so any query outside a transaction, including the
+    user lookup on every request, could fail at random. The old app's
+    driver sent each query in one round trip, and so does this now, on
+    every host, so the tests run in the mode production does. Reproduced
+    afterwards against PgBouncer in transaction mode
+    (`api/internal/db/pooler_test.go`, run by hand): of 3,000 queries, 1,407
+    failed in the old mode and none in the new one.
+
+69. **A token cannot read the admin stats,** even a site admin's: the page
+    counts every private competition, which a token never sees. The site
+    itself is unchanged.
+
+70. **The server lets go of slow and silent connections** (a minute to send
+    a request, two minutes idle), waits five seconds at most to reach the
+    database, and gives courtesy mail ten seconds to publish.
+
+71. **When the database cannot say whose session a valid token is, the
+    request fails.** The old code carried on as nobody, so a signed-in
+    reader was shown the signed-out view of what they asked for: found in
+    the rehearsal as "Competition not found" on a private competition.

@@ -52,17 +52,17 @@ describe("parseNumstat", () => {
 
 describe("checkPatch", () => {
   it("accepts a small change to application source", () => {
-    expect(checkPatch(numstat(["3", "1", "lib/a.ts"]))).toEqual([]);
+    expect(checkPatch(numstat(["3", "1", "web/src/lib/a.ts"]))).toEqual([]);
   });
 
   it.each([
     "package.json",
     "package-lock.json",
-    "lib/a.test.ts",
+    "web/src/lib/a.test.ts",
     ".github/workflows/pr-checks.yml",
     ".claude/settings.json",
     "CLAUDE.md",
-    "components/prop-list/fixtures.ts",
+    "web/src/components/prop-list/fixtures.ts",
     ".factory/ci-failure.log",
   ])("rejects a change to %s", (path) => {
     expect(checkPatch(numstat(["1", "1", path]))).toHaveLength(1);
@@ -74,7 +74,7 @@ describe("checkPatch", () => {
 
   it("rejects a patch over the size cap", () => {
     const violations = checkPatch(
-      numstat([String(LIMITS.maxLines + 1), "0", "lib/a.ts"]),
+      numstat([String(LIMITS.maxLines + 1), "0", "web/src/lib/a.ts"]),
     );
     expect(violations).toHaveLength(1);
     expect(violations[0]).toMatch(/lines/);
@@ -90,31 +90,31 @@ describe("checkPatch with new tests allowed", () => {
 
   it("accepts a new test file beside the code", () => {
     expect(
-      checkPatch(numstat(["3", "1", "lib/a.ts"], ["20", "0", "lib/a.test.ts"]), {
+      checkPatch(numstat(["3", "1", "web/src/lib/a.ts"], ["20", "0", "web/src/lib/a.test.ts"]), {
         ...allow,
-        added: ["lib/a.test.ts"],
+        added: ["web/src/lib/a.test.ts"],
       }),
     ).toEqual([]);
   });
 
   it("still rejects a change to a test that already exists", () => {
-    expect(checkPatch(numstat(["1", "1", "lib/a.test.ts"]), allow)).toHaveLength(1);
+    expect(checkPatch(numstat(["1", "1", "web/src/lib/a.test.ts"]), allow)).toHaveLength(1);
     expect(
-      checkPatch(numstat(["0", "9", "lib/a.test.ts"]), { ...allow, added: [] }),
+      checkPatch(numstat(["0", "9", "web/src/lib/a.test.ts"]), { ...allow, added: [] }),
     ).toHaveLength(1);
   });
 
   it("rejects a new test file unless tests are allowed", () => {
     expect(
-      checkPatch(numstat(["20", "0", "lib/a.test.ts"]), { added: ["lib/a.test.ts"] }),
+      checkPatch(numstat(["20", "0", "web/src/lib/a.test.ts"]), { added: ["web/src/lib/a.test.ts"] }),
     ).toHaveLength(1);
   });
 
   it("matches added paths exactly", () => {
     expect(
-      checkPatch(numstat(["1", "1", "lib/a.test.ts"]), {
+      checkPatch(numstat(["1", "1", "web/src/lib/a.test.ts"]), {
         ...allow,
-        added: ["lib/a.test.ts "],
+        added: ["web/src/lib/a.test.ts "],
       }),
     ).toHaveLength(1);
   });

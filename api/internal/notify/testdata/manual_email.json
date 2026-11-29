@@ -1,0 +1,1 @@
+{"event_type":"admin.manual_email","source":"haruspex","timestamp":"2026-11-27T12:34:56.789Z","correlation_id":"11111111-2222-4333-8444-555555555555","notify":[{"email":"alice@example.com","name":"Alice"}],"data":{"subject":"About your account","body":"Hi Alice,\n\nA note."}}

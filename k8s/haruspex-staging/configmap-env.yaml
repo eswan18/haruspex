@@ -11,3 +11,12 @@ data:
   IDP_PUBLIC_URL: "https://identity-staging.tailc06f30.ts.net"
   PUBSUB_TOPIC: "haruspex-events-staging"
   SENTRY_DSN: "https://42fb7fde7d5842831f2324ed33c7f50f@o4509062063587328.ingest.us.sentry.io/4509062066012160"
+  # What the page's content security policy lets it reach beyond this site
+  # (api/internal/web). Images: identity's public avatar bucket for this
+  # environment, which is identity's STORAGE_PUBLIC_URL; change both
+  # together or avatars stop loading. Requests: Sentry's ingest host, from
+  # the browser's DSN. The Next image ignores both.
+  # Two buckets here: staging's identity database is a periodic copy of
+  # prod's, so most avatar addresses in it point at prod's bucket.
+  CSP_IMG_SRC: "https://pub-c93149aa99214d2ab2fb3d1e01b7ef4f.r2.dev https://pub-1d13c59f88df4a11aeb5ba90c814163c.r2.dev"
+  CSP_CONNECT_SRC: "https://o4509062063587328.ingest.us.sentry.io"

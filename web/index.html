@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Haruspex</title>
+    <meta name="description" content="Put a number on it." />
+    <link rel="icon" href="/favicon.ico" />
+    <script type="module" src="/src/main.tsx"></script>
+    <!--
+      Sets the theme class before first paint. It is a file, not an inline
+      script, because the content security policy the server sends
+      (api/internal/web) allows scripts from this site only. Not a module:
+      it must run before the page paints.
+    -->
+    <script src="/theme.js"></script>
+  </head>
+  <!--
+    The app renders straight into <body>, with no wrapper element, so the
+    body's children are the same ones the old root layout produced (banners,
+    nav, page, toaster). Sheet CSS depends on that: the login sheet centres
+    itself with "body:has(.hxl) > div:has(.hxl)".
+  -->
+  <body class="font-sans antialiased"></body>
+</html>

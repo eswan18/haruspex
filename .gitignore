@@ -12,14 +12,7 @@
 /playwright-report
 /e2e/.state
 
-# next.js
-/.next/
-/out/
-
-# production
-/build
-
-# compiled migration runner (see scripts/build-migration-runner.ts)
+# compiled migration runner (see db/scripts/build-migration-runner.ts)
 /dist
 
 # misc
@@ -37,16 +30,8 @@ yarn-error.log*
 .env*.prod
 .env*.staging
 
-# vercel
-.vercel
-
 # typescript
 *.tsbuildinfo
-next-env.d.ts
 
-# Sentry Config File
+# Sentry's bundler plugin (web/) reads its auth token from here
 .env.sentry-build-plugin
-
-# Storybook
-/storybook-static
-*storybook.log

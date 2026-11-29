@@ -63,11 +63,6 @@ spec:
                 secretKeyRef:
                   name: haruspex-prod-secrets
                   key: JWT_SECRET
-            - name: ARGON2_SALT
-              valueFrom:
-                secretKeyRef:
-                  name: haruspex-prod-secrets
-                  key: ARGON2_SALT
             - name: IDP_CLIENT_ID
               valueFrom:
                 secretKeyRef:

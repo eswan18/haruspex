@@ -1,216 +1,643 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for anyone working in this repository: Claude Code, the software
+factory's agent, and the owner. The factory agent is told to read this file
+first. It can read and edit files but cannot run anything, so every command
+below is for a person or for CI.
 
-## Project Overview
+## The project
 
-This is a Next.js forecasting application inspired by Philip Tetlock's Good Judgment Project. Users can predict the likelihood of events happening and compete in tournaments. The app includes user authentication, forecast tracking, competitions, and scoring.
+Haruspex ([haruspex.fyi](https://haruspex.fyi)) is a forecasting-tournament
+site inspired by Philip Tetlock's Good Judgment Project. Readers put a
+probability on **props** (statements about the future) inside
+**competitions** (time-bound tournaments, public or private), and are scored
+by Brier score once a prop resolves. Site admins run users, competitions and
+feature flags; a private competition also has its own member admins.
 
-## Development Commands
+It is two programs shipped as one image and served from one origin:
 
-### Essential Commands
+- **`api/`**, a Go server. It serves the JSON API (`/api/v1/*`), health
+  (`/api/health`), the one-click unsubscribe (`POST /api/unsubscribe`),
+  sign-in (`/oauth/login`, `/oauth/callback`), the MCP server (`/mcp`,
+  `/.well-known/oauth-protected-resource/mcp`), and the built frontend for
+  every other path (`index.html` for any path that is not a file).
+- **`web/`**, a single-page app: Vite, React 19, TypeScript, React Router,
+  TanStack Query, Tailwind 4, Radix primitives, React Hook Form and Zod.
 
-- `ENV=local npm run dev` - Start development server with local environment
-- `ENV=dev npm run dev` - Start development server with dev environment
-- `ENV=staging npm run dev` - Start development server against staging
-- `ENV=prod npm run dev` - Start development server with production environment
-- `npm run build` - Build production application
-- `npm run lint` - Run ESLint
-- `npm run start` - Start production server
+These replaced a Next.js app in November 2026. The old app was the
+specification: its behaviour was ported quirks included, and every deliberate
+departure is numbered in `docs/rewrite/DECISIONS.md`. The HTTP contract
+between the two halves is `docs/rewrite/API.md`.
 
-### Testing
+## Layout
 
-- `npm run test` - Run all unit tests with Vitest
-- `npm run test:containers` - Run tests with real PostgreSQL containers (requires Docker, ~3-5min first run)
-- `npm run test:containers:quick` - Quick container test verification (single test file)
-- `npm run test:watch` - Run tests in watch mode
-- `npm run test:ui` - Run tests with Vitest UI
-- `npm run test:coverage` - Run tests with coverage report
-- `npm run storybook` - Start Storybook development server
-- `npm run build-storybook` - Build Storybook
-- `npm run test:e2e` - Playwright smoke suite against the production build (requires Docker and a prior `npm run build`)
+| Path | What |
+|---|---|
+| `api/` | The Go module (`github.com/eswan18/haruspex/api`); Go as pinned in `api/go.mod` |
+| `web/` | The frontend; its own `package.json` |
+| `db/` | `migrations/` (the schema history), `runner/` (the Node migration runner and its manifest), `scripts/` (build the runner, regenerate manifests and the Go test schema), `testing/` (the test database the scripts and the smoke suite build), `types.ts` (Kysely types for that tooling), `sql_scripts/` (SQL run by hand) |
+| `e2e/` | The Playwright smoke suite, run against the real server |
+| `k8s/` | Kustomize base and the staging and prod overlays, the ArgoCD applications, `manifests.test.ts` |
+| `tests/guard/` | Tests of the factory's rules in `.github/guard/` |
+| `.github/` | CI (`pr-checks.yml`), the factory's workflows and rules, Dependabot |
+| `docs/` | Design documents (see the README) |
+| root | `package.json` (the tools package: migrations, smoke suite, lint and tests of the rules), `Makefile`, `Dockerfile`, `cloudbuild.yaml`, `cloudbuild-preview.yaml`, `playwright.config.ts`, `vitest.config.ts`, `.config/kysely.config.ts` |
 
-**Testing Setup:**
+### Go packages (`api/`)
 
-- Unit tests use Vitest with Node.js environment
-- **Gotcha**: Importing components that transitively import `lib/database.ts` will fail in unit tests (requires `DATABASE_URL`). Extract pure logic (e.g., Zod schemas) into separate files for testability.
-- Testcontainers integration available for database testing with real PostgreSQL instances
-- Test files: `**/*.{test,spec}.{ts,tsx}`
-- Coverage provided by V8 with HTML/JSON/text reports
-- UI components tested in Storybook (excluded from coverage)
-- Existing test files sit beside the code they cover (`lib/`, `lib/db_actions/`, `app/`, `components/`). Container-backed tests live in `tests/integration/` and also beside the code as `*.container.test.ts` (for example `lib/db_actions/*.container.test.ts`); they are skipped unless `TEST_USE_CONTAINERS=true`, which `npm run test:containers` sets
-- **Browser smoke suite (`e2e/`)**: `npm run test:e2e` needs Docker (Testcontainers Postgres) and a prior `npm run build`, which itself needs `DATABASE_URL`, `IDP_BASE_URL` and `IDP_PUBLIC_URL` set to any dummy values, as CI does. Before a first local run, install the browser with `npx playwright install chromium`. It runs the standalone server as production does and signs in through a stub IdP, with no app-side auth bypass. Ports default to 3100/3101; override with `E2E_APP_PORT` / `E2E_IDP_PORT`. Add browser checks here only for flows that cross layers; detailed behaviour stays in the vitest suites. `e2e/routes.e2e.ts` fails when a new `app/**/page.tsx` is not listed there: add the page to its sweep, or name the spec that covers it.
+| Package | Job |
+|---|---|
+| `cmd/haruspex` | `main`: config, Sentry, the database pool, the startup schema check, listen. `routes.go` wires every package (one line each); `server.go` holds the middleware order and the non-page content security policy |
+| `cmd/gentypes` | Writes `web/src/api/types.gen.ts` from the registered Go wire types |
+| `cmd/genmanifest` | Writes `internal/schema/manifest_gen.go` from `db/migrations/` (run by `go generate`) |
+| `internal/config` | Every environment variable, read and validated once at start |
+| `internal/db` | The pool, `WithRLS`, `WithoutUser`, and classification of database errors |
+| `internal/schema` | The startup check: the database's migrations must equal the build's |
+| `internal/auth` | Sessions, token validation, refresh, impersonation, the OAuth routes, the bearer gate, and `/api/v1/me`, `/impersonation`, `/logout`, `/config` |
+| `internal/httpx` | JSON in and out, the error envelope, the cross-site check, request id, logging, panic recovery |
+| `internal/rules` | Pure functions, no I/O: prop status and kinds, forecast validation, scoring, leaderboard, calibration, competition status, prop write access, safe return paths |
+| `internal/store` | SQL, one file per table or view; plain `pgx`, parameterised; sort keys from an allow-list |
+| `internal/ops` | The operations: one method per operation, the caller, `ops.Error`, the wire types. Everything else is a thin caller of it |
+| `internal/api` | HTTP handlers: decode, call one `ops` method, encode |
+| `internal/mcp` | The MCP server and its seven tools, calling `ops` |
+| `internal/notify` | Pub/Sub publishing, the notification registry, preferences, unsubscribe tokens and their two endpoints |
+| `internal/web` | Serves the built frontend and the page's content security policy |
+| `internal/testdb` | Test only: Postgres in Docker, the schema snapshot `schema.sql`, the non-owner role, factories |
+| `internal/deps` | A file behind a build tag that is never set; the only importer of `go-oidc` and `oauth2`, which keeps them in `go.mod` |
 
-### Database Migrations
+Import rules: `rules` imports nothing from this module; `store` imports `db`
+only; `ops` may import `rules`, `store`, `db`, `notify`; `api` and `mcp`
+import `ops`; nothing imports `api`; `notify` must not import `ops` or
+`httpx`. Errors are wrapped with context and never discarded; no panics
+outside `main`; `context.Context` comes first in anything that does I/O;
+logging is `log/slog`, and never logs tokens, cookies, secrets or email bodies.
 
-- `npm exec kysely migrate make <migration-description>` - Create new migration
-- `DATABASE_URL='...' npm exec kysely migrate up` - Run migrations (local databases; staging and prod run them on deploy in the `migrate` initContainer, see the README)
+### Frontend areas (`web/src/`)
 
-## Code Architecture
+| Path | What |
+|---|---|
+| `api/` | The only way to reach the server: `client.ts` (fetch wrapper; throws `ApiError`), `errors.ts`, `dates.ts` (where timestamps become `Date`s), `keys.ts` (every query key), `query-client.ts` (defaults, `resetSession`), `types.gen.ts` (generated), `hooks/` (one file per resource) |
+| `mocks/` | The MSW stand-in server: one handler file per domain, `builders.ts`, `fixtures.ts`, `http.ts` (`apiPath`, `apiError`, `noContent`, `failEndpoint`), `handlers.ts` (`defaultHandlers`), `server.ts` |
+| `routes/` | `route-table.tsx` (every page as data, with its access level: `public`, `signed-in` or `admin`), `router.tsx`, `guard.tsx`, the root layout, loading sheets, error boundaries |
+| `pages/` | One file per route, default export, mirroring the old app's page tree |
+| `components/` | `ui/` (the Radix-based primitives) and the feature components and sheets |
+| `hooks/` | `useServerAction`, `useToast`, `useCurrentUser`, `useFeatureFlag`, `useLogout`, `getBrowserTimezone` |
+| `lib/` | Pure logic carried over from the old app (prop status, kinds, leaderboard, calibration, time formatting, email markdown, announcement checks, the notification registry), Sentry, stale-bundle recovery, and `navigation.ts` (a stand-in for the old `next/navigation`) |
+| `test/` | `setup.ts` (fails a test on any request no handler answers), `render.tsx` (`renderApp`, `renderWithProviders`) |
+| `globals.css`, `fonts.css`, `main.tsx`, `app.tsx` | Styles, fonts, entry point, providers |
 
-### Database Layer
+## Commands
 
-- **Database**: PostgreSQL with Kysely query builder
-- **Connection**: `/lib/database.ts` exports `db` instance
-- **Types**: `/types/db_types.ts` contains all database types and table definitions
-- **Tables**: users, forecasts, props, competitions, categories, resolutions, feature_flags, competition_members (roles: `admin`/`forecaster`), notification_preferences, user_active_days (one row per user per UTC day signed in, written by `lib/active-days.ts` and read by the admin Stats page), plus the choice-prop tables prop_options, forecast_options, resolution_options
-- **Prop kinds**: `props.kind` is `binary` (one yes/no probability, the header row's `forecast`/`resolution`), `one_of`, or `any_of`; the choice kinds leave the header value null and carry a probability/outcome per option in the `*_options` child tables
-- **Voided props**: a prop of any kind can be settled as a void (`resolutions.voided`): no `resolution`, no option outcomes, scored for nobody (`v_forecasts.score` is null). `resolution_id IS NOT NULL` still means "settled"; `resolution_voided` (on `v_props`/`v_forecasts`) and the `"voided"` `PropStatus` tell a void apart. A CHECK, the kind trigger and a deferred constraint trigger keep a value and outcome rows off a void
-- **Views**: Prefixed with `v_` (e.g., `v_forecasts`, `v_props`, `v_prop_options`) for complex queries with joins
+### Go server (from `api/`)
 
-### Server Actions Pattern
+```bash
+gofmt -l .                     # must print nothing; CI fails otherwise
+go vet ./...
+go test ./...                  # CI runs go test -count=1 ./...
+go run ./cmd/haruspex          # the server; needs the environment below
+go generate ./internal/schema  # after adding a migration
+```
 
-This codebase follows a structured server action pattern that returns results instead of throwing errors. **See `/docs/server-actions-best-practices.md` for complete documentation and examples.**
+Database tests start `postgres:16-alpine` in Docker through Testcontainers,
+load `internal/testdb/schema.sql` and run as the non-owner role, so
+row-level security is really in force. Without Docker they skip with a
+message.
 
-- Server actions return `ServerActionResult<T>` — either `success(data)` or `error(message, code)`
-- Use `withRLS(userId, async (trx) => ...)` from `/lib/db-helpers.ts` for queries needing Row Level Security
-- Client components consume server actions via the `useServerAction` hook from `/hooks/use-server-action.ts`
+### Frontend (from `web/`)
 
-### Authentication & Authorization
+```bash
+npm ci
+npm run dev          # Vite dev server; proxies the API to :3000
+npm run typecheck
+npm run lint
+npm test             # Vitest + Testing Library, against the MSW mocks
+npm run test:watch
+npm run build        # typecheck, then vite build into web/dist
+npm run types:check  # same as make types-check; needs Go
+```
 
-- Auth is delegated to the **identity** IdP (OAuth 2.0 / OIDC); this app does not store or hash passwords
-- JWTs are verified with `jose`; `JWT_SECRET` signs the app's own impersonation tokens (`/lib/auth/impersonation.ts`)
-- **Session tokens must carry this app's audience.** identity signs every app's tokens with one key, so `validateIDPToken` requires `aud` to contain `IDP_AUDIENCE` (`ethanswan:haruspex`, the haruspex client's default resource in identity); otherwise any other app's token would work as a haruspex session cookie. Change that client's default resource and you must change this env var with it, or everyone is signed out.
-- User sessions managed via `/lib/auth/` modules (impersonation, logout, token refresh)
-- RLS (Row Level Security) enabled on key tables
+### Generated types (from the repository root)
 
-### App Structure (Next.js App Router)
+```bash
+make types         # regenerate web/src/api/types.gen.ts
+make types-check   # fail with a diff when it is stale (CI)
+```
 
-- **App Pages**: `/app/` directory with route-based structure
-- **Components**: `/components/` with ui/ subfolder for shadcn/ui components
-- **Layouts**: Nested layouts for admin, competitions, standalone views
-- **Server Components**: Most pages are server components fetching data directly
+### Tools package (from the repository root)
 
-### Key Features
+```bash
+npm ci
+npm run lint            # ESLint over db/, e2e/, k8s/, tests/guard/, .github/guard/ (not web/, api/)
+npm run typecheck
+npm run test:guard      # Vitest: tests/guard, k8s/manifests.test.ts, db/**/*.test.ts; no Docker
+npm run build:migrate   # writes dist/migrate/index.js; fails if db/runner/manifest.ts is stale
+npm run test:e2e        # the smoke suite
+```
 
-- **Competitions**: Time-bound forecasting tournaments
-- **Props**: Prediction statements that users forecast on
-- **Forecasts**: User predictions with probability scores
-- **Scoring**: Brier score calculation for forecast accuracy
-- **Admin Panel**: User management, competition creation, feature flags
-- **Personal Props**: props a reader writes for themselves — no competition, no
-  scoring, no audience. At `/props` and `/props/new`, both gated on the
-  `personal-props` feature flag, which also decides whether the navbar shows
-  the way in. A personal prop's deadline lives on the prop itself, so
-  `getPropStatusFromProp` falls back to it when there is no competition.
-- **Email notifications**: haruspex sends no mail itself. It publishes an event
-  per recipient to Pub/Sub and the **comms** service renders and sends it, so
-  the fleet has one sender and one from address. The event types live in
-  `lib/notifications/types.ts`, which is also the registry of what a reader may
-  turn off and what they get by default. A reader's row in
-  `notification_preferences` exists only where they have actually chosen;
-  everyone else follows the default, so **changing a default moves the
-  undecided** — `types.test.ts` is the tripwire, and says what to do about it.
-  Filtering happens in haruspex at the point of publishing, via
-  `notificationEnabled()`; comms knows nothing about preferences. The two
-  admin-written emails (announcement, one-to-one) are markdown, previewed here
-  by `lib/email-markdown.ts` and rendered by comms with the same parser and
-  options; keep the two in step. No greeting is merged in — the admin writes it. Each
-  recipient also gets an HMAC-signed unsubscribe link (no expiry, no session,
-  one reader and one type — `lib/notifications/unsubscribe-token.ts`). It comes
-  in two forms, and the difference matters: `/unsubscribe` only **asks**, and
-  is what the footer prints, because scanners and prefetchers follow links in
+### Smoke suite
+
+```bash
+npx playwright install chromium                            # once
+npm run test:e2e                                           # from the repository root
+E2E_APP_PORT=3200 E2E_IDP_PORT=3201 npx playwright test    # if 3100/3101 are busy
+npx playwright test e2e/mock-truth.e2e.ts                  # one spec (global setup still runs)
+```
+
+It needs Docker, Go and `web/node_modules`. Global setup builds the frontend
+and the Go binary, starts Postgres (built by `db/testing/`), a stub identity
+provider (`e2e/support/idp-stub.ts`) and the server, seeds data
+(`e2e/support/seed.ts`), and signs each session user in through the real
+OAuth flow; there is no app-side auth bypass. `E2E_WEB_BUILD`
+(`auto`/`always`/`never`) and `E2E_SERVER_BINARY` skip or force the builds.
+`MOCK_TRUTH_NOTES=1` prints the mock-truth notes. The fixture
+(`e2e/support/fixtures.ts`) fails a test on any page error, any 5xx, any
+request to another host, and any `/api/v1` 4xx the spec did not declare with
+`apiErrors.allow`. Add browser checks only for flows that cross layers; detail
+belongs in the Go and Vitest suites. `e2e/routes.e2e.ts` reads
+`web/src/routes/route-table.tsx` and fails when a route is not in its `SWEEP`,
+`COVERED` or `SKIPPED` lists.
+
+### Running it locally
+
+1. **Postgres.** `local-pg-container.yaml` copies prod into a local Postgres
+   17 on port 2345 (database `forecasting`, owner `admin` / `admin_pw`) and
+   creates `app_user` (password `app_user_pw`). It needs
+   `ADMIN_DATABASE_URL`, a connection string that can `pg_dump` prod, in
+   `.env.prod`:
+
+   ```bash
+   docker compose --env-file .env.prod -f local-pg-container.yaml up
+   ```
+
+2. **Migrate it** if `db/migrations/` has anything prod has not run yet (as
+   the owner; `npm ci` at the root first):
+
+   ```bash
+   DATABASE_URL='postgresql://admin:admin_pw@localhost:2345/forecasting' npm exec kysely migrate up
+   ```
+
+3. **The server**, connected as `app_user`. There is no `.env` loading:
+   export the variables.
+
+   ```bash
+   cd api
+   export DATABASE_URL='postgresql://app_user:app_user_pw@localhost:2345/forecasting'
+   export IDP_BASE_URL='...' IDP_PUBLIC_URL='...' IDP_AUDIENCE='ethanswan:haruspex'
+   go run ./cmd/haruspex
+   ```
+
+4. **The frontend**, in a second terminal: `cd web && npm run dev`, then open
+   the URL Vite prints. Vite serves the page and proxies `/api`, `/oauth`,
+   `/mcp` and `/.well-known` to `http://localhost:3000`
+   (`HARUSPEX_API_TARGET` points it elsewhere), so the browser sees one
+   origin. To use one process instead, `npm run build` in `web/` and start
+   the server with `WEB_DIST=../web/dist`, then open `http://localhost:3000`.
+
+Signing in also needs `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` and
+`APP_BASE_URL` (the origin the browser uses: Vite's when going through it),
+and identity must have `${APP_BASE_URL}/oauth/callback` registered for that
+client. A connection string containing `localhost` gets `sslmode=disable`;
+any other gets TLS unless it names an `sslmode`.
+
+**Environment variables** (`api/internal/config/config.go` is the full list):
+
+| Variable | Notes |
+|---|---|
+| `DATABASE_URL` | Required. The `app_user` connection; never the owner's |
+| `IDP_BASE_URL` | Required. identity for server-to-server calls (token, refresh, userinfo, keys) |
+| `IDP_PUBLIC_URL` | Required. identity as browsers see it; also the expected token issuer |
+| `IDP_AUDIENCE` | Required. The audience session tokens must carry (`ethanswan:haruspex`) |
+| `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | Sign-in fails without them; the server still starts |
+| `APP_BASE_URL` | This app's public origin: OAuth redirect, mail links, the cross-site check |
+| `JWT_SECRET` | Keys impersonation cookies and unsubscribe links |
+| `MCP_RESOURCE_URL` | The audience of bearer tokens; without it `/mcp` and bearer requests answer 503 |
+| `PUBSUB_TOPIC`, `GCP_PROJECT_ID` | Needed at the first publish, not at start |
+| `CSP_IMG_SRC`, `CSP_CONNECT_SRC` | Outside origins for the page's policy; see "Content security policy" |
+| `ENV` | Default `local`; names the environment for the banner (`/api/v1/config`) |
+| `NODE_ENV` | `production` turns on `Secure` cookies; `development` logs every level |
+| `SENTRY_DSN`, `SENTRY_ENABLED`, `SENTRY_TRACES_SAMPLE_RATE` | Server Sentry; empty DSN or `SENTRY_ENABLED=false` turns it off |
+| `LOG_LEVEL`, `PORT`, `HOST`, `WEB_DIST` | Defaults `info`, `3000`, every interface, `./web/dist` |
+
+A missing required variable, or a bad `PORT` or CSP origin, stops the server
+at start with every problem listed at once.
+
+## Database
+
+PostgreSQL. The application connects as `app_user`; only migrations connect
+as the owner.
+
+- **Tables**: users, forecasts, props, competitions, categories, resolutions,
+  feature_flags, competition_members (roles: `admin`/`forecaster`),
+  notification_preferences, suggested_props, user_active_days (one row per
+  user per UTC day signed in, written by `internal/auth` for the real user of
+  each cookie request and read by the admin Stats page), plus the choice-prop
+  tables prop_options, forecast_options, resolution_options. kysely records
+  applied migrations in `kysely_migration`.
+- **Prop kinds**: `props.kind` is `binary` (one yes/no probability, the
+  header row's `forecast`/`resolution`), `one_of`, or `any_of`; the choice
+  kinds leave the header value null and carry a probability or outcome per
+  option in the `*_options` child tables.
+- **Voided props**: a prop of any kind can be settled as a void
+  (`resolutions.voided`): no `resolution`, no option outcomes, scored for
+  nobody (`v_forecasts.score` is null). `resolution_id IS NOT NULL` still
+  means "settled"; `resolution_voided` (on `v_props`/`v_forecasts`) and the
+  `voided` prop status tell a void apart. A CHECK, the kind trigger and a
+  deferred constraint trigger keep a value and outcome rows off a void.
+- **Views**: prefixed `v_` (`v_forecasts`, `v_props`, `v_prop_options`,
+  `v_competition_members`, `v_users`, `v_feature_flags`,
+  `v_suggested_props`) for the joined reads. `v_forecasts` computes the
+  score.
+- **Personal props** belong to one reader: no competition, no scoring, no
+  audience. They are gated on the `personal-props` feature flag (the `/props`
+  pages and creation). A personal prop's deadline lives on the prop, so prop
+  status falls back to it when there is no competition.
+
+### Row-level security and `db.WithRLS`
+
+Authorization lives in the database. Twelve tables have policies that read
+the transaction-local setting `app.current_user_id`. `Pool.WithRLS(ctx,
+actor, fn)` opens a transaction whose first statement is `SELECT
+set_config('app.current_user_id', $1, true)` and runs `fn` inside it
+(`db.User(id)`, or `db.Nobody` for an anonymous caller). Traps, all silent:
+
+- It works only for a non-owner role. Nothing is `FORCE ROW LEVEL
+  SECURITY`, so the owner bypasses every policy. Tests must use `testdb`'s
+  `App` pool, never `Owner`, except to seed and assert.
+- A query on the bare pool is **anonymous**, not an error: it sees what a
+  signed-out visitor sees. Use the bare pool only for tables with no
+  policies (users, categories, feature_flags, kysely_migration).
+- A policy that hides a row from UPDATE or DELETE makes the statement affect
+  zero rows; only a `WITH CHECK` failure raises. Two constraints are
+  deferred, so `WithRLS` can fail at commit after `fn` returned nil.
+
+### The startup schema check
+
+The server refuses to start when the database's `kysely_migration` names are
+not exactly the build's list, `api/internal/schema/manifest_gen.go`, in
+either direction: behind (a migration not yet run) or ahead (an old image on
+a newer schema). It prints what differs and exits 1, which keeps a pod out of
+rotation. It never applies migrations, and it fails closed everywhere,
+including locally. The Node runner (`db/runner/`) checks the same thing after
+migrating, against its own copy of the list, `db/runner/manifest.ts`.
+
+### Adding a migration
+
+Migrations are TypeScript files run by kysely (`docs/rewrite/DECISIONS.md`,
+6). From the repository root:
+
+```bash
+npm exec kysely migrate make <description-with-dashes>   # new file in db/migrations/
+node db/scripts/generate-migration-manifest.ts           # db/runner/manifest.ts
+(cd api && go generate ./internal/schema)                # api/internal/schema/manifest_gen.go
+node db/scripts/dump-test-schema.ts                      # api/internal/testdb/schema.sql (needs Docker)
+```
+
+Commit all four. Each output has a check that fails when it is stale:
+`db/runner/manifest.test.ts` and `npm run build:migrate` for the Node
+manifest; `TestManifestIsCurrent` (`internal/schema`) and the Docker build
+for the Go one; `TestCheckPassesAgainstTheSnapshotAsAppUser` for
+`schema.sql`. If a test helper or the smoke seed needs a new column, update
+`db/types.ts` too. Staging and prod run migrations on deploy (see the
+README); never migrate them by hand. Locally: `DATABASE_URL='<owner URL>' npm
+exec kysely migrate up`. A migration makes rolling back to an older image
+impossible without a down-migration, and kysely runs the batch in one
+transaction, so `CREATE INDEX CONCURRENTLY` cannot go in one.
+
+## Operations (`api/internal/ops`)
+
+Every server operation is one method on `ops.Service`, and HTTP handlers and
+MCP tools are thin callers of it. `docs/rewrite/notes/operations.md` ("The
+pattern") is the full guide; the essentials:
+
+```go
+func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, competitionID int64, in MemberAdd) (*CompetitionMember, error)
+```
+
+- **The caller.** `*ops.Caller` holds the user, the real user when
+  impersonating, the view, whether it came by bearer token, and its scopes.
+  Nil or zero is anonymous; every method on it is nil-safe (`Anonymous`,
+  `UserID`, `IsAdmin`, `Impersonated`, `RealUser`, `EffectiveView`,
+  `HasScope`).
+- **Errors.** Every refusal is an `*ops.Error{Code, Message, Fields}` made
+  with `Unauthorized`, `NotFound`, `Validation`, `ValidationFields`,
+  `Database` or `Unknown`. Codes and statuses: `VALIDATION_ERROR` 400,
+  `NOT_FOUND` 404, `UNAUTHORIZED` 401 with no caller and 403 with one,
+  `DATABASE_ERROR` and `UNKNOWN_ERROR` 500. On the wire:
+  `{"error":{"code","message","fields"}}`; success is the bare result, or 204
+  where the operation returns nothing. Messages are shown to users verbatim
+  and were copied from the old app: never invent or reword one, and never
+  pass a driver error's text on.
+- **Transactions.** One `s.withRLS(ctx, caller, fn)` per operation. A
+  refusal returned from `fn` rolls back. Anything else goes through
+  `s.failure(ctx, operation, "Failed to ...", err)`, which logs it and returns
+  `Database(message)`. Side effects such as notifications run after the
+  commit through `s.after(ctx, name, fn)`.
+- **The views.** A session caller (and an anonymous one) has the `rls` view:
+  row-level security alone decides. **Every bearer caller, MCP or API, has the
+  `member` view**, even a site admin: only public competitions, private ones
+  its user is a member of, and its own personal props, on every read and
+  before every write; what the view hides answers exactly as a missing id
+  does. `ops/views.go` is the one place the view is read. A new operation
+  that takes a competition or prop id (in its path or body) must pass
+  `visibility(caller)` to its store read, or call `competitionInView` or
+  `propInView` first.
+- **Where rules go.** A rule anyone can reach goes in `ops`, or in `rules` if
+  it is pure, never in a handler, an MCP tool or the frontend, so the site,
+  the API and agents cannot disagree. `CreateProp` is the model: it checks the
+  `personal-props` flag and `rules.CanCreateProps` for every caller.
+- **Types.** Wire types live in `ops/types_<domain>.go`, named as in API.md,
+  registered with `registerTypes("<API.md section> ...", ...)`. JSON names
+  are snake_case. In requests, `omitempty` means "may be absent" and its
+  absence means required; `ops.Optional[T]` only where absent and null
+  differ. Responses carry every member (nullable means pointer).
+  Timestamps are `time.Time` in UTC and must be named so the client revives
+  them: ending `_at` or `_date`, or `as_of` or `start`.
+- **Handlers.** `api/<domain>.go`: `route(mux, "METHOD", "/path", h.fn)`,
+  `pathID`, `decodeBody`, one `ops` call. `route` re-checks a bearer token's
+  scope.
+- **Tests.** `ops` tests run on `opstest.New(t)` against real Postgres as
+  `app_user`. Each operation has a row in a caller-matrix test
+  (`matrix_test.go` and its siblings) with the exact `CODE: message` per kind
+  of caller. Old tests were ported under their old names; one named
+  "SURPRISE" pins a known quirk on purpose. Change such a test only
+  deliberately, together with the behaviour it guards.
+
+## Authentication
+
+- Sign-in is delegated to the **identity** IdP (OAuth 2.0 / OIDC with PKCE);
+  this app stores no passwords. `GET /oauth/login?returnUrl=<path>` sends the
+  browser to identity; `GET /oauth/callback` exchanges the code, creates or
+  syncs the user and sets the cookies. The redirect URI is `APP_BASE_URL +
+  "/oauth/callback"`.
+- **Cookies**: `token` (identity's access token), `refresh_token`,
+  `impersonate`, and short-lived `oauth_*` cookies during sign-in. All are
+  HttpOnly, SameSite=Lax, Path=/, and Secure when `NODE_ENV=production`.
+  There is no server-side session store, so any replica serves any request.
+- **Every `/api/v1` request validates the token**: ES256, issuer
+  `IDP_PUBLIC_URL`, an expiry and a subject, and an `aud` containing
+  `IDP_AUDIENCE`. identity signs every app's tokens with one key, so without
+  the audience check any other app's token would work as a haruspex session.
+  Change the haruspex client's default resource in identity and you must
+  change `IDP_AUDIENCE` with it, or everyone is signed out.
+- A bad, expired or unknown session is **anonymous**, never an error. The
+  server never redirects to the login page: it answers 401 and the frontend
+  redirects. Near expiry the middleware refreshes the token; concurrent
+  refreshes in one process are collapsed and the result kept for 10 seconds,
+  because identity's refresh tokens are single-use and spending one twice
+  revokes the sign-in.
+- **Impersonation**: a site admin starts it with `POST /api/v1/impersonation`
+  and stops it with `DELETE`. The `impersonate` cookie is HMAC-signed with
+  `JWT_SECRET` and lasts an hour. While it is valid the admin *is* the target
+  for every endpoint (the caller, `is_admin = false`, the row-level-security
+  identity); only `/api/v1/me`'s `impersonating` flag and the two
+  impersonation endpoints look at the real user.
+- **Bearer tokens**: `/api/v1` also accepts `Authorization: Bearer`,
+  validated exactly as `/mcp` validates one (audience `MCP_RESOURCE_URL`,
+  scopes `haruspex:read` for GET and `haruspex:write` for anything else; the
+  user must exist and be active). Cookies are then ignored, the request gets
+  the member view, and it cannot impersonate or sign out.
+- **Cross-site rule**: every non-GET `/api/v1` request must send
+  `Content-Type: application/json` (even with no body) and, unless it carries
+  `Authorization`, a same-origin `Origin` or `Sec-Fetch-Site`; otherwise 403
+  "Cross-site request refused".
+- Sign-out (`POST /api/v1/logout`) clears only the `token` cookie. That and
+  the other weaknesses kept on purpose are listed in DECISIONS.md, 36.
+
+## MCP
+
+`/mcp` is an MCP server (streamable HTTP, stateless) so an agent such as
+claude.ai or Claude Code can read and write props as the signed-in reader.
+The code is `api/internal/mcp`; its tools call `ops` through the
+`mcp.Operations` interface and contain no rules of their own.
+
+- **Seven tools**: `list_competitions`, `list_categories`, `list_props`,
+  `get_prop`, `create_prop`, `resolve_prop`, and, for site admins only,
+  `list_suggested_props` (registered per request only when the caller is a
+  site admin; the operation refuses non-admins as well; it uses
+  `haruspex:read`).
+- **Two scopes**, issued by identity: `haruspex:read` and `haruspex:write`.
+  Every tool checks its own scope where it runs, read tools included.
+- **Tools see the member view**, site admins included. An agent acting for an
+  admin should not surface what the admin merely could see.
+- **The gate** (`auth.Service.AuthenticateBearer`, shared with `/api/v1`)
+  fails closed: 401 (no or bad token), 403 (no haruspex scope, unknown or
+  deactivated user), 503 (`MCP_RESOURCE_URL` or `IDP_PUBLIC_URL` unset, or
+  identity's keys unreachable). A user must have signed in to the site once
+  before their token works.
+- What an agent sees (tool names, schemas, messages, outputs) matches the old
+  server byte for byte where the Go SDK allows; `testdata/tools.golden.json`
+  and `testdata/zod_vectors.jsonl` pin it. Input is bounded: 1,000 items per
+  list argument, 50 calls per request.
+- **New agent-reachable rules go in `ops`**, never in a tool, so the site and
+  the agent cannot disagree. The factory agent may not edit this package.
+
+## Notifications
+
+haruspex sends no mail itself. It publishes one event per recipient to
+Pub/Sub (`PUBSUB_TOPIC`) and the **comms** service renders and sends it, so
+the fleet has one sender and one from address. The code is
+`api/internal/notify`.
+
+- **The registry** is `notify/types.go`: the four event types
+  (`competition.member_added`, `competition.prop_added`,
+  `admin.announcement`, `admin.manual_email`), which a reader may turn off,
+  and the default for each. The strings are an interface with comms and never
+  change. The frontend keeps its own copy for the labels it shows,
+  `web/src/lib/notifications/types.ts`; change both.
+- A reader's row in `notification_preferences` exists only where they have
+  actually chosen; everyone else follows the default, so **changing a default
+  moves the undecided**. `TestRegistryPinsEachDefault`
+  (`notify/types_test.go`) and `web/src/lib/notifications/types.test.ts` are
+  the tripwires and say what to do first.
+- Filtering happens in haruspex at the point of publishing
+  (`notify.Preferences`); comms knows nothing about preferences. The two
+  competition notices are sent after the operation commits, and a failure is
+  only logged, never the operation's. The announcement and the one-to-one
+  email are themselves the operation, so they report a failure to publish.
+- The two admin-written emails (announcement, one-to-one) are markdown,
+  previewed in the browser by `web/src/lib/email-markdown.ts` (`marked`) and
+  rendered by comms with the same parser and options; keep the two in step.
+  No greeting is merged in: the admin writes it.
+- Each recipient gets an HMAC-signed unsubscribe link (keyed by `JWT_SECRET`;
+  no expiry, no session, one reader and one type; `notify/unsubscribe.go`).
+  Links in mail already sent keep working. It comes in two forms, and the
+  difference matters: the `/unsubscribe` page only **asks** (it checks the
+  token with `GET /api/v1/unsubscribe-preview`, which writes nothing), and is
+  what the footer prints, because scanners and prefetchers follow links in
   mail; `POST /api/unsubscribe` **acts**, and is what a mail client's own
   one-click button uses (RFC 8058).
 
-### MCP
+## Keeping the frontend and the server in step
 
-`/mcp` is an MCP server (streamable HTTP) so an agent such as claude.ai or
-Claude Code can read and write props as the signed-in reader. The rules live
-in `lib/core/` (competitions, props, categories, feature flags); the web's
-server actions and the MCP tools in `lib/mcp/tools.ts` are both thin callers of
-it. The protocol layer is `lib/mcp/` (`auth.ts` is the token gate, `server.ts`
-registers the tools) and the routes are `app/mcp/route.ts` and
-`app/.well-known/oauth-protected-resource/mcp/route.ts`.
+Three checks, all run on every pull request, hold the two halves to one
+contract. They are why the frontend can be changed with confidence.
 
-- **Two scopes**, issued by identity: `haruspex:read` and `haruspex:write`.
-  Write tools refuse a read-only token even if the gate let it in.
-- **Tools see the "member" view** (`lib/core/views.ts`), even for site admins:
-  personal props only the caller's own, private competitions only where they
-  are a member. Admin pages keep the "rls" view. An agent acting for an admin
-  should not surface what the admin merely *could* see.
-- **Admin-only tools** (`list_suggested_props`) are registered only when the
-  caller is a site admin, so other agents never see them; the core function
-  refuses non-admins as well. They use `haruspex:read`, not a separate scope.
-- **Never put `use server` in `lib/core`.** It would turn every export into a
-  public endpoint callable from the browser. Server actions wrap core
-  functions; they are not the core.
-- **New agent-reachable rules go in the core**, not in a tool or an action, so
-  the web and the agent cannot disagree. `createProp` is the model: it checks
-  the `personal-props` flag and `canCreateProps` for both callers.
-- The gate fails closed: 401 (no or bad token), 403 (no `haruspex` scope,
-  unknown or deactivated user), 503 (`MCP_RESOURCE_URL`/`IDP_PUBLIC_URL`
-  unset, or identity's keys unreachable). A user must have signed in to the
-  site once before their token works.
+1. **Generated types.** `web/src/api/types.gen.ts` is generated from the Go
+   wire types by `api/cmd/gentypes`. Never edit it by hand (the factory
+   agent, which cannot run the generator, is the one exception). `make types`
+   regenerates it; `make types-check` in CI, and `TestCommittedFileIsCurrent`
+   in `cmd/gentypes`, fail with a diff when it is stale. The generator copies
+   Go doc comments into the TypeScript and refuses a timestamp member the
+   client would not revive.
+2. **Mock truth.** The MSW handlers in `web/src/mocks/`, which every frontend
+   test runs against, may not say anything the real server does not.
+   `e2e/mock-truth.e2e.ts` (part of the smoke suite) sends the same requests
+   to the real server and to every mock handler and compares status, JSON
+   shape, nullability (allowed only where `types.gen.ts` says `| null`) and,
+   for refusals, the exact error code and message. Every real route must have
+   a mock handler and a case in its `CASES`. Never bend a mock to a server
+   bug, or the server to a mock.
+3. **The route list.** `api/internal/api/testdata/routes.json` lists every
+   `/api/v1` route the Go code registers. `TestRouteListIsCurrent` fails when
+   they differ; regenerate it with
 
-### Local Development Setup
+   ```bash
+   cd api && UPDATE_ROUTE_LIST=1 go test ./internal/api -run TestRouteListIsCurrent
+   ```
 
-1. Spin up local PostgreSQL: `docker compose --env-file .env.prod -f local-pg-container.yaml up`
-2. Set `DATABASE_URL='postgresql://ethan:ethan@localhost:2345/forecasting'` in `.env.local`
-3. Add required env var: `JWT_SECRET`
-4. Run `ENV=local npm run dev`
+   The mock-truth check then fails until the new route has a mock handler and
+   a case.
 
-### Environment Management
+Also in this family: `api/internal/api/wire_shapes_test.go` drives the real
+handlers and checks each response has exactly the generated members, and
+fails if a registered response type is never seen.
 
-The app supports multiple environments with automatic configuration loading:
+**Changing what an endpoint sends or accepts**, in one pull request:
 
-- **Local**: `ENV=local npm run dev` - Uses `.env.local` (blue banner)
-- **Development**: `ENV=dev npm run dev` - Uses `.env.dev` (yellow banner)
-- **Staging**: `ENV=staging npm run dev` - Uses `.env.staging` (yellow banner)
-- **Production**: `ENV=prod npm run dev` - Uses `.env.prod` (no banner)
+1. Change the Go type in `api/internal/ops/types_<domain>.go` (and the
+   operation and store code behind it).
+2. Run `make types` and commit `web/src/api/types.gen.ts`.
+3. Update the mock handlers and builders in `web/src/mocks/` to answer
+   exactly as the server now does: status, members, nullability, wording. A
+   new `apiError(...)` refusal in a mock needs a case in `CASES` in
+   `e2e/mock-truth.e2e.ts` that produces it.
+4. Update the frontend: the hook in `web/src/api/hooks/`, its query keys and
+   `...Invalidates` list, and the components.
+5. A new or removed route: regenerate `routes.json`, add the mock handler and
+   a `CASES` entry (with seed rows in `seedMockTruth` in
+   `e2e/support/seed.ts` if it writes), and give a new response type a case
+   in `wire_shapes_test.go`.
+6. Update `docs/rewrite/API.md`, the contract.
 
-The env files are all gitignored, so a fresh checkout has none of them; which
-ones you have locally is up to you. `lib/environment.ts` maps the name to the
-file and is the one place to add another.
+## Content security policy
 
-Environment variables are loaded at startup via `instrumentation.ts` and the appropriate `.env` file is automatically selected. A colored banner at the top of the page indicates which environment is currently running.
+Every response carries one. Anything that is not a page (API, MCP, health,
+errors) gets `default-src 'none'`. The frontend's pages
+(`api/internal/web/web.go`, `WithPolicy`) get: scripts only from this site;
+styles from this site and inline (every sheet injects its own); images from
+this site, `data:`, `blob:` and the origins in `CSP_IMG_SRC`; requests only
+to this site and the origins in `CSP_CONNECT_SRC`; forms may end at this site
+or identity (from `IDP_PUBLIC_URL`); no frames, no objects, and the page may
+not be framed.
 
-### UI Framework
+- `CSP_IMG_SRC` and `CSP_CONNECT_SRC` are space-separated origins
+  (`https://host[:port]`), set per environment in
+  `k8s/haruspex-{staging,prod}/configmap-env.yaml`. `CSP_IMG_SRC` must equal
+  identity's `STORAGE_PUBLIC_URL` for that environment, or avatars stop
+  loading; `CSP_CONNECT_SRC` is Sentry's ingest origin. Unset, as locally,
+  the page reaches only this site.
+- So frontend code cannot load a script from elsewhere, run an inline
+  script, or call another host. Reaching a new outside origin is a change to
+  both configmaps, made by a person.
+- This is the wall behind letting frontend changes merge unread
+  (DECISIONS.md, 63). It does not stop a page navigating elsewhere, or an
+  unread change acting as the reader through the API.
 
-- **Styling**: Tailwind CSS with custom design system
-- **Components**: shadcn/ui component library in `/components/ui/`
-- **Theming**: Dark/light mode support via next-themes
-- **Forms**: React Hook Form with Zod validation
-- **Charts**: Recharts for score visualization
+## Frontend conventions
 
-### Dates & Timezones
+### Data layer
 
-All dates render in the **browser's** timezone. `getBrowserTimezone()` (`hooks/getBrowserTimezone.ts`) reads `Intl.DateTimeFormat().resolvedOptions().timeZone`; `lib/time-utils.ts` (`formatDate` / `formatDateTime`) does the formatting and defaults to `UTC` when no timezone is passed. Prefer the `LocalDate` component (`components/local-date.tsx`) over calling the formatters directly.
+- **One typed client.** All server state goes through `web/src/api/`.
+  `client.ts` is the only `fetch`; paths are relative to `/api/v1`; success
+  is the bare result; every failure is thrown as an `ApiError` with the
+  envelope's message verbatim.
+- **Types** come from `types.gen.ts`, never written by hand anywhere else.
+- **One hook per endpoint**, in `api/hooks/<resource>.ts`. Queries use
+  TanStack Query with keys from `api/keys.ts` (`[resource, ...ids,
+  filters?]`, with an `all` prefix per resource), take their parameters then
+  `{ enabled }`, and hold back while an id is `undefined`. A mutation is a
+  plain function of one argument plus an exported `<name>Invalidates` list of
+  keys; a component passes both to `useServerAction(fn, { invalidates })`,
+  which keeps the old hook's result shape and toasts.
+- **Access.** The API is the authority. A 401 on a read sends the reader to
+  `/login?redirect=...`; a 401 on a write shows "You've been signed out. Sign
+  in again to send this." and keeps the form's input; a 403 or 404 shows the
+  refusal sheets (`ApiErrorPage`). Sign-out and impersonation go through
+  `resetSession` in `api/query-client.ts`.
+- **Mocks and tests.** Each `web/src/mocks/<domain>.ts` exports `*Handlers()`
+  factories callable with no arguments, built with `apiPath` and `apiError`,
+  and collected in `defaultHandlers`. Test a page through the whole app with
+  `renderApp(path, { handlers })`; a request no handler answers fails the
+  test. Hook tests use `api/hooks/test-utils.tsx`; a test that needs a
+  refusal builds it with `failEndpoint`.
+- **Pages** are rows in `routes/route-table.tsx` plus a file under `pages/`.
+  A new route also needs an entry in `e2e/routes.e2e.ts`.
 
-- **`LocalDate` needs `suppressHydrationWarning`** — the server renders UTC and the client re-renders in local time, so the markup legitimately differs on first paint. Don't "fix" the mismatch by removing it.
-- **There is deliberately no per-user timezone preference.** A DB-backed version (a `timezone` column on `users`, a settings UI, a timezone-constants file) was designed and rejected in favor of browser detection, which shipped in #109. Don't re-propose it — there is no `timezone` column, no migration, and no `useUserTimezone` hook.
+### Dates and timezones
 
-### Design Language
+All dates render in the **browser's** timezone. `getBrowserTimezone()`
+(`web/src/hooks/getBrowserTimezone.ts`) reads
+`Intl.DateTimeFormat().resolvedOptions().timeZone`; `web/src/lib/time-utils.ts`
+(`formatDate` / `formatDateTime`) does the formatting and defaults to `UTC`
+when no timezone is passed. Prefer the `LocalDate` component
+(`web/src/components/local-date.tsx`) over calling the formatters directly.
 
-The app is set in a **risograph print language**: paper and ink rather than cards
-and shadows, hairline rules, square corners, uppercase-mono "kicker" labels, and
-figures in tabular mono. Every route has been converted; treat what is there as
-the reference and extend it rather than starting a new vocabulary.
+- **Timestamps arrive as strings and become `Date`s in one place**: `request()`
+  in `api/client.ts` calls `reviveDates` (`api/dates.ts`) on every response,
+  by member name (ending `_at` or `_date`, or `as_of` or `start`; others go
+  in `EXTRA_DATE_KEYS`). Components receive real `Date`s. Never parse a date
+  above the client.
+- The date pickers on the competition and prop forms show and take UTC.
+- `LocalDate` still carries `suppressHydrationWarning` from the Next app,
+  where the server rendered UTC before the browser re-rendered. Nothing
+  renders on a server now, so it is inert.
+- **There is deliberately no per-user timezone preference.** A DB-backed
+  version (a `timezone` column on `users`, a settings UI, a
+  timezone-constants file) was designed and rejected in favour of browser
+  detection, which shipped in #109. Do not re-propose it: there is no
+  `timezone` column, no migration, and no `useUserTimezone` hook.
+
+### Design language
+
+The app is set in a **risograph print language**: paper and ink rather than
+cards and shadows, hairline rules, square corners, uppercase-mono "kicker"
+labels, and figures in tabular mono. Every route has been converted; treat
+what is there as the reference and extend it rather than starting a new
+vocabulary.
 
 **Foundations**
 
 - **Fonts**: Archivo (`--font-archivo`) for text, Roboto Mono
-  (`--font-roboto-mono`) for labels and figures, both wired in `app/layout.tsx`.
-  Geist is still declared there and is what `font-sans` resolves to on the few
-  surfaces that have no sheet of their own.
-- **Tokens**: four inks on `:root` and `.dark` in `app/globals.css` —
-  `--riso-paper` (the stock), `--riso-ink`, `--riso-red`, and `--riso-red-text`
-  (the per-edition legible red; use it for text and for anything text is knocked
-  out of). `--riso-red` does not change between editions. The older shadcn
-  tokens (`--primary`, `--muted`, …) still exist for the handful of vendored
-  primitives that read them; they are not the design.
-- **Sheets**: each surface scopes its CSS under a short class and injects it with
-  `<style dangerouslySetInnerHTML>`: `.hxp` (prop lists, admin tables — the
-  shared one, `components/prop-list/sheet.tsx`), `.hxc` (competition overview),
-  `.hxd` (dashboard), `.hxs` (standings), `.hxl` (login), `.hxf` (the form
-  vocabulary), `.hxload` / `.hxstop` (loading and refusal). A sheet re-declares
-  local aliases (`--paper`, `--ink`, `--rule`, `--ink-muted`, …) from the riso
-  tokens.
-- **Shared marks**, in `app/globals.css` and deliberately unlayered: `.riso-nav`,
-  `.riso-dialog*`, `.riso-menu*`, `.riso-stamp` (a season's state),
-  `.riso-cal` / `.riso-clock` (the date pickers), `.riso-banner`, `.riso-toast`,
-  `.riso-pick`, `.riso-md-link`, `.seg` (a segmented filter bar), and the whole
-  `.hxf` form vocabulary (`.field`, `.choose`, `.picker`, `.submit`, `.quit`).
+  (`--font-roboto-mono`) for labels and figures. They are self-hosted: the
+  `@fontsource-variable` packages are imported in `web/src/main.tsx` and the
+  variables declared in `web/src/fonts.css`. Geist is still declared there
+  and is what `font-sans` resolves to on the few surfaces that have no sheet
+  of their own.
+- **Tokens**: four inks on `:root` and `.dark` in `web/src/globals.css`:
+  `--riso-paper` (the stock), `--riso-ink`, `--riso-red`, and
+  `--riso-red-text` (the per-edition legible red; use it for text and for
+  anything text is knocked out of). `--riso-red` does not change between
+  editions. The older shadcn tokens (`--primary`, `--muted`, ...) still exist
+  for the handful of vendored primitives that read them; they are not the
+  design.
+- **Sheets**: each surface scopes its CSS under a short class and injects it
+  with `<style dangerouslySetInnerHTML>`: `.hxp` (prop lists, admin tables:
+  the shared one, `web/src/components/prop-list/sheet.tsx`), `.hxc`
+  (competition overview, `components/competition-view/sheet.tsx`), `.hxd`
+  (dashboard, `components/dashboard/`), `.hxs` (standings,
+  `components/standings/`), `.hxl` (login, `pages/login/login-sheet.tsx`),
+  `.hx3` (the signed-out landing page, `components/signed-out-landing.tsx`),
+  `.hxf` (the form vocabulary, `components/form-sheet/` and globals),
+  `.hxload` / `.hxstop` (loading and refusal, `components/stop-sheet/`). A
+  sheet re-declares local aliases (`--paper`, `--ink`, `--rule`,
+  `--ink-muted`, ...) from the riso tokens. The app renders straight into
+  `<body>`, not a wrapper div, because sheet CSS is written against that DOM.
+- **Shared marks**, in `web/src/globals.css` and deliberately unlayered:
+  `.riso-nav`, `.riso-dialog*`, `.riso-menu*`, `.riso-stamp` (a season's
+  state), `.riso-cal` / `.riso-clock` (the date pickers), `.riso-banner`,
+  `.riso-toast`, `.riso-pick`, `.riso-md-link`, `.riso-seg` (a segmented
+  filter bar), and the whole `.hxf` form vocabulary (`.field`, `.choose`,
+  `.picker`, `.submit`, `.quit`).
 
 **Rules**
 
@@ -218,56 +645,82 @@ the reference and extend it rather than starting a new vocabulary.
 - **Two rule weights, two meanings**: 2px ink opens a section, a 1px hairline
   separates two items.
 - **Numerics are mono + tabular**: scores, counts, ranks, percentages.
-- **Kickers**: section and field labels are uppercase mono, ~0.625–0.6875rem at
-  0.12–0.16em tracking.
-- **Red is the second ink**, and it is spoken for: "this is you", "this failed",
-  "this is still live". Don't spend it on decoration.
-- **No raw Tailwind palette colours** (`bg-green-100`, `text-red-600`) anywhere.
+- **Kickers**: section and field labels are uppercase mono, about
+  0.625-0.6875rem at 0.12-0.16em tracking.
+- **Red is the second ink**, and it is spoken for: "this is you", "this
+  failed", "this is still live". Do not spend it on decoration.
+- **No raw Tailwind palette colours** (`bg-green-100`, `text-red-600`)
+  anywhere.
 
 **Three traps, all of which have cost time**
 
-- **A backtick inside an injected CSS string terminates it** — including in a CSS
-  comment. Write `.seg`, never the backticked form, inside a `*Css` literal.
-- **Radix portals dialogs, menus, popovers and toasts to `document.body`**, so a
-  rule scoped under a page class can never reach them. Anything inside a portal
-  is styled by a `.riso-*` class in globals.
-- **A sheet must inject every `*Css` it imports.** Forgetting silently yields an
-  unstyled control rather than an error.
+- **A backtick inside an injected CSS string terminates it**, including in a
+  CSS comment. Inside a `*Css` template literal, write a class name plainly
+  (.riso-seg), never in backticks.
+- **Radix portals dialogs, menus, popovers and toasts to `document.body`**, so
+  a rule scoped under a page class can never reach them. Anything inside a
+  portal is styled by a `.riso-*` class in globals.
+- **A sheet must inject every `*Css` it imports.** Forgetting silently yields
+  an unstyled control rather than an error.
 
-**Storybook**: when restyling a notable component, add a story beside it
-(`*.stories.tsx`, `title: "<Group>/…"`, `@storybook/react-vite`,
-`tags: ["autodocs"]`). Story presentational leaf components (plain props); skip
-router-coupled orchestrators. Storybook aliases `@/lib/db_actions*` and
-`next/navigation` to mocks in `.storybook/mocks/`, so keep leaf-component db
-imports `import type` (erased at build). A component that is only styled inside
-a parent (the options editor inside a `Field`, a row inside its table's grid)
-needs that parent in its decorator or the story shows it unstyled. Verify with
-`npm run build-storybook`.
+There is no Storybook in `web/`; components are tested with Vitest and
+Testing Library against the mocks.
 
-### Software factory
+## Error monitoring
 
-Dependency updates and issues labelled `factory` are turned into pull requests
-by automation, and merged to `main` (so to staging) without a person; see "The
-software factory" in the README. Two consequences for anyone editing here:
+- **Server**: Sentry (`sentry-go`, `api/cmd/haruspex/sentry.go`) starts only
+  when `SENTRY_DSN` is set and `SENTRY_ENABLED` is not `false`. It reports
+  panics only, with the body, query, cookies and `Authorization` stripped;
+  ordinary 500s are logged, not sent. The release is the short SHA stamped in
+  at build time (`-X main.release`).
+- **Browser**: `@sentry/react`, set up in `web/src/lib/sentry.ts` before the
+  first render. The DSN (`VITE_SENTRY_DSN`) and release
+  (`VITE_SENTRY_RELEASE`) are inlined at build time; the Dockerfile supplies
+  the shared public DSN. The environment comes from the hostname at run time.
+  Without a DSN (local development, tests) nothing is initialised. Events go
+  straight to Sentry, so its ingest origin must be in `CSP_CONNECT_SRC`. The
+  navbar's bug button sends Sentry feedback.
+- **Source maps** are uploaded in a Docker stage of their own (`sourcemaps`).
+  The frontend build writes hidden maps when `SENTRY_SOURCEMAPS=1`; the next
+  stage starts from the installed dependencies, uploads the maps with the
+  Sentry CLI using `SENTRY_AUTH_TOKEN` (an argument of that stage only), and
+  deletes every `.map` before the image is assembled, so browsers are never
+  served one. The frontend build must never see the token: it runs the
+  frontend's own code, some of which the factory merges unread. Do not add a
+  Sentry upload plugin to `web/vite.config.ts`.
+
+## The software factory
+
+Issues labelled `factory`, and dependency bumps, become pull requests written
+by an agent and can merge to `main` (so to staging) with nobody reading them;
+the README's "The software factory" has the whole flow. What matters when
+editing here:
 
 - **Bot pull requests are held to an allowlist** in `.github/guard/policy.ts`,
-  enforced by the required `Guard` check. A pull request a bot opened, or that
-  carries a bot's commit, cannot change tests, migrations, dependencies, config
-  or `.github/`. To make such a change, open a pull request of your own.
-- **Existing tests are how the owner pins behaviour** against the agent. A test
-  that looks odd, especially one named "SURPRISE", may be pinning a known quirk
-  on purpose; change it deliberately, with the fix it guards.
-
-### Error Monitoring
-
-- Sentry integration for error tracking and performance monitoring
-
-<!-- BEGIN:nextjs-agent-rules -->
-
-# This is NOT the Next.js you know
-
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->
+  enforced by the required `Guard` check on any pull request a bot opened or
+  carries a bot's commit. The agent may edit `.ts`, `.tsx` and `.css` under
+  `web/src/`, and `.go` under `api/internal/{rules,ops,store,api,notify}/`;
+  at most 25 files and 800 changed lines. It may add new test files beside
+  the code, but not edit, rename or delete an existing test, fixture, mock or
+  shared test helper. The plain `.ts` files directly in `web/src/mocks/`
+  (not `server.ts`) are the exception: it may edit them, because the
+  mock-truth check compares them with the real server. Everything else is out
+  of reach: the other Go packages (`auth`, `db`, `httpx`, `mcp`, `config`,
+  `schema`, `web`, `testdb`) and `api/cmd`, migrations, dependencies,
+  configuration, documentation and CI. To change those, open a pull request
+  of your own.
+- **Which changes merge unread** is `.github/guard/sensitive.ts`: the
+  frontend and the pure rules may; `ops`, `store`, `api` and `notify` wait for
+  the owner. Within the unread areas a file still waits when it starts doing
+  something the rest does not: in the frontend, its own network calls, raw
+  markup, cookies, navigation by hand, Node or build-time APIs, new outside
+  addresses, imports from outside `web/src`, or edits to `api/client.ts`; in
+  the rules, any access decision, impure import, package-level variable or
+  `init`. A sheet's `dangerouslySetInnerHTML={{ __html: someCss }}` is
+  recognised; anything else injected that way waits.
+- **Existing tests are how the owner pins behaviour** against the agent. A
+  test that looks odd, especially one named "SURPRISE", may be pinning a
+  known quirk on purpose; change it deliberately, with the fix it guards.
+- **The agent cannot add or remove an endpoint**: that needs `routes.json`,
+  which is test data. It edits `types.gen.ts` by hand to match what the
+  generator would write, and must update the mocks to match; CI checks both.

@@ -1,0 +1,63 @@
+/// <reference types="vitest/config" />
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+const dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// Everything the Go binary serves that is not the frontend. In development
+// the Vite server owns the page and hands these to the API on :3000, so the
+// browser still sees one origin (cookies and the cross-site rule just work).
+// HARUSPEX_API_TARGET points it somewhere else (another port, a stub).
+const API_TARGET = process.env.HARUSPEX_API_TARGET ?? "http://localhost:3000";
+const proxied = ["/api", "/oauth", "/mcp", "/.well-known"];
+
+// Source maps exist for one reader: Sentry, so browser stack traces are
+// legible. They are written only when SENTRY_SOURCEMAPS is "1" (the main
+// image build), and uploaded by a later step of the Dockerfile, not here.
+// That is deliberate: this build runs the frontend's own code, some of which
+// the software factory may merge unread, so the Sentry token must never be
+// in this process's environment. Do not add an upload plugin back.
+//
+// "hidden" writes the .map files without a sourceMappingURL comment in the
+// bundle: Sentry pairs them by debug ID, and the Dockerfile deletes the maps
+// before the image is assembled, so a browser is never pointed at a file the
+// server does not have.
+const writeSourceMaps = process.env.SENTRY_SOURCEMAPS === "1";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      "@": path.resolve(dirname, "./src"),
+    },
+  },
+  server: {
+    proxy: Object.fromEntries(
+      proxied.map((prefix) => [prefix, { target: API_TARGET }]),
+    ),
+  },
+  build: {
+    outDir: "dist",
+    sourcemap: writeSourceMaps ? "hidden" : false,
+  },
+  test: {
+    name: "web",
+    environment: "jsdom",
+    globals: true,
+    include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    setupFiles: ["./src/test/setup.ts"],
+    // Well above the 5 s findBy/waitFor timeout set in src/test/setup.ts, so
+    // a query that fails late in a long test is reported as that query, and
+    // a slow but correct test on a busy machine is not cut off (the slowest
+    // take ~1 s at default parallelism).
+    testTimeout: 20_000,
+    css: false,
+    // jsdom's own origin; the client resolves `/api/v1/...` against it and
+    // the MSW handlers match on the path alone.
+    environmentOptions: { jsdom: { url: "http://localhost:5173/" } },
+  },
+});

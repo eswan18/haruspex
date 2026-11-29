@@ -1,0 +1,151 @@
+package main
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/eswan18/haruspex/api/internal/auth"
+	"github.com/eswan18/haruspex/api/internal/httpx"
+	"github.com/eswan18/haruspex/api/internal/web"
+)
+
+// nonPagePolicy is the content security policy of every response the
+// frontend handler does not write.
+const nonPagePolicy = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+// apiPrefix is the JSON API. The cross-site check guards exactly this.
+const apiPrefix = "/api/v1/"
+
+// newHandler builds the whole HTTP surface: the registered routes, the
+// frontend behind them, and the middleware around both.
+func newHandler(d Deps, frontend *web.Handler) http.Handler {
+	d.fill()
+	mux := http.NewServeMux()
+	Routes(mux, d)
+	return assemble(mux, d, frontend)
+}
+
+// assemble wraps an already-populated mux. It is split from newHandler so a
+// test can register its own routes and still go through the real wiring.
+func assemble(mux *http.ServeMux, d Deps, frontend http.Handler) http.Handler {
+	routed := router{mux: mux, frontend: frontend}
+
+	// A request with an Authorization header has its cookies ignored by the
+	// session middleware, so it cannot be a forged cross-site request and
+	// is let off the same-origin half of the check (not the content type).
+	// Both sides use the one test, auth.HasAuthorization.
+	crossSite := httpx.CrossSite{AllowedOrigin: d.Config.AppBaseURL, Exempt: auth.HasAuthorization}
+	guarded := crossSite.Middleware(d.Auth.Middleware(routed))
+	top := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Every response from this origin carries a content security
+		// policy. This one is for everything that is not a page: an API,
+		// MCP, health or error response opened directly in a browser may
+		// load and run nothing. The frontend handler replaces it with the
+		// page's own policy (web.WithPolicy).
+		w.Header().Set("Content-Security-Policy", nonPagePolicy)
+		// Applied here, by path, so no route under /api/v1/ can be
+		// registered without it. /api/unsubscribe (a mail client's
+		// one-click POST) and /mcp are deliberately outside.
+		if strings.HasPrefix(r.URL.Path, apiPrefix) {
+			guarded.ServeHTTP(w, r)
+			return
+		}
+		routed.ServeHTTP(w, r)
+	})
+
+	// reportPanics is innermost so it sees the panic first, reports it and
+	// lets it carry on to httpx.Recover, which writes the response.
+	return httpx.Chain(top, httpx.WithRequestID, httpx.LogRequests, httpx.Recover, reportPanics)
+}
+
+// router sends a request to the mux when a route matches, and otherwise
+// decides what the unmatched request gets. The standard mux answers an
+// unknown path or a wrong method in plain text; under the server's own
+// prefixes (web.IsAPIPath) the contract wants the JSON envelope instead, and
+// everywhere else an unknown path is the frontend's (its router shows the
+// not-found page).
+//
+// The frontend is deliberately not mounted on "/" in the mux: a catch-all
+// would match every method on every path, so a known path with the wrong
+// method would never be a 405. Asking the mux first which handler it would
+// use, and only then answering, leaves a route's own 404s and 405s alone,
+// since those are written by the handler after the mux matched it.
+type router struct {
+	mux      *http.ServeMux
+	frontend http.Handler
+}
+
+func (rt router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	handler, pattern := rt.mux.Handler(r)
+	if pattern != "" {
+		rt.mux.ServeHTTP(w, r) // not handler.ServeHTTP: ServeHTTP also sets the path values
+		return
+	}
+
+	// No pattern: the mux has a canned answer (404, 405, or a redirect that
+	// cleans the path). Run it against a probe to learn which.
+	probe := &probeWriter{header: http.Header{}}
+	handler.ServeHTTP(probe, r)
+	switch probe.status {
+	case http.StatusMethodNotAllowed:
+		if web.IsAPIPath(r.URL.Path) {
+			httpx.MethodNotAllowed(w, probe.header.Get("Allow"))
+			return
+		}
+	case http.StatusNotFound:
+		if web.IsAPIPath(r.URL.Path) {
+			httpx.NotFound(w, r)
+			return
+		}
+		rt.frontend.ServeHTTP(w, r)
+		return
+	}
+	// A redirect, or a 405 outside the API prefixes: the mux's own answer.
+	handler.ServeHTTP(w, r)
+}
+
+// probeWriter records the status and headers of a handler's answer and
+// drops the body.
+type probeWriter struct {
+	header http.Header
+	status int
+}
+
+func (p *probeWriter) Header() http.Header         { return p.header }
+func (p *probeWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (p *probeWriter) WriteHeader(status int) {
+	if p.status == 0 {
+		p.status = status
+	}
+}
+
+// registerHealth serves GET and OPTIONS /api/health exactly as the old
+// route did: 200, {"status":"ok","timestamp":<ISO-8601 UTC, milliseconds>},
+// permissive CORS, and no database or IdP call. The probes, the uptime check
+// and the e2e readiness loop depend on it answering whenever the process is
+// up.
+func registerHealth(mux *http.ServeMux) {
+	cors := func(w http.ResponseWriter) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "*")
+	}
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		cors(w)
+		httpx.WriteJSON(w, http.StatusOK, healthBody{
+			Status:    "ok",
+			Timestamp: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		})
+	})
+	mux.HandleFunc("OPTIONS /api/health", func(w http.ResponseWriter, r *http.Request) {
+		cors(w)
+		w.WriteHeader(http.StatusOK)
+	})
+}
+
+// healthBody's field order is the old response's.
+type healthBody struct {
+	Status    string `json:"status"`
+	Timestamp string `json:"timestamp"`
+}
