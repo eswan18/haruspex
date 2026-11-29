@@ -16,7 +16,7 @@ psycopg = {extras = ["binary"], version = "^3.2.1"}
 
 [tool.poetry.group.dev.dependencies]
 polars = "^1.6.0"
-jupyterlab = "^4.2.5"
+jupyterlab = "^4.5.11"
 
 [build-system]
 requires = ["poetry-core"]
