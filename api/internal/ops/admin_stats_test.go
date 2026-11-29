@@ -449,10 +449,8 @@ func TestGetAdminStatsRefusals(t *testing.T) {
 	_, err = svc.GetAdminStats(cancelled(), caller(admin))
 	opstest.WantError(t, err, ops.CodeDatabase, "Failed to load stats")
 
-	// A site admin's bearer token: an admin-only read has no view.
-	stats, err := svc.GetAdminStats(ctx, opstest.BearerCaller(admin, ops.ScopeRead))
-	wantOK(t, err)
-	if stats.Competitions.Total != 3 {
-		t.Errorf("bearer admin saw %d competitions, want the 3 seeded", stats.Competitions.Total)
-	}
+	// A site admin's bearer token gets none of it: the figures cover every
+	// private competition, which a token never sees.
+	_, err = svc.GetAdminStats(ctx, opstest.BearerCaller(admin, ops.ScopeRead))
+	opstest.WantError(t, err, ops.CodeUnauthorized, "Stats are not available to API tokens")
 }

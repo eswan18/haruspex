@@ -99,7 +99,10 @@ func run() error {
 	}()
 	deps := Deps{Config: cfg, Pool: pool, Publisher: publisher}
 	deps.fill()
+	// Background work (courtesy mail, the day's sign-in record) finishes
+	// before the pool and the publisher above are closed.
 	defer deps.Ops.Wait()
+	defer deps.Auth.Wait()
 
 	slog.Info("Haruspex is listening", "port", cfg.Port, "env", cfg.Env)
 	return serve(ctx, listener, newHandler(deps, frontend))
@@ -108,7 +111,14 @@ func run() error {
 // serve runs the server until ctx is cancelled (SIGTERM), then stops
 // accepting connections and lets requests in flight finish.
 func serve(ctx context.Context, listener net.Listener, handler http.Handler) error {
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		// A client that dribbles its body, or holds a connection open and
+		// silent, is let go. Bodies are small (capped per route).
+		ReadTimeout: 60 * time.Second,
+		IdleTimeout: 120 * time.Second,
+	}
 
 	failed := make(chan error, 1)
 	go func() {

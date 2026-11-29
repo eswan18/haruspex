@@ -95,9 +95,12 @@ func (s *Service) Wait() { s.background.Wait() }
 // panic in fn is logged, never propagated: it must not take the process down
 // for a courtesy email.
 func (s *Service) after(ctx context.Context, name string, fn func(ctx context.Context)) {
-	ctx = context.WithoutCancel(ctx)
+	// Outlives the request, but not for long: the pod gets thirty seconds
+	// to stop, and this must be done well inside them.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	s.background.Add(1)
 	go func() {
+		defer cancel()
 		defer s.background.Done()
 		defer func() {
 			if rec := recover(); rec != nil {

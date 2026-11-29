@@ -90,6 +90,9 @@ func (a Actor) settingValue() *string {
 const (
 	maxConns        = 10
 	maxConnIdleTime = 10 * time.Second
+	// connectTimeout bounds opening one connection. Without it a database
+	// that stops answering holds every request for the TCP timeout.
+	connectTimeout = 5 * time.Second
 )
 
 // Open creates the pool. It does not connect: like the old pool, connections
@@ -115,11 +118,19 @@ func Open(ctx context.Context, url string) (*Pool, error) {
 	cfg.MaxConnIdleTime = maxConnIdleTime
 	cfg.HealthCheckPeriod = maxConnIdleTime
 
-	// A transaction-mode pooler (Neon's "-pooler" host is PgBouncer) cannot
-	// be trusted with pgx's default of named prepared statements. Describe
-	// each statement unnamed instead, unless the URL chose a mode itself.
-	if !strings.Contains(url, "default_query_exec_mode") && strings.Contains(cfg.ConnConfig.Host, "-pooler") {
-		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeDescribeExec
+	cfg.ConnConfig.ConnectTimeout = connectTimeout
+
+	// Every query goes to the server in one round trip, with no prepared
+	// statement, unless the URL chose a mode itself. A transaction-mode
+	// pooler (Neon's "-pooler" host is PgBouncer) hands the server
+	// connection to someone else between round trips, so pgx's default
+	// (named prepared statements) and its describe-then-execute mode both
+	// break there for any query outside a transaction, which includes the
+	// user lookup on every request. The old app's driver sent each query in
+	// one round trip too. It is used on every host, not only a pooled one,
+	// so the tests run in the mode production does.
+	if !strings.Contains(url, "default_query_exec_mode") {
+		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

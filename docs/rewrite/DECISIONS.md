@@ -444,3 +444,21 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
 67. **The frontend's stand-in server (`web/src/mocks`) is editable by the
     agent,** because the smoke suite compares its answers with the real
     server's. Its tests are still tests.
+
+## Changed after a review of the whole backend (2026-11-29)
+
+68. **Every query is sent in one round trip, with no prepared statement.**
+    The pool first used a describe-then-execute mode on Neon's pooled host,
+    which is two round trips; the pooler can hand the connection to another
+    client between them, so any query outside a transaction, including the
+    user lookup on every request, could fail at random. The old app's
+    driver sent each query in one round trip, and so does this now, on
+    every host, so the tests run in the mode production does.
+
+69. **A token cannot read the admin stats,** even a site admin's: the page
+    counts every private competition, which a token never sees. The site
+    itself is unchanged.
+
+70. **The server lets go of slow and silent connections** (a minute to send
+    a request, two minutes idle), waits five seconds at most to reach the
+    database, and gives courtesy mail ten seconds to publish.

@@ -30,6 +30,12 @@ func (s *Service) GetAdminStats(ctx context.Context, caller *Caller) (*AdminStat
 	if !caller.IsAdmin() {
 		return nil, Unauthorized("Only admins can see stats")
 	}
+	// The figures cover every private competition, which a token never
+	// sees (the member view). There is no member's version of this page,
+	// so a token gets none of it.
+	if caller.Bearer {
+		return nil, Unauthorized("Stats are not available to API tokens")
+	}
 	// Whole milliseconds, as the old code's Date: as_of and every boundary
 	// the queries compute from it are what they were.
 	now := s.now().UTC().Truncate(time.Millisecond)
