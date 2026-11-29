@@ -239,8 +239,9 @@ run on a preview against real identity and a Neon branch.
    each type on staging), a real MCP client, Sentry receiving a browser
    event and a server panic.
 8. **Prod's database URL is Neon's pooled host.** Decision 68 is what makes
-   that safe; it was found in the rehearsal, not reproduced in a test,
-   because no test runs behind a pooler.
+   that safe. The failure and the fix were reproduced against a local
+   PgBouncer (`api/internal/db/pooler_test.go`), which is run by hand: CI
+   has no pooler, so nothing guards it automatically.
 9. **Follow-ups, none blocking:** certificate verification for the database
    connection (off, as in the old app, in both `db/runner/runner.ts` and
    `api/internal/db`); Storybook was not carried over; the two
