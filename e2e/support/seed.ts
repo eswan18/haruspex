@@ -11,6 +11,7 @@ import {
   type TestProp,
   type TestUser,
 } from "../../tests/helpers/testFactories";
+import { IDP_URL } from "./harness";
 
 export type { TestCompetition, TestProp, TestUser };
 
@@ -472,7 +473,7 @@ async function seedMockTruth(
   // there as well as nulls.
   await db
     .updateTable("users")
-    .set({ username: "mock-truth-promotee", picture_url: "https://example.com/promotee.png" })
+    .set({ username: "mock-truth-promotee", picture_url: `${IDP_URL}/avatars/promotee.png` })
     .where("id", "=", memberToPromote.id)
     .execute();
   const candidate = await factory.createUser({

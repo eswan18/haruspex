@@ -203,3 +203,39 @@ func TestListenAddressUsesPort(t *testing.T) {
 		t.Errorf("ListenAddress() = %q, want 127.0.0.1:3100", got)
 	}
 }
+
+func TestLoadContentSecurityPolicyOrigins(t *testing.T) {
+	m := minimal()
+	m["CSP_IMG_SRC"] = " https://pub-1.r2.dev  https://*.img.example:8443 "
+	m["CSP_CONNECT_SRC"] = "https://o1.ingest.us.sentry.io"
+	cfg, err := load(env(m))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := strings.Join(cfg.CSPImgSrc, "|"); got != "https://pub-1.r2.dev|https://*.img.example:8443" {
+		t.Errorf("CSPImgSrc = %q", got)
+	}
+	if got := strings.Join(cfg.CSPConnectSrc, "|"); got != "https://o1.ingest.us.sentry.io" {
+		t.Errorf("CSPConnectSrc = %q", got)
+	}
+
+	// Anything that could end the directive or start another is refused.
+	for _, bad := range []string{
+		"https://a.example;script-src",
+		"https://a.example/path",
+		"'unsafe-inline'",
+		"*",
+		"https:",
+		"data:",
+		"https://a.example,https://b.example",
+		"javascript://x",
+	} {
+		for _, name := range []string{"CSP_IMG_SRC", "CSP_CONNECT_SRC"} {
+			m := minimal()
+			m[name] = bad
+			if _, err := load(env(m)); err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s=%q: err = %v, want a refusal naming it", name, bad, err)
+			}
+		}
+	}
+}

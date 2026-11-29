@@ -32,7 +32,43 @@ const hashedPrefix = "assets/"
 
 // Handler serves the frontend. Build one with New.
 type Handler struct {
-	dir string
+	dir    string
+	policy string
+}
+
+// WithPolicy makes every frontend response carry a Content-Security-Policy
+// that lets a page load scripts only from this site, and reach nothing else
+// except the image and request origins given (each already validated by
+// config: a bare origin, so it cannot add a directive of its own).
+//
+// This is the wall behind the software factory's frontend rules
+// (.github/guard/sensitive.ts): frontend changes can merge with nobody
+// having read them, and whatever such a change does, the browser will not
+// let it load code from, or send what it reads to, anywhere but here.
+// Styles may be inline because every sheet injects its own. formAction is
+// where a form may end up besides here: identity, which signing in and out
+// redirect to, and browsers apply this directive to those redirects.
+func (h *Handler) WithPolicy(imgSrc, connectSrc, formAction []string) *Handler {
+	list := func(origins []string) string {
+		if len(origins) == 0 {
+			return ""
+		}
+		return " " + strings.Join(origins, " ")
+	}
+	h.policy = strings.Join([]string{
+		"default-src 'self'",
+		"script-src 'self'",
+		"style-src 'self' 'unsafe-inline'",
+		"img-src 'self' data: blob:" + list(imgSrc),
+		"font-src 'self' data:",
+		"connect-src 'self'" + list(connectSrc),
+		"worker-src 'self' blob:",
+		"object-src 'none'",
+		"base-uri 'self'",
+		"form-action 'self'" + list(formAction),
+		"frame-ancestors 'none'",
+	}, "; ")
+	return h
 }
 
 // New returns a handler serving dist. The directory is looked at per
@@ -66,6 +102,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
+	}
+
+	if h.policy != "" {
+		w.Header().Set("Content-Security-Policy", h.policy)
 	}
 
 	// path.Clean on a rooted path cannot climb above the root, and

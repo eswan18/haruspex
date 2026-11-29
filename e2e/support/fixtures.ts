@@ -72,6 +72,15 @@ function watch(
   page.on("pageerror", (error) => {
     problems.push(`uncaught error in the page: ${error.message}`);
   });
+  // The server's content security policy (api/internal/web) is the wall
+  // behind frontend changes merging unread. A page that trips it is either
+  // broken by it or doing something it should not; both fail the test.
+  page.on("console", (message) => {
+    const text = message.text();
+    if (/Content Security Policy|Content-Security-Policy/i.test(text)) {
+      problems.push(`the page broke the content security policy: ${text}`);
+    }
+  });
   page.on("response", (response) => {
     const status = response.status();
     const method = response.request().method();

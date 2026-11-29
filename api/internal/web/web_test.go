@@ -121,3 +121,34 @@ func TestMissingDist(t *testing.T) {
 		t.Errorf("API 404 must still work: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestWithPolicySendsTheContentSecurityPolicy(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := New(dir).WithPolicy(
+		[]string{"https://img.example"},
+		[]string{"https://errors.example"},
+		[]string{"https://idp.example"},
+	)
+	want := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data: blob: https://img.example; font-src 'self' data:; " +
+		"connect-src 'self' https://errors.example; worker-src 'self' blob:; object-src 'none'; " +
+		"base-uri 'self'; form-action 'self' https://idp.example; frame-ancestors 'none'"
+	for _, target := range []string{"/", "/competitions/3", "/index.html"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if got := rec.Header().Get("Content-Security-Policy"); got != want {
+			t.Errorf("%s: policy = %q, want %q", target, got, want)
+		}
+	}
+
+	// With nothing configured the page may reach this site only.
+	rec := httptest.NewRecorder()
+	New(dir).WithPolicy(nil, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	got := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(got, "connect-src 'self';") || !strings.Contains(got, "img-src 'self' data: blob:;") {
+		t.Errorf("unconfigured policy = %q", got)
+	}
+}

@@ -68,6 +68,9 @@ function appEnv(databaseUrl: string, idpUrl: string): NodeJS.ProcessEnv {
     DATABASE_URL: databaseUrl,
     IDP_BASE_URL: idpUrl,
     IDP_PUBLIC_URL: idpUrl,
+    // As the cluster does for identity's avatar bucket: the one outside
+    // origin the page's content security policy lets images come from.
+    CSP_IMG_SRC: idpUrl,
     IDP_AUDIENCE: AUDIENCE,
     IDP_CLIENT_ID: CLIENT_ID,
     IDP_CLIENT_SECRET: CLIENT_SECRET,

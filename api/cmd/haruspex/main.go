@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -73,7 +74,11 @@ func run() error {
 		return err
 	}
 
-	frontend := web.New(cfg.WebDist)
+	var idpOrigin []string
+	if u, err := url.Parse(cfg.IDPPublicURL); err == nil && u.Scheme != "" && u.Host != "" {
+		idpOrigin = []string{u.Scheme + "://" + u.Host}
+	}
+	frontend := web.New(cfg.WebDist).WithPolicy(cfg.CSPImgSrc, cfg.CSPConnectSrc, idpOrigin)
 	if !frontend.Available() {
 		slog.Warn("No built frontend found; serving the API only", "webDist", cfg.WebDist)
 	}

@@ -16,6 +16,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -97,6 +98,14 @@ type Config struct {
 	// anything else falls back to 0.2 in production and 1 elsewhere.
 	SentryTracesSampleRate float64
 
+	// CSPImgSrc and CSPConnectSrc (CSP_IMG_SRC, CSP_CONNECT_SRC; origins
+	// separated by spaces; default none) are the outside origins the
+	// frontend's content security policy lets a page load images from and
+	// send requests to, beyond this site itself. Avatars live on identity's
+	// public bucket and browser errors go to Sentry; nothing else leaves.
+	CSPImgSrc     []string
+	CSPConnectSrc []string
+
 	// LogLevel (LOG_LEVEL: debug, info, warn, error; any case; default
 	// info). Development logs everything regardless.
 	LogLevel slog.Level
@@ -167,6 +176,19 @@ func load(getenv func(string) string) (Config, error) {
 	c.SentryTracesSampleRate = sampleRate(getenv("SENTRY_TRACES_SAMPLE_RATE"), c.Production())
 	c.LogLevel = logLevel(getenv("LOG_LEVEL"), c.NodeEnv == "development")
 
+	for name, dst := range map[string]*[]string{
+		"CSP_IMG_SRC":     &c.CSPImgSrc,
+		"CSP_CONNECT_SRC": &c.CSPConnectSrc,
+	} {
+		for _, origin := range strings.Fields(getenv(name)) {
+			if !cspOrigin.MatchString(origin) {
+				problems = append(problems, name+" must be origins like https://host, separated by spaces")
+				break
+			}
+			*dst = append(*dst, origin)
+		}
+	}
+
 	if raw := getenv("PORT"); raw != "" {
 		port, err := strconv.Atoi(raw)
 		if err != nil || port < 1 || port > 65535 {
@@ -181,6 +203,11 @@ func load(getenv func(string) string) (Config, error) {
 	}
 	return c, nil
 }
+
+// cspOrigin is one origin a policy may name: a scheme and a host, with an
+// optional leading wildcard label and port. Nothing that could end the
+// directive or start another (a quote, a semicolon, a comma) can match.
+var cspOrigin = regexp.MustCompile(`^https?://(\*\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?$`)
 
 func orDefault(v, fallback string) string {
 	if v == "" {
