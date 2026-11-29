@@ -196,8 +196,11 @@ belongs in the Go and Vitest suites. `e2e/routes.e2e.ts` reads
 Signing in also needs `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` and
 `APP_BASE_URL` (the origin the browser uses: Vite's when going through it),
 and identity must have `${APP_BASE_URL}/oauth/callback` registered for that
-client. A connection string containing `localhost` gets `sslmode=disable`;
-any other gets TLS unless it names an `sslmode`.
+client. A connection string whose host is `localhost`, `127.0.0.1` or `::1`
+gets no TLS; any other host must present a certificate the system trusts for
+its name (`sslmode=verify-full`), unless the string names an `sslmode` itself.
+The migration runner and kysely-ctl apply the same rule (`db/runner/ssl.ts`);
+see decision 72.
 
 **Environment variables** (`api/internal/config/config.go` is the full list):
 

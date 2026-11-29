@@ -134,8 +134,9 @@ func New(t testing.TB) *DB {
 }
 
 func connURL(user, password, database string) string {
-	// sslmode is explicit because db.Open would otherwise require TLS for
-	// any host that is not literally "localhost".
+	// sslmode is explicit because db.Open would otherwise require a verified
+	// certificate from any host but localhost, 127.0.0.1 and ::1, and the
+	// container may be reached at another address (a remote Docker host).
 	return fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable",
 		user, password, net.JoinHostPort(shared.host, shared.port), database)
 }

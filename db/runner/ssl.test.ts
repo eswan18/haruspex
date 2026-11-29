@@ -1,0 +1,267 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import * as net from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as tls from "node:tls";
+
+import { Client } from "pg";
+import { afterAll, describe, expect, it } from "vitest";
+
+import { migrationPoolConfig } from "./runner";
+import { LOCAL_HOSTS, isLocalDatabase, sslFor } from "./ssl";
+
+const REMOTE = "postgresql://u:hunter2@db.example.test:5432/d";
+
+describe("which hosts are local", () => {
+  const cases: Array<[name: string, connectionString: string, local: boolean]> = [
+    ["localhost", "postgresql://u:p@localhost:5432/db", true],
+    ["localhost in capitals", "postgresql://u:p@LocalHost/db", true],
+    ["IPv4 loopback", "postgresql://u:p@127.0.0.1:5432/db", true],
+    ["IPv6 loopback", "postgresql://u:p@[::1]:5432/db", true],
+    ["a ?host= naming a local host", "postgresql://u:p@db.example.com/db?host=localhost", true],
+    ["Neon's direct host", "postgresql://u:p@ep-quiet-sky-123456.us-east-2.aws.neon.tech/neondb", false],
+    ["Neon's pooled host", "postgresql://u:p@ep-quiet-sky-123456-pooler.us-east-2.aws.neon.tech/neondb", false],
+    // The traps of a substring test: "localhost" anywhere but the host.
+    ["password is localhost", "postgresql://u:localhost@db.example.com/db", false],
+    ["user is localhost", "postgresql://localhost:p@db.example.com/db", false],
+    ["database is localhost", "postgresql://u:p@db.example.com/localhost", false],
+    ["a parameter says localhost", "postgresql://u:p@db.example.com/db?application_name=localhost", false],
+    ["host begins with localhost", "postgresql://u:p@localhost.evil.example/db", false],
+    ["host ends with localhost", "postgresql://u:p@notlocalhost/db", false],
+    // pg connects to ?host=, not to the URL's host.
+    ["a ?host= overriding a local URL host", "postgresql://u:p@localhost/db?host=db.example.com", false],
+  ];
+
+  it.each(cases)("%s", (_name, connectionString, local) => {
+    expect(isLocalDatabase(connectionString)).toBe(local);
+    expect(sslFor(connectionString)).toEqual(
+      local ? false : { rejectUnauthorized: true },
+    );
+    // The host decided on is the one pg itself connects to.
+    const pgHost = new Client({ connectionString }).host;
+    expect(LOCAL_HOSTS.has(pgHost.toLowerCase())).toBe(local);
+  });
+
+  it.each([
+    ["not a URL", "not a url"],
+    ["an unparseable URL naming localhost", "postgresql://u:p@localhost:notaport/db"],
+  ])("%s is not local", (_name, connectionString) => {
+    expect(isLocalDatabase(connectionString)).toBe(false);
+    expect(sslFor(connectionString)).toEqual({ rejectUnauthorized: true });
+  });
+});
+
+describe("what pg does with the runner's settings", () => {
+  // pg lets the connection string's own TLS parameters override the ssl
+  // option, which is the runner's way out. These pin pg's reading of them.
+  const ssl = (connectionString: string): unknown =>
+    new Client(migrationPoolConfig(connectionString)).ssl;
+
+  it("verifies a remote host", () => {
+    expect(ssl(REMOTE)).toEqual({ rejectUnauthorized: true });
+  });
+
+  it("uses no TLS for a local host", () => {
+    expect(ssl("postgresql://u:p@127.0.0.1:5432/d")).toBe(false);
+  });
+
+  it("takes sslmode=disable and sslmode=no-verify from the URL", () => {
+    expect(ssl(`${REMOTE}?sslmode=disable`)).toBe(false);
+    expect(ssl(`${REMOTE}?sslmode=no-verify`)).toEqual({
+      rejectUnauthorized: false,
+    });
+  });
+});
+
+// The handshake itself, against a stand-in for Postgres on loopback that
+// answers the SSLRequest and then presents a self-signed certificate. pg is
+// handed a socket that always connects there, so the host name it verifies
+// is the one in the connection string.
+
+const SSL_REQUEST_CODE = 80877103;
+
+type Attempt = { plaintext: true } | { handshake: "completed" | Error };
+
+const certDir = mkdtempSync(path.join(os.tmpdir(), "haruspex-ssl-test-"));
+afterAll(() => rmSync(certDir, { recursive: true, force: true }));
+
+/** A self-signed certificate for `name`, made by the system's openssl. */
+function selfSigned(name: string): { key: Buffer; cert: Buffer; certFile: string } {
+  const keyFile = path.join(certDir, `${name}.key`);
+  const certFile = path.join(certDir, `${name}.pem`);
+  try {
+    execFileSync(
+      "openssl",
+      ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        "-subj", `/CN=${name}`, "-keyout", keyFile, "-out", certFile],
+      { stdio: "pipe" },
+    );
+  } catch (error) {
+    throw new Error(`openssl is needed to make this test's certificate: ${error}`);
+  }
+  return { key: readFileSync(keyFile), cert: readFileSync(certFile), certFile };
+}
+
+async function startServer(
+  identity: { key: Buffer; cert: Buffer },
+): Promise<{ port: number; next: () => Promise<Attempt>; close: () => void }> {
+  const seen: Attempt[] = [];
+  const waiting: Array<(attempt: Attempt) => void> = [];
+  const record = (attempt: Attempt) => {
+    const waiter = waiting.shift();
+    if (waiter) waiter(attempt);
+    else seen.push(attempt);
+  };
+
+  const server = net.createServer((socket) => {
+    socket.on("error", () => {});
+    let received = Buffer.alloc(0);
+    const onData = (chunk: Buffer) => {
+      received = Buffer.concat([received, chunk]);
+      if (received.length < 8) return;
+      socket.off("data", onData);
+      if (received.readInt32BE(4) !== SSL_REQUEST_CODE) {
+        record({ plaintext: true });
+        socket.destroy();
+        return;
+      }
+      socket.write("S");
+      const secure = new tls.TLSSocket(socket, { isServer: true, ...identity });
+      let done = false;
+      const finish = (attempt: Attempt) => {
+        if (done) return;
+        done = true;
+        record(attempt);
+        secure.destroy();
+      };
+      secure.once("secure", () => finish({ handshake: "completed" }));
+      secure.once("error", (error) => finish({ handshake: error }));
+      // A client that rejects the certificate may just hang up.
+      secure.once("close", () =>
+        finish({ handshake: new Error("closed before the handshake completed") }),
+      );
+      secure.resume();
+    };
+    socket.on("data", onData);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as net.AddressInfo;
+
+  return {
+    port,
+    next: () =>
+      new Promise<Attempt>((resolve, reject) => {
+        const attempt = seen.shift();
+        if (attempt) return resolve(attempt);
+        const timer = setTimeout(() => reject(new Error("the server saw no connection")), 10000);
+        waiting.push((a) => {
+          clearTimeout(timer);
+          resolve(a);
+        });
+      }),
+    close: () => server.close(),
+  };
+}
+
+/** Connects with the runner's pool settings; resolves to the error, if any. */
+async function connect(connectionString: string, port: number): Promise<Error | null> {
+  const client = new Client({
+    ...migrationPoolConfig(connectionString),
+    connectionTimeoutMillis: 10000,
+    stream: () => {
+      const socket = new net.Socket();
+      const connectTo = socket.connect.bind(socket);
+      socket.connect = (() => connectTo(port, "127.0.0.1")) as typeof socket.connect;
+      return socket;
+    },
+  });
+  client.on("error", () => {});
+  try {
+    await client.connect();
+    await client.end();
+    return null;
+  } catch (error) {
+    return error as Error;
+  }
+}
+
+describe("the runner's TLS against a server", () => {
+  const trusted = { name: "db.example.test", ...selfSigned("db.example.test") };
+  const otherHost = selfSigned("other.example.test");
+
+  it("refuses a remote server whose certificate nobody trusts", async () => {
+    const server = await startServer(trusted);
+    try {
+      const error = await connect(REMOTE, server.port);
+
+      expect(error).not.toBeNull();
+      expect((error as NodeJS.ErrnoException).code).toBe("DEPTH_ZERO_SELF_SIGNED_CERT");
+      expect(String(error)).not.toContain("hunter2");
+      const attempt = await server.next();
+      expect(attempt).not.toHaveProperty("plaintext");
+      expect(attempt).not.toEqual({ handshake: "completed" });
+    } finally {
+      server.close();
+    }
+  });
+
+  it("completes the handshake with the same server once its certificate is trusted", async () => {
+    // The control for the test above: only the trust differs.
+    const server = await startServer(trusted);
+    try {
+      await connect(`${REMOTE}?sslrootcert=${trusted.certFile}`, server.port);
+
+      expect(await server.next()).toEqual({ handshake: "completed" });
+    } finally {
+      server.close();
+    }
+  });
+
+  it("refuses a trusted certificate that names another host", async () => {
+    const server = await startServer(otherHost);
+    try {
+      const error = await connect(`${REMOTE}?sslrootcert=${otherHost.certFile}`, server.port);
+
+      expect((error as NodeJS.ErrnoException | null)?.code).toBe("ERR_TLS_CERT_ALTNAME_INVALID");
+      expect(await server.next()).not.toEqual({ handshake: "completed" });
+    } finally {
+      server.close();
+    }
+  });
+
+  it("still verifies under sslmode=require, which pg 8 reads as verify-full", async () => {
+    // If a pg upgrade makes require mean "no verification", as libpq and
+    // pg 9 do, this fails: decide then what a URL saying require should get.
+    const server = await startServer(trusted);
+    try {
+      const error = await connect(`${REMOTE}?sslmode=require`, server.port);
+
+      expect((error as NodeJS.ErrnoException | null)?.code).toBe("DEPTH_ZERO_SELF_SIGNED_CERT");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("does without verification under sslmode=no-verify", async () => {
+    const server = await startServer(trusted);
+    try {
+      await connect(`${REMOTE}?sslmode=no-verify`, server.port);
+
+      expect(await server.next()).toEqual({ handshake: "completed" });
+    } finally {
+      server.close();
+    }
+  });
+
+  it("speaks plaintext to a local host", async () => {
+    const server = await startServer(trusted);
+    try {
+      await connect("postgresql://u:p@127.0.0.1:5432/d", server.port);
+
+      expect(await server.next()).toEqual({ plaintext: true });
+    } finally {
+      server.close();
+    }
+  });
+});
