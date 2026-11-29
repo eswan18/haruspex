@@ -156,19 +156,25 @@ async function main(): Promise<number> {
     allowNewTests: newTestsAllowed(pr),
   };
 
-  if (files.some((file) => file.filename === "package.json")) {
+  for (const path of ["package.json", "web/package.json"]) {
+    if (
+      !files.some(
+        (file) => file.filename === path || file.previous_filename === path,
+      )
+    ) {
+      continue;
+    }
     try {
-      input.packageJson = {
-        base: await fileAt(pr.base.repo.full_name, pr.base.sha, "package.json"),
-        head: await fileAt(
-          pr.head.repo?.full_name ?? repo,
-          pr.head.sha,
-          "package.json",
-        ),
+      input.packageJsons = {
+        ...input.packageJsons,
+        [path]: {
+          base: await fileAt(pr.base.repo.full_name, pr.base.sha, path),
+          head: await fileAt(pr.head.repo?.full_name ?? repo, pr.head.sha, path),
+        },
       };
     } catch (err) {
       // Leave it unset: the policy fails closed when it cannot compare.
-      console.log(`Could not fetch package.json: ${(err as Error).message}`);
+      console.log(`Could not fetch ${path}: ${(err as Error).message}`);
     }
   }
 
