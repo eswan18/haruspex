@@ -27,9 +27,10 @@ steps:
   #   SENTRY_RELEASE     the short SHA, equal to the image tag. Stamped into
   #                      the Go binary and the browser bundle.
   #   SENTRY_SOURCEMAPS  makes the frontend build write source maps.
-  #   SENTRY_AUTH_TOKEN  uploads them, in a Dockerfile step of its own that the
-  #                      frontend build cannot see; SENTRY_ORG / SENTRY_PROJECT
-  #                      say where to.
+  # and one build secret, sentry_auth_token, which uploads them in a Dockerfile
+  # stage of its own that the frontend build cannot see (SENTRY_ORG /
+  # SENTRY_PROJECT say where to). It is a secret and not a build argument
+  # because an argument's value is printed in this build's log.
   # The browser's DSN (VITE_SENTRY_DSN) is the Dockerfile's default.
   #
   # BuildKit layer cache persists to a `buildcache` tag (mode=max) since Cloud
@@ -45,7 +46,7 @@ steps:
           --cache-to type=registry,ref=${_IMAGE}:buildcache,mode=max \
           --build-arg SENTRY_ORG=${_SENTRY_ORG} \
           --build-arg SENTRY_PROJECT=${_SENTRY_PROJECT} \
-          --build-arg SENTRY_AUTH_TOKEN=$$SENTRY_AUTH_TOKEN \
+          --secret id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
           --build-arg SENTRY_RELEASE=${SHORT_SHA} \
           --build-arg SENTRY_SOURCEMAPS=1 \
           -t ${_IMAGE}:${SHORT_SHA} \
