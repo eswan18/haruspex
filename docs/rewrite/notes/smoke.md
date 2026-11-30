@@ -253,7 +253,8 @@ the `@/` alias; keep an equivalent when the root is trimmed. Nothing in
 - The repository's `CLAUDE.md` still describes `npm run test:e2e` as needing
   `npm run build` at the root; it no longer does (global setup builds `web/`
   and `api/`). Not my file.
-- CI (`.github/workflows/pr-checks.yml`) does not run this suite against the
+- (Done since: `.github/workflows/pr-checks.yml` runs this suite in its
+  Smoke job.) As first written: CI did not run this suite against the
   new stack yet; it needs Go, `npm ci` in `web/`, and either nothing more
   (global setup builds both) or `E2E_WEB_BUILD=never` plus
   `E2E_SERVER_BINARY` after its own build steps.

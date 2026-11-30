@@ -274,8 +274,8 @@ And on the Go side, with one route removed from `routes.json`:
 
 ## Not done, and limits
 
-- CI does not run the smoke suite against the new stack yet (smoke.md, "Not
-  done"), so this check runs only where the suite runs. `go test
+- CI runs this check as part of the smoke suite (the Smoke job of
+  `.github/workflows/pr-checks.yml`). `go test
   ./internal/api` keeps `routes.json` current wherever Go tests run.
 - `docs/rewrite/notes/smoke.md` still lists the suite as 70 tests and does
   not mention this spec or the `mockTruth` session; not this task's file.
