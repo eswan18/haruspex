@@ -9,8 +9,17 @@ name: PR Checks
 # slowest one and not their sum. "PR Checks" itself is the last job: it does
 # nothing but report whether the three before it passed, which keeps the one
 # required name while the work behind it is free to be rearranged.
+#
+# It also runs on every push to main. That run is what makes the caches
+# work: a pull request can read a cache saved by its own branch or by main,
+# and never one saved by another pull request. With no run on main there is
+# no shared cache at all, and every pull request downloads and compiles
+# everything from nothing. It also says, after a merge, that main is green.
+# The factory's workflows act only on runs started by a pull request.
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read

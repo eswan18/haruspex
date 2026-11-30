@@ -61,9 +61,12 @@ ARG VITE_SENTRY_RELEASE=$SENTRY_RELEASE
 # module does at import), and some of that code can be merged by the software
 # factory with nobody having read it. So nothing secret may be in this step's
 # environment. SENTRY_SOURCEMAPS only asks for .map files to be written.
+#
+# `vite build` and not `npm run build`: the script type-checks first, and
+# every commit that reaches this build was type-checked by PR Checks already.
 ARG SENTRY_SOURCEMAPS
 RUN VITE_SENTRY_DSN="$VITE_SENTRY_DSN" VITE_SENTRY_RELEASE="$VITE_SENTRY_RELEASE" \
-    SENTRY_SOURCEMAPS="$SENTRY_SOURCEMAPS" npm run build \
+    SENTRY_SOURCEMAPS="$SENTRY_SOURCEMAPS" npx vite build \
     && test -f dist/index.html
 
 # ---------------------------------------------------------------------------
