@@ -47,6 +47,11 @@ export default defineConfig({
   test: {
     name: "web",
     environment: "jsdom",
+    // Each test file still gets its own fresh environment (isolation is on),
+    // but in a thread, which starts faster than a process: about 20% off the
+    // suite. Sharing one environment across files was faster still and broke
+    // tests that leak state into each other; that trade is not worth making.
+    pool: "threads",
     globals: true,
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
     setupFiles: ["./src/test/setup.ts"],
