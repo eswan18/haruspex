@@ -2,8 +2,13 @@ name: PR Checks
 
 # Runs the pull request's own code, so it has no secrets and a read-only
 # token. The factory's workflows wait on this workflow by name, and branch
-# protection requires the two jobs by name ("PR Checks", "Smoke"): rename
-# neither without changing those.
+# protection requires two jobs by name ("PR Checks", "Smoke"): rename neither
+# without changing those.
+#
+# The work is split into jobs that run side by side, so the wait is the
+# slowest one and not their sum. "PR Checks" itself is the last job: it does
+# nothing but report whether the three before it passed, which keeps the one
+# required name while the work behind it is free to be rearranged.
 on:
   pull_request:
 
@@ -15,11 +20,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pr-checks:
-    name: PR Checks
+  go:
+    name: Go server
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -29,17 +33,6 @@ jobs:
         with:
           go-version-file: api/go.mod
           cache-dependency-path: api/go.sum
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: "npm"
-          cache-dependency-path: |
-            package-lock.json
-            web/package-lock.json
-
-      # --- The Go server -------------------------------------------------
 
       # The factory's review rule reads Go files in gofmt's layout
       # (.github/guard/sensitive.ts), so unformatted code must not pass.
@@ -68,7 +61,20 @@ jobs:
       - name: Frontend types match the Go types
         run: make types-check
 
-      # --- The frontend --------------------------------------------------
+  web:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
 
       - name: Install frontend dependencies
         working-directory: web
@@ -90,7 +96,20 @@ jobs:
         working-directory: web
         run: npm run build
 
-      # --- The tools package: migrations, the factory's rules, e2e -------
+  tools:
+    name: Tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
 
       - name: Install tools dependencies
         run: npm ci
@@ -108,6 +127,26 @@ jobs:
       # start-up disagree.
       - name: Migration runner builds
         run: npm run build:migrate
+
+  # The required check. `always()` because a job that `needs` a failed job is
+  # skipped by default, and a skipped required check counts as passing.
+  pr-checks:
+    name: PR Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [go, web, tools]
+    if: always()
+    steps:
+      - name: Every part passed
+        env:
+          GO: ${{ needs.go.result }}
+          WEB: ${{ needs.web.result }}
+          TOOLS: ${{ needs.tools.result }}
+        run: |
+          echo "Go server: $GO"
+          echo "Frontend:  $WEB"
+          echo "Tools:     $TOOLS"
+          [ "$GO" = "success" ] && [ "$WEB" = "success" ] && [ "$TOOLS" = "success" ]
 
   smoke:
     name: Smoke

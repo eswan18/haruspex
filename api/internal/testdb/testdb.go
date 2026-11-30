@@ -160,8 +160,14 @@ func start() {
 		postgres.BasicWaitStrategies(),
 		// Durability is worthless here and costs most of the time spent
 		// creating databases; each test opens two pools, hence the limit.
+		//
+		// jit=off: a freshly loaded database has no statistics, so the
+		// planner's cost for a query over the views is enormous, which is
+		// what makes Postgres compile the query with its JIT. That cost
+		// about 1.5 s per sorted list query and three quarters of the whole
+		// suite's time (80 s to 18 s when turned off).
 		testcontainers.WithCmdArgs("-c", "fsync=off", "-c", "synchronous_commit=off",
-			"-c", "full_page_writes=off", "-c", "max_connections=500"),
+			"-c", "full_page_writes=off", "-c", "max_connections=500", "-c", "jit=off"),
 	)
 	if err != nil {
 		shared.err = fmt.Errorf("starting Postgres container: %w", err)
