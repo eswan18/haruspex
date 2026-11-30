@@ -7,10 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
 	"sync"
+	"time"
 
-	"cloud.google.com/go/pubsub/v2"
+	"golang.org/x/oauth2/google"
 )
 
 // Source is the event's `source`. comms picks the From address by it, so it
@@ -242,7 +247,8 @@ func (p *PubSubPublisher) sinkFor(ctx context.Context) (sink, error) {
 	return s, nil
 }
 
-// Close flushes and releases the Pub/Sub client, if one was ever created.
+// Close releases the Pub/Sub client, if one was ever created. Every publish
+// has already been answered by then: there is no queue to flush.
 func (p *PubSubPublisher) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -254,28 +260,181 @@ func (p *PubSubPublisher) Close() error {
 	return err
 }
 
-type pubSubSink struct {
-	client    *pubsub.Client
-	publisher *pubsub.Publisher
+// newPubSubSink is the real sink: Pub/Sub's REST API over plain HTTPS.
+//
+// Publishing is one authenticated POST, so this does not use Google's Pub/Sub
+// client library. That library is built on gRPC and brings in the generated
+// client for every Google API: about 850 MB of module source and 330 MB of
+// compiled output that every image build had to download before it could
+// compile a line of this server, for the sake of this one request.
+//
+// Credentials are ambient, as before: workload identity in the cluster,
+// application default credentials on a developer's machine. With
+// PUBSUB_EMULATOR_HOST set, as the client library honoured, requests go to
+// the emulator over plain HTTP with no credentials.
+func newPubSubSink(ctx context.Context, projectID, topic string) (sink, error) {
+	client := &http.Client{Timeout: publishAttemptTimeout}
+	if host := os.Getenv("PUBSUB_EMULATOR_HOST"); host != "" {
+		return newHTTPSink(client, "http://"+host, nil, projectID, topic), nil
+	}
+	// ctx is already detached from the request (sinkFor): the token source
+	// refreshes with it for as long as the process runs.
+	source, err := google.DefaultTokenSource(ctx, pubSubScope)
+	if err != nil {
+		return nil, fmt.Errorf("finding Google credentials: %w", err)
+	}
+	token := func() (string, error) {
+		t, err := source.Token()
+		if err != nil {
+			return "", err
+		}
+		return t.AccessToken, nil
+	}
+	return newHTTPSink(client, pubSubEndpoint, token, projectID, topic), nil
 }
 
-func newPubSubSink(ctx context.Context, projectID, topic string) (sink, error) {
-	c, err := pubsub.NewClient(ctx, projectID)
-	if err != nil {
-		return nil, err
+const (
+	pubSubEndpoint = "https://pubsub.googleapis.com"
+	pubSubScope    = "https://www.googleapis.com/auth/pubsub"
+
+	// publishAttempts is how many times one publish is tried. Only failures
+	// that say nothing about the message are retried (no answer, 429, 5xx);
+	// a refusal is final. A retry after an answer that was lost on the way
+	// back can publish the same event twice, which the client library could
+	// do as well, and comms would then send the mail twice.
+	publishAttempts = 3
+	// publishAttemptTimeout bounds one attempt. The caller's context bounds
+	// the whole publish.
+	publishAttemptTimeout = 10 * time.Second
+	// maxPublishResponse is far more than a message id or an error needs.
+	maxPublishResponse = 64 << 10
+)
+
+// publishBackoff is the wait before the second and third attempts. A var so
+// tests need not wait for it.
+var publishBackoff = []time.Duration{200 * time.Millisecond, 800 * time.Millisecond}
+
+type httpSink struct {
+	client *http.Client
+	url    string
+	// token returns the bearer token for a request; nil sends none (the
+	// emulator).
+	token func() (string, error)
+}
+
+func newHTTPSink(client *http.Client, endpoint string, token func() (string, error), projectID, topic string) *httpSink {
+	return &httpSink{
+		client: client,
+		url: endpoint + "/v1/projects/" + url.PathEscape(projectID) +
+			"/topics/" + url.PathEscape(topic) + ":publish",
+		token: token,
 	}
-	return &pubSubSink{client: c, publisher: c.Publisher(topic)}, nil
 }
 
 // publish sends data as the message body with no attributes and no ordering
-// key, and waits for the server's message id.
-func (s *pubSubSink) publish(ctx context.Context, data []byte) (string, error) {
-	return s.publisher.Publish(ctx, &pubsub.Message{Data: data}).Get(ctx)
+// key, and returns the server's message id.
+func (s *httpSink) publish(ctx context.Context, data []byte) (string, error) {
+	// encoding/json writes a []byte as standard base64, which is what the
+	// API's `data` field is.
+	body, err := json.Marshal(struct {
+		Messages []pubSubMessage `json:"messages"`
+	}{[]pubSubMessage{{Data: data}}})
+	if err != nil {
+		return "", fmt.Errorf("encoding the publish request: %w", err)
+	}
+
+	var last error
+	for attempt := 0; attempt < publishAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(publishBackoff[attempt-1]):
+			}
+		}
+		id, retry, err := s.attempt(ctx, body)
+		if err == nil {
+			return id, nil
+		}
+		last = err
+		if !retry || ctx.Err() != nil {
+			break
+		}
+	}
+	return "", last
 }
 
-func (s *pubSubSink) close() error {
-	s.publisher.Stop()
-	return s.client.Close()
+type pubSubMessage struct {
+	Data []byte `json:"data"`
+}
+
+// attempt makes one request. retry says whether the failure is one a second
+// try could get past.
+func (s *httpSink) attempt(ctx context.Context, body []byte) (id string, retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
+	if err != nil {
+		return "", false, fmt.Errorf("building the publish request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if s.token != nil {
+		token, err := s.token()
+		if err != nil {
+			// Usually the metadata server or the credentials themselves:
+			// worth another try, and never the token's text.
+			return "", true, fmt.Errorf("getting a Google access token: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		// *url.Error names the URL, which holds the project and topic and
+		// no credential.
+		return "", true, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxPublishResponse))
+	if err != nil {
+		return "", true, fmt.Errorf("reading Pub/Sub's answer: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		retry := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		return "", retry, fmt.Errorf("Pub/Sub answered %d: %s", resp.StatusCode, pubSubErrorMessage(raw))
+	}
+	var answer struct {
+		MessageIDs []string `json:"messageIds"`
+	}
+	if err := json.Unmarshal(raw, &answer); err != nil || len(answer.MessageIDs) != 1 || answer.MessageIDs[0] == "" {
+		// Accepted, but with no id to report. Not retried: the message may
+		// well have been published.
+		return "", false, errors.New("Pub/Sub accepted the publish but returned no message id")
+	}
+	return answer.MessageIDs[0], false, nil
+}
+
+// pubSubErrorMessage is the API's own explanation of a refusal
+// ({"error":{"message":...}}), or a short stand-in when the body is not that.
+// It is the server's text about the request, never a credential.
+func pubSubErrorMessage(raw []byte) string {
+	var body struct {
+		Error struct {
+			Message string `json:"message"`
+			Status  string `json:"status"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &body); err == nil && body.Error.Message != "" {
+		if body.Error.Status != "" {
+			return body.Error.Status + ": " + body.Error.Message
+		}
+		return body.Error.Message
+	}
+	return "no explanation given"
+}
+
+func (s *httpSink) close() error {
+	s.client.CloseIdleConnections()
+	return nil
 }
 
 // Recording is a Publisher that keeps what it was given, for tests (here and

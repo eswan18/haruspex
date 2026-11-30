@@ -495,3 +495,15 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     certificate the pod cannot verify leaves each new pod in `Init`.
     *If wrong:* a deploy that does not come up while the old pods keep
     serving; put the way out in the secret, or revert this.
+
+73. **Events are published to Pub/Sub with a plain HTTPS request, not
+    Google's client library.** Publishing is one authenticated POST. The
+    library is built on gRPC and brought in the generated client for every
+    Google API: about 850 MB of module source and 330 MB of compiled output
+    that every image build downloaded before compiling this server, for one
+    request in one file (`api/internal/notify/publish.go`). What is sent is
+    unchanged: one message whose data is the event's JSON, no attributes, no
+    ordering key. Credentials are still ambient (workload identity in the
+    cluster), found by `golang.org/x/oauth2/google`. Transient failures are
+    retried twice; a retry after a lost answer can publish an event twice,
+    as the library could.
