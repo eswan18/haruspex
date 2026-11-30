@@ -242,8 +242,10 @@ new image and prod stayed on `f4e3fcb` until promoted.
    - Build time. The first (cold) main build took 4 min 19 s. Compare the
      second, then look at where the time goes: the image runs `npm ci` for
      the tools package and for the frontend, and compiles Go.
-   - Certificate verification for the database connection: done on branch
-     `db-verify-tls`, to be tried on a preview before prod.
+   - Certificate verification for the database connection (decision 72):
+     try it on a preview before it merges, since every deploy's migration
+     step uses this connection. It changes nothing for a connection string
+     that says `sslmode=require`; see the decision.
    - Storybook was not carried over.
    - The two Docker-backed tests of the compiled migration runner were
      deleted with the old test harness.

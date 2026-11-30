@@ -30,10 +30,11 @@ import {
   type MigrationResult,
   type MigrationProvider,
 } from "kysely/migration";
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
 
 import { verifyMigrations } from "./check";
 import { MIGRATION_MANIFEST } from "./manifest";
+import { checkedSsl } from "./ssl";
 
 /** A compiled migration set: migration name -> the module's `up`/`down`. */
 export type CompiledMigrations = Readonly<Record<string, Migration>>;
@@ -114,14 +115,22 @@ function waitedTooLongForLock(error: unknown): boolean {
 }
 
 /**
- * Opens the connection the runner migrates through.
+ * The settings of the pool the runner migrates through.
  *
  * `max: 1` because migrations are strictly sequential and kysely takes an
  * advisory lock anyway; a pool would only hold connections a preview's small
- * Neon branch could use elsewhere. The SSL rule mirrors
- * `.config/kysely.config.ts` (loopback plaintext, everything else TLS without
- * cert pinning, which is what Neon needs), with `127.0.0.1` accepted alongside
- * `localhost` because that is how a test container is usually addressed.
+ * Neon branch could use elsewhere. TLS is `./ssl.ts`'s rule, the one
+ * `.config/kysely.config.ts` and the Go server use too: none for a loopback
+ * host, and otherwise a verified certificate that names the host. It throws
+ * when the connection string's own parameters would undo that without saying
+ * `sslmode=disable` or `sslmode=no-verify` (see `checkedSsl`).
+ */
+export function migrationPoolConfig(connectionString: string): PoolConfig {
+  return { connectionString, max: 1, ssl: checkedSsl(connectionString) };
+}
+
+/**
+ * Opens the connection the runner migrates through (see `migrationPoolConfig`).
  *
  * Every connection starts with `lock_timeout` set to `LOCK_WAIT_MS`; see there.
  * It is set on the session rather than inside a migration so that no migration
@@ -130,17 +139,9 @@ function waitedTooLongForLock(error: unknown): boolean {
  * waits for the first to finish rather than failing.
  */
 export function createMigrationDb(connectionString: string): Kysely<unknown> {
-  const isLoopback =
-    connectionString.includes("localhost") ||
-    connectionString.includes("127.0.0.1");
-
   return new Kysely<unknown>({
     dialect: new PostgresDialect({
-      pool: new Pool({
-        connectionString,
-        max: 1,
-        ssl: isLoopback ? false : { rejectUnauthorized: false },
-      }),
+      pool: new Pool(migrationPoolConfig(connectionString)),
       onCreateConnection: async (connection) => {
         await connection.executeQuery(
           CompiledQuery.raw(`set lock_timeout = ${LOCK_WAIT_MS}`),
@@ -394,7 +395,14 @@ export async function runMigrationCli(
 
   io.info(`Migrating ${describeConnection(connectionString)}`);
 
-  const db = createMigrationDb(connectionString);
+  let db: Kysely<unknown>;
+  try {
+    db = createMigrationDb(connectionString);
+  } catch (error) {
+    // The TLS check (`checkedSsl`); its message never quotes the string.
+    io.error(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
   try {
     return await runMigrations(db, migrations, io);
   } catch (error) {

@@ -154,6 +154,15 @@ RUN go build -ldflags "-s -w -X main.release=${SENTRY_RELEASE}" -o /out/haruspex
 FROM node:24-alpine AS runner
 WORKDIR /app
 
+# The server verifies the database's certificate (docs/rewrite/DECISIONS.md,
+# 72), and Go's crypto/x509 reads the trusted roots from the system bundle,
+# /etc/ssl/certs/ca-certificates.crt. Alpine's base layer ships it (the
+# ca-certificates-bundle package), so nothing is installed here; this only
+# makes a base image without it fail the build rather than every database
+# connection. The migration runner does not read it: Node verifies against
+# the CA list compiled into Node itself.
+RUN grep -q "BEGIN CERTIFICATE" /etc/ssl/certs/ca-certificates.crt
+
 # uid 1001 is what the Kubernetes securityContext runs as (runAsUser: 1001).
 RUN adduser -D -u 1001 appuser
 

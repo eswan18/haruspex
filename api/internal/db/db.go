@@ -31,7 +31,10 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,19 +102,45 @@ const (
 // are opened on first use, so a bad URL host shows up at the first query (the
 // startup schema check).
 //
-// TLS follows the old rule when the URL says nothing itself: off when the
-// URL contains the substring "localhost", otherwise required without
-// certificate verification. So 127.0.0.1 gets TLS; say sslmode=disable in
-// the URL to avoid that. A URL that names an sslmode is taken at its word.
-func Open(ctx context.Context, url string) (*Pool, error) {
-	if strings.TrimSpace(url) == "" {
+// TLS, when the connection string names no sslmode (see withSSLMode): off if
+// every host it names is localhost, 127.0.0.1 or ::1, and otherwise on with
+// the server's certificate checked against the system's trust store and its
+// name against the host (sslmode=verify-full). A connection string that names
+// an sslmode is taken at its word, so sslmode=require there still means TLS
+// without verification.
+func Open(ctx context.Context, connString string) (*Pool, error) {
+	cfg, err := parseConfig(connString)
+	if err != nil {
+		return nil, err
+	}
+
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("opening database pool: %w", err)
+	}
+	return &Pool{pool: pool}, nil
+}
+
+// parseConfig is Open without the pool: the connection string with the TLS
+// rule applied, and the pool's settings.
+func parseConfig(connString string) (*pgxpool.Config, error) {
+	if strings.TrimSpace(connString) == "" {
 		return nil, fmt.Errorf("opening database pool: empty connection string")
 	}
-	cfg, err := pgxpool.ParseConfig(withSSLMode(url))
+	withMode, mode, err := withSSLMode(connString)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := pgxpool.ParseConfig(withMode)
 	if err != nil {
 		// pgx's parse error can quote the connection string, password
 		// included, so it is deliberately not wrapped.
 		return nil, fmt.Errorf("opening database pool: connection string is not valid")
+	}
+	if mode != "" && !usesSSLMode(&cfg.ConnConfig.Config, mode) {
+		// The string is read some way the rule did not foresee. Refuse
+		// rather than connect with whatever pgx made of it.
+		return nil, fmt.Errorf("opening database pool: could not apply sslmode=%s to the connection string; name an sslmode in it", mode)
 	}
 	cfg.MaxConns = maxConns
 	cfg.MinConns = 0
@@ -129,37 +158,251 @@ func Open(ctx context.Context, url string) (*Pool, error) {
 	// user lookup on every request. The old app's driver sent each query in
 	// one round trip too. It is used on every host, not only a pooled one,
 	// so the tests run in the mode production does.
-	if !strings.Contains(url, "default_query_exec_mode") {
+	if !strings.Contains(connString, "default_query_exec_mode") {
 		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	}
-
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("opening database pool: %w", err)
-	}
-	return &Pool{pool: pool}, nil
+	return cfg, nil
 }
 
-// withSSLMode applies the old app's TLS rule by naming an sslmode when the
-// connection string has none. In pgx "require" means TLS without certificate
-// verification and no plaintext fallback, which is what the old
-// { rejectUnauthorized: false } did.
-func withSSLMode(url string) string {
-	if strings.Contains(url, "sslmode=") {
-		return url
+// localHosts are the hosts that get no TLS when the connection string names
+// no sslmode: how a developer's database and a test container are reached.
+// Each is compared with a whole host name, never searched for in the string,
+// so a password or database called "localhost" changes nothing and
+// localhost.example.com is remote. db/runner/ssl.ts, the migration runner's
+// copy of this rule, keeps the same list.
+var localHosts = []string{"localhost", "127.0.0.1", "::1"}
+
+// withSSLMode names an sslmode when the connection string gives pgx none:
+// "disable" when every host it names is in localHosts, and otherwise
+// "verify-full", which in pgx is TLS with no plaintext fallback, the server's
+// certificate checked against the system's trust store (the image's CA
+// bundle) and the certificate's names checked against the host.
+//
+// It returns the string to parse and the mode pgx must then use, or "" when
+// the string gives pgx a mode itself and is taken at its word. An empty
+// sslmode gives none, so the rule applies. An ssl parameter pgx would not turn
+// into a mode is refused (errSSLParameter).
+func withSSLMode(connString string) (string, string, error) {
+	isURL := strings.HasPrefix(connString, "postgres://") || strings.HasPrefix(connString, "postgresql://")
+	var named string
+	var err error
+	if isURL {
+		named, err = urlSSLMode(connString)
+	} else {
+		named, err = keywordValueSSLMode(connString)
 	}
-	mode := "require"
-	if strings.Contains(url, "localhost") {
+	if err != nil {
+		return "", "", err
+	}
+	if named != "" {
+		return connString, "", nil
+	}
+
+	mode := "verify-full"
+	if onlyLocalHosts(connString) {
 		mode = "disable"
 	}
-	if strings.HasPrefix(url, "postgres://") || strings.HasPrefix(url, "postgresql://") {
+
+	// Ours goes last in both forms: pgx takes the last value of a repeated
+	// parameter, so it also replaces an empty sslmode the string gives.
+	if isURL {
+		query, hasQuery := urlQuery(connString)
 		sep := "?"
-		if strings.Contains(url, "?") {
+		switch {
+		case hasQuery && (query == "" || strings.HasSuffix(query, "&")):
+			sep = ""
+		case hasQuery:
 			sep = "&"
 		}
-		return url + sep + "sslmode=" + mode
+		return connString + sep + "sslmode=" + mode, mode, nil
 	}
-	return url + " sslmode=" + mode
+	// A keyword/value string that ends right after a keyword's '=' would take
+	// ours as that keyword's value; close it first with '', which is the
+	// same empty value.
+	if _, dangling, _ := keywordValueSettings(connString); dangling {
+		connString += "''"
+	}
+	return connString + " sslmode=" + mode, mode, nil
+}
+
+// errSSLParameter refuses an ssl parameter that gives pgx no mode. pgx would
+// send it to the server as a setting and fall back to its default, TLS
+// without verification. It quotes nothing from the connection string.
+var errSSLParameter = errors.New("opening database pool: the connection string has an ssl parameter pgx does not read as a TLS mode (only ssl=true, and only in a URL); use sslmode")
+
+// urlQuery returns the query of a postgres:// URL, without its '?', read as
+// pgx and libpq read it, which is not how net/url does: the user information
+// ends at the first '@' that comes before any '/', so a '?' or '#' in a
+// password is part of the password, and the query begins at the first '?'
+// after that.
+func urlQuery(connString string) (string, bool) {
+	_, rest, _ := strings.Cut(connString, "://")
+	if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
+		rest = rest[i+1:]
+	}
+	_, query, ok := strings.Cut(rest, "?")
+	return query, ok
+}
+
+// urlSSLMode returns the TLS mode a postgres:// URL gives pgx, resolved as
+// pgx resolves it: the last value of a repeated parameter counts, and
+// ssl=true is pgx's alias for sslmode=require when it comes after the last
+// sslmode. An empty sslmode gives no mode. Any other value of ssl gives none
+// either, and is refused.
+func urlSSLMode(connString string) (string, error) {
+	query, _ := urlQuery(connString)
+	var sslmode, ssl string
+	var sawSSL, sslWasLast bool
+	for _, pair := range strings.Split(query, "&") {
+		rawKey, rawValue, found := strings.Cut(pair, "=")
+		if !found {
+			continue // pgx refuses the whole string
+		}
+		switch uriDecode(rawKey) {
+		case "sslmode":
+			sslmode, sslWasLast = uriDecode(rawValue), false
+		case "ssl":
+			ssl, sawSSL, sslWasLast = uriDecode(rawValue), true, true
+		}
+	}
+	switch {
+	case sawSSL && ssl != "true":
+		return "", errSSLParameter
+	case sawSSL && sslWasLast:
+		return "require", nil
+	}
+	return sslmode, nil
+}
+
+// uriDecode percent-decodes a URL component. Wherever it and pgx's decoding
+// differ (a %00, a space inside), pgx refuses the string anyway.
+func uriDecode(s string) string {
+	s = strings.Trim(s, " ")
+	if decoded, err := url.PathUnescape(s); err == nil {
+		return decoded
+	}
+	return s
+}
+
+// keywordValueSSLMode returns the TLS mode a keyword/value string gives pgx:
+// its last sslmode, or none if that is empty. ssl is not a keyword pgx knows
+// in this form (the alias is URL-only), so any ssl is refused.
+func keywordValueSSLMode(connString string) (string, error) {
+	settings, _, ok := keywordValueSettings(connString)
+	if !ok {
+		return "", nil // pgx refuses it too
+	}
+	if _, ok := settings["ssl"]; ok {
+		return "", errSSLParameter
+	}
+	return settings["sslmode"], nil
+}
+
+// keywordValueSettings reads a keyword/value connection string as pgx (and
+// libpq) does: keyword = value pairs separated by white space, each value a
+// run of non-space characters or single-quoted, a backslash escaping the next
+// character in either, and the last value of a repeated keyword winning.
+// (So an unquoted empty value is only empty at the very end: elsewhere the
+// next pair becomes the value.) dangling reports that the string ends right
+// after a keyword's '='. ok is false where pgx would refuse the string.
+func keywordValueSettings(s string) (settings map[string]string, dangling bool, ok bool) {
+	const space = " \t\n\r\v\f"
+	settings = map[string]string{}
+	s = strings.TrimLeft(s, space)
+	for s != "" {
+		eq := strings.IndexByte(s, '=')
+		if eq < 0 {
+			return nil, false, false
+		}
+		key := strings.Trim(s[:eq], space)
+		if key == "" || strings.ContainsAny(key, space) {
+			return nil, false, false
+		}
+		s = strings.TrimLeft(s[eq+1:], space)
+		dangling = s == ""
+		var raw string
+		if strings.HasPrefix(s, "'") {
+			s = s[1:]
+			end := 0
+			for ; end < len(s) && s[end] != '\''; end++ {
+				if s[end] == '\\' {
+					end++
+				}
+			}
+			if end >= len(s) {
+				return nil, false, false // unterminated
+			}
+			raw, s = s[:end], s[end+1:]
+		} else {
+			end := 0
+			for ; end < len(s) && strings.IndexByte(space, s[end]) < 0; end++ {
+				if s[end] == '\\' {
+					end++
+					if end == len(s) {
+						break
+					}
+				}
+			}
+			raw, s = s[:end], s[end:]
+		}
+		var value strings.Builder
+		for i := 0; i < len(raw); i++ {
+			if raw[i] == '\\' {
+				i++
+				if i == len(raw) {
+					break
+				}
+			}
+			value.WriteByte(raw[i])
+		}
+		settings[key] = value.String()
+		s = strings.TrimLeft(s, space)
+	}
+	return settings, dangling, true
+}
+
+// onlyLocalHosts reports whether every host the connection string would
+// connect to is in localHosts. The hosts are the ones pgx itself reads from
+// it, so a ?host= parameter, a list of hosts and PGHOST all count as they do
+// when connecting. A string pgx cannot parse is not local.
+func onlyLocalHosts(connString string) bool {
+	cfg, err := pgconn.ParseConfig(connString)
+	if err != nil {
+		return false
+	}
+	hosts := []string{cfg.Host}
+	for _, fallback := range cfg.Fallbacks {
+		hosts = append(hosts, fallback.Host)
+	}
+	for _, host := range hosts {
+		if !slices.ContainsFunc(localHosts, func(local string) bool { return strings.EqualFold(host, local) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// usesSSLMode reports whether every connection attempt in cfg does what
+// withSSLMode asked for: no TLS for "disable", and for "verify-full" TLS whose
+// certificate is verified and whose name is checked against the host. A Unix
+// socket never uses TLS in pgx, whatever the mode, and is not checked.
+func usesSSLMode(cfg *pgconn.Config, mode string) bool {
+	attempts := append([]*pgconn.FallbackConfig{{Host: cfg.Host, TLSConfig: cfg.TLSConfig}}, cfg.Fallbacks...)
+	for _, a := range attempts {
+		c := a.TLSConfig
+		switch {
+		case strings.HasPrefix(a.Host, "/"):
+		case mode == "disable":
+			if c != nil {
+				return false
+			}
+		default:
+			if c == nil || c.InsecureSkipVerify || c.VerifyPeerCertificate != nil || c.ServerName != a.Host {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Close closes every connection. Call it once at shutdown.

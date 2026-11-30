@@ -470,3 +470,28 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     request fails.** The old code carried on as nobody, so a signed-in
     reader was shown the signed-out view of what they asked for: found in
     the rehearsal as "Competition not found" on a private competition.
+
+72. **The database's certificate is verified.** **YOURS TO CONFIRM.** The
+    server and the migration runner (and kysely-ctl) used TLS without
+    checking the certificate, as the old app did, and turned TLS off for any
+    connection string containing "localhost" anywhere, a password included.
+    Now, when the string names no `sslmode`, a host of `localhost`,
+    `127.0.0.1` or `::1`, read from the parsed string, gets no TLS, and any
+    other host must present a certificate the trust store accepts for its
+    name: `sslmode=verify-full` in pgx, against the image's CA bundle
+    (already in `node:24-alpine`; the build now fails without it), and
+    `rejectUnauthorized: true` in node-postgres, against Node's own CAs.
+    Neon's pooled and direct hosts both serve publicly trusted certificates
+    for their names. A string that names an `sslmode` is still taken at its
+    word, which is the way out (`disable`; `require` for the server,
+    `no-verify` for the runner) and also the catch: Neon's own strings say
+    `sslmode=require`, which in pgx is TLS *without* verification. If the
+    Secret Manager URLs, or bifrost's, which come from Neon's API, carry it,
+    the server is no more verified than before until it is dropped or made
+    `verify-full`. node-postgres 8 already reads `require` as `verify-full`
+    (pg 9 will not, and `db/runner/ssl.test.ts` fails when that lands).
+    **Try it on a preview before prod:** every deploy's `migrate`
+    initContainer opens this connection before the server starts, so a
+    certificate the pod cannot verify leaves each new pod in `Init`.
+    *If wrong:* a deploy that does not come up while the old pods keep
+    serving; put the way out in the secret, or revert this.
