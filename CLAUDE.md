@@ -255,6 +255,32 @@ as the owner.
   pages and creation). A personal prop's deadline lives on the prop, so prop
   status falls back to it when there is no competition.
 
+### Role settings that live in the database, not in the repository
+
+The `app_user` role is created by hand on each database, not by a migration,
+and one setting on it matters:
+
+```sql
+ALTER ROLE app_user SET jit_above_cost = 1000000;
+```
+
+It was set on prod on 2026-11-29 (staging follows, being a copy). Postgres
+compiles a query with its JIT when the planner's cost estimate passes
+`jit_above_cost` (default 100,000). The estimate for a sorted read of
+`v_forecasts` grows with the number of forecasts, mostly from the choice-prop
+scoring subquery, which the planner prices for every row though it seldom
+runs. It was about 41,000 at 1,467 forecasts, so the default would have been
+crossed near 3,500, after which a query that runs in milliseconds would
+spend a second or so being compiled. Raised tenfold, JIT is still there for
+a genuinely huge query.
+
+If list pages become slow with nothing in a deploy to explain it, check this
+first: `EXPLAIN (ANALYZE)` the query and look for a `JIT:` section. A
+database rebuilt from scratch, or a new environment, needs the statement run
+again. The test databases turn JIT off outright (`api/internal/testdb`,
+`db/testing/globalSetup.ts`), because with no statistics every view query
+would be compiled.
+
 ### Row-level security and `db.WithRLS`
 
 Authorization lives in the database. Twelve tables have policies that read
