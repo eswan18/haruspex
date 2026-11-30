@@ -183,9 +183,10 @@ Done:
       to a Next image (`f4e3fcb`) needs that variable put back first.**
 - [x] The README and `CLAUDE.md` describe the new layout.
 
-Left, in the infra repository: delete the secrets nothing reads any more
-(`haruspex_{staging,prod}_argon2_salt` and
-`haruspex_server_actions_encryption_key`) with their access grants.
+Also done, in the infra repository (ethans-services-infra#84): the secrets
+nothing reads any more (`haruspex_{staging,prod}_argon2_salt` and
+`haruspex_server_actions_encryption_key`) are deleted with their access
+grants.
 
 ## 7. Rolling back
 
