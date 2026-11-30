@@ -35,6 +35,14 @@ steps:
   #
   # BuildKit layer cache persists to a `buildcache` tag (mode=max) since Cloud
   # Build workers are ephemeral and would otherwise start cold every time.
+  #
+  # TRIAL (2026-11-30): the cache is written zstd-compressed. Most of a warm
+  # build is spent downloading and unpacking cached layers (the frontend's
+  # node_modules, Go's compiled dependencies), and zstd unpacks several times
+  # faster than gzip. force-compression rewrites layers already in the cache,
+  # or only new ones would change. Baseline before this: 76 to 97 s for a
+  # warm build. If the next few builds are not at least 10 s better, remove
+  # `compression=zstd,force-compression=true` again.
   - name: gcr.io/cloud-builders/docker
     entrypoint: bash
     args:
@@ -43,7 +51,7 @@ steps:
         docker buildx create --use --driver docker-container
         docker buildx build \
           --cache-from type=registry,ref=${_IMAGE}:buildcache \
-          --cache-to type=registry,ref=${_IMAGE}:buildcache,mode=max \
+          --cache-to type=registry,ref=${_IMAGE}:buildcache,mode=max,compression=zstd,force-compression=true \
           --build-arg SENTRY_ORG=${_SENTRY_ORG} \
           --build-arg SENTRY_PROJECT=${_SENTRY_PROJECT} \
           --secret id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
