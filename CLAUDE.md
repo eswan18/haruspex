@@ -467,6 +467,14 @@ Pub/Sub (`PUBSUB_TOPIC`) and the **comms** service renders and sends it, so
 the fleet has one sender and one from address. The code is
 `api/internal/notify`.
 
+Publishing is one HTTPS request to Pub/Sub's REST API
+(`api/internal/notify/publish.go`), with ambient Google credentials. Do not
+bring back Google's Pub/Sub client library for it: that library pulls in
+gRPC and the generated client for every Google API, about a gigabyte of
+source and compiled output that every image build then has to download
+(DECISIONS 73). The same goes for any other Google client library: check
+what it costs the build before adding one.
+
 - **The registry** is `notify/types.go`: the four event types
   (`competition.member_added`, `competition.prop_added`,
   `admin.announcement`, `admin.manual_email`), which a reader may turn off,

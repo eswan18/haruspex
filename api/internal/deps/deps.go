@@ -8,7 +8,6 @@
 package deps
 
 import (
-	_ "cloud.google.com/go/pubsub/v2"
 	_ "github.com/coreos/go-oidc/v3/oidc"
 	_ "github.com/getsentry/sentry-go"
 	_ "github.com/go-jose/go-jose/v4"

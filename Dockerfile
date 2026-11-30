@@ -114,21 +114,29 @@ WORKDIR /src/api
 ENV CGO_ENABLED=0 GOOS=linux GOFLAGS=-trimpath
 
 COPY api/go.mod api/go.sum ./
-RUN go mod download
 
-# Compile the heavy dependencies before the source arrives. `go mod download`
-# caches only their source, and the build layer below is invalidated by every
-# commit; this one changes only with go.mod. The environment above must stay
-# identical for both, or Go's cache keys differ and nothing is reused. A
-# package listed here that leaves go.mod fails this step: delete it here too.
+# Fetch and compile the heavy dependencies before the source arrives. The
+# build layer below is invalidated by every commit; this one changes only
+# with go.mod. The environment above must stay identical for both, or Go's
+# cache keys differ and nothing is reused. A package listed here that leaves
+# go.mod fails this step: delete it here too.
+#
+# There is deliberately no `go mod download` before it. That fetches every
+# module go.mod names, the test-only ones included (the Docker client the
+# database tests use, for one), and a warm build then has to download and
+# unpack all of it. Building these packages fetches only what the server
+# links. The downloaded archives are deleted once unpacked, since nothing
+# reads them again. A dependency the server gains that is not reachable from
+# this list is fetched by the final build instead: slower, never wrong.
 RUN go build \
-      cloud.google.com/go/pubsub/v2 \
       github.com/coreos/go-oidc/v3/oidc \
       github.com/getsentry/sentry-go \
       github.com/go-jose/go-jose/v4 \
       github.com/jackc/pgx/v5/pgxpool \
       github.com/modelcontextprotocol/go-sdk/mcp \
-      golang.org/x/oauth2
+      golang.org/x/oauth2 \
+      golang.org/x/oauth2/google \
+    && find /go/pkg/mod/cache/download -name '*.zip' -delete
 
 # The directory layout mirrors the repository, because `go generate` in
 # internal/schema reads ../../../db/migrations.
