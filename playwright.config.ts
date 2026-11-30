@@ -14,11 +14,15 @@ export default defineConfig({
   outputDir: "./test-results",
   globalSetup: "./e2e/global-setup.ts",
   globalTeardown: "./e2e/global-teardown.ts",
-  // One app and one database for the whole run. Specs that write seed their
-  // own rows so no check depends on another's writes, but they still share
-  // one server and one database, and the order a write and a read of the
-  // same page happen in should never be a matter of luck.
-  workers: 1,
+  // One app and one database for the whole run. Spec FILES run side by side,
+  // which is safe because each spec that writes seeds its own rows and no
+  // check depends on another file's writes; the tests inside one file still
+  // run in order, one at a time (fullyParallel is off), because there the
+  // order of a write and a read of the same page must not be a matter of
+  // luck. Four workers took the suite from about 130 s to 37 s. A new spec
+  // that writes to rows another spec reads will fail here now and then:
+  // give it its own seed rows, do not turn this back down.
+  workers: 4,
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   // The write checks change seeded data once per run, so a retry would run

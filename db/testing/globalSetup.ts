@@ -33,6 +33,16 @@ export async function setup(): Promise<void> {
 
   try {
     globalContainer = await new PostgreSqlContainer("postgres:16-alpine")
+      // As the Go tests' database (api/internal/testdb): durability is
+      // worthless in a test, and with no statistics the planner would JIT
+      // compile every query over the views.
+      .withCommand([
+        "postgres",
+        "-c", "jit=off",
+        "-c", "fsync=off",
+        "-c", "synchronous_commit=off",
+        "-c", "full_page_writes=off",
+      ])
       .withDatabase("test_forecasting")
       .withUsername("test_user")
       .withPassword("test_password")
