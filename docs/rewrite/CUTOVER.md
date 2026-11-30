@@ -1,7 +1,9 @@
 # Cutover: from the Next.js image to the Go image
 
-A checklist for the person doing it. Written 2026-11-28 against the branch
-`go-rewrite`; "Not done yet" at the end lists what was missing on that day.
+**The cutover happened on 2026-11-29.** The pull request (#294) merged as
+`fc5575a`, staging took the new image, and prod was promoted the same
+evening. This file is kept as the record of how it was done; sections 1 to 7
+are the checklist as it was used, and section 8 is what remains.
 
 The facts everything below rests on:
 
@@ -139,7 +141,7 @@ Still in the manifests but read by nothing in the new image:
 
 | Variable | Why it is still there |
 |---|---|
-| `K8S` (base configmap) | The Next image exits at start without it (it goes looking for `.env.prod`). Needed for as long as a Next image might run: before promotion, and after a rollback. |
+| `K8S` (base configmap) | Removed after the cutover. The Next image exits at start without it, so it was kept while a Next image might still run. |
 
 Removed from the manifests on this branch:
 
@@ -169,28 +171,30 @@ Build-time (Cloud Build to the Dockerfile):
 | **infra** (`__main__.py`) | Nothing before the cutover. Afterwards: delete `haruspex_server_actions_encryption_key` and its Cloud Build IAM grant (around lines 676 and 722-731); delete `haruspex_{staging,prod}_argon2_salt` and their grants (around lines 522, 533, 657, 667). The uptime check on `/api/health` needs no change. | After the cleanup in section 6, never before: a pod whose SecretProviderClass still lists a deleted secret cannot mount its volume and will not start. |
 | **the fleet notes** (`ibormeith/.claude/CLAUDE.md`) | The haruspex line says "TypeScript/Next.js", and "haruspex has `/api/health` in Next.js". | After the cutover |
 
-## 6. After a successful cutover (a separate pull request)
+## 6. After a successful cutover
 
-Do this only when rolling back to a Next image is no longer wanted.
+Done:
 
-- [x] Delete the Next app, move the schema tooling to `db/` and trim the root
-      `package.json` to a tools package. Done in the cutover pull request
-      itself: the migrations are in `db/migrations/` (byte-identical), the
-      runner and its manifest in `db/runner/`, their build scripts in
-      `db/scripts/`, and the image's `migrate` stage installs only the root
-      package's `dependencies` (esbuild, kysely, pg).
-- [ ] Remove `K8S` from `k8s/haruspex-base/configmap.yaml`.
-- [ ] Delete the secrets named under **infra** above, in infra, after this
-      pull request has synced and the pods have restarted.
-- [ ] Rewrite the README's migration and deployment sections and the
-      repository's `CLAUDE.md` for the new layout.
+- [x] The Next app is deleted and the schema tooling is in `db/` (this was
+      folded into the cutover pull request itself).
+- [x] The root `package.json` is the small tools package.
+- [x] `K8S` is removed from `k8s/haruspex-base/configmap.yaml`. It existed
+      only so a Next image could start, so **from this point rolling back
+      to a Next image (`f4e3fcb`) needs that variable put back first.**
+- [x] The README and `CLAUDE.md` describe the new layout.
+
+Left, in the infra repository: delete the secrets nothing reads any more
+(`haruspex_{staging,prod}_argon2_salt` and
+`haruspex_server_actions_encryption_key`) with their access grants.
 
 ## 7. Rolling back
 
 **Prod:** in the bifrost UI, **Roll back** on haruspex, to the tag noted in
 section 1. That re-points the same ArgoCD image override `bif promote` writes.
-The old pods start under the current manifests, which still suit them (`K8S`
-is still set). The schema is untouched: the old image's startup check finds
+To go back to another Go image, that is all. To go back to the Next image
+(`f4e3fcb`), `K8S: "1"` must first be restored in
+`k8s/haruspex-base/configmap.yaml` and synced, or the old pods exit at start
+(section 6). The schema is untouched: the old image's startup check finds
 exactly the 47 migrations it expects, and its `migrate` initContainer reports
 nothing to do.
 
@@ -251,8 +255,6 @@ new image and prod stayed on `f4e3fcb` until promoted.
      deleted with the old test harness.
    - The bifrost registry's comments (bifrost#91) and the fleet notes still
      describe Next.
-   - `K8S` stays in the base configmap until rolling back to a Next image
-     is off the table.
    - Bundle size (decision 44).
    - The factory agent cannot add an API endpoint (`routes.json` is test
      data); decide whether that should change when the middle tier is

@@ -3,12 +3,6 @@ kind: ConfigMap
 metadata:
   name: haruspex-config
 data:
-  # Read only by the Next image, where it turns off .env file loading; without
-  # it that image exits at start. The Go server ignores it. It stays until
-  # rolling back to a Next image is off the table (docs/rewrite/CUTOVER.md),
-  # because manifests reach prod when they merge and the image only when it is
-  # promoted, so these values must suit both images at once.
-  K8S: "1"
   # The Go server reads this under its old name: "production" turns on Secure
   # cookies and the production Sentry sample rate.
   NODE_ENV: "production"

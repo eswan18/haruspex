@@ -14,10 +14,10 @@ steps:
   # No build args, and so no availableSecrets block: previews upload nothing
   # to Sentry. A source-map upload and a release per preview build is noise,
   # and previews are short-lived tailnet-only environments. This works because
-  # every build arg in the Dockerfile is optional: with no SENTRY_AUTH_TOKEN
-  # web/vite.config.ts emits no source maps and does not load the Sentry
-  # plugin at all, and with no SENTRY_RELEASE the binary and the bundle simply
-  # carry no release. Confirmed by running this exact arg set through a real
+  # every build arg and the one build secret in the Dockerfile are optional:
+  # without SENTRY_SOURCEMAPS web/vite.config.ts writes no source maps, without
+  # the sentry_auth_token secret the upload stage does nothing, and with no
+  # SENTRY_RELEASE the binary and the bundle simply carry no release. Confirmed by running this exact arg set through a real
   # `docker build`. If an upgrade ever makes the token mandatory, the fix is a
   # no-upload mode here, not wiring the secret in: uploading from previews is
   # the thing being avoided.

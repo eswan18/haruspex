@@ -39,7 +39,7 @@ One image, one Deployment, one origin. The Go binary serves:
 | `/api/v1/*` | The JSON API, for the frontend and for users' own clients |
 | `/api/health` | Health, same body as today |
 | `/api/unsubscribe` | The one-click unsubscribe POST, same contract as today |
-| `/oauth/login`, `/oauth/callback`, `/oauth/logout` | Sign-in against identity |
+| `/oauth/login`, `/oauth/callback` | Sign-in against identity (signing out is `POST /api/v1/logout`) |
 | `/mcp`, `/.well-known/oauth-protected-resource/mcp` | The MCP server and its metadata |
 | everything else | The frontend: static files, with `index.html` for any other path |
 
@@ -115,7 +115,7 @@ Components and CSS are carried over, not redrawn: the design language in
   with the page they wanted; a 403 or 404 shows the same refusal screens as
   today.
 - **Mocks:** MSW handlers built from the same types, used by component tests
-  and by Storybook.
+  (Storybook was planned here and was not carried over.)
 - **Email preview** stays in the browser with `marked`, as today, so its
   agreement with comms is still a JavaScript-side matter.
 
