@@ -24,6 +24,16 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    # TypeScript 7 is held back by hand. typescript-eslint (8.74 at the time
+    # of writing) accepts TypeScript below 6.1 only, and the smoke suite reads
+    # the generated types through the TypeScript compiler API, which 7
+    # replaces. Without this, Dependabot proposes the major every week, its
+    # checks fail, and the factory agent is sent to repair something it
+    # cannot. Remove the entry when typescript-eslint's peer range includes 7
+    # (`npm view typescript-eslint peerDependencies`).
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         applies-to: version-updates
@@ -41,6 +51,16 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    # TypeScript 7 is held back by hand. typescript-eslint (8.74 at the time
+    # of writing) accepts TypeScript below 6.1 only, and the smoke suite reads
+    # the generated types through the TypeScript compiler API, which 7
+    # replaces. Without this, Dependabot proposes the major every week, its
+    # checks fail, and the factory agent is sent to repair something it
+    # cannot. Remove the entry when typescript-eslint's peer range includes 7
+    # (`npm view typescript-eslint peerDependencies`).
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         applies-to: version-updates
