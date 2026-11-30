@@ -244,9 +244,19 @@ new image and prod stayed on `f4e3fcb` until promoted.
    PgBouncer (`api/internal/db/pooler_test.go`), which is run by hand: CI
    has no pooler, so nothing guards it automatically.
 8. **Follow-ups, none blocking:**
-   - Build time. The first (cold) main build took 4 min 19 s. Compare the
-     second, then look at where the time goes: the image runs `npm ci` for
-     the tools package and for the frontend, and compiles Go.
+   - Build and check times, as worked on after the cutover (2026-11-30):
+     - Pull request checks: 6 min 10 s to 3 min 18 s, by turning off
+       Postgres's JIT in the test databases (the Go suite alone went from
+       3 min 05 s to 1 min), running the smoke suite's spec files four at a
+       time, and running the Go, frontend and tools jobs side by side.
+     - Since then PR Checks also runs on main, so pull requests have a
+       cache to restore. Before that every cache belonged to one pull
+       request and none was ever reused.
+     - Image build: 76 to 97 s warm, 156 s when a branch changes `go.mod`
+       or the Dockerfile, 4 min 19 s cold. On trial: a zstd-compressed
+       build cache (`cloudbuild.yaml`).
+     - Considered and left: a larger build machine or runner, a separate
+       cache for previews, reusing CI's binaries in the image build.
    - Certificate verification for the database connection (decision 72):
      try it on a preview before it merges, since every deploy's migration
      step uses this connection. It changes nothing for a connection string
