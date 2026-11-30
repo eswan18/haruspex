@@ -49,7 +49,9 @@ The facts everything below rests on:
      judge build time by the second.
    - ArgoCD syncs the manifests to **both** environments at once. In prod this
      changes one thing for the still-running Next pods: `ARGON2_SALT` is no
-     longer injected, which nothing reads. No pod restarts because of it.
+     longer injected, which nothing reads. Removing it changes the pod spec,
+     so prod's pods do a rolling restart on the old image. (This said "no
+     pod restarts" until the day of the cutover; it was wrong.)
    - The image updater moves **staging** to the new tag. The pod's `migrate`
      initContainer runs first and should log `Already up to date (47
      migrations).`; then the Go server starts.
@@ -210,42 +212,46 @@ past that point means writing a down-migration first.
 
 ## 8. Not done yet
 
-As of 2026-11-29, after the rehearsal on a preview. The list written on
-2026-11-28 is in this file's history; what was on it and is now done: the
-API and `/mcp` are complete, CI checks the new stack, the smoke suite runs
-against the Go server, a page open across a deploy reloads itself once, the
-README, `CLAUDE.md` and the factory's rules describe the new layout, the
-database tests run, and the image has been built by Cloud Build (amd64) and
-run on a preview against real identity and a Neon branch.
+The cutover pull request merged on 2026-11-29 (`fc5575a`); staging took the
+new image and prod stayed on `f4e3fcb` until promoted.
 
-1. **The source-map upload has never run.** It is now a Dockerfile stage of
-   its own (`sourcemaps`), using the `sentry` CLI, so that the frontend
-   build never sees the token. Without a token it is verified (maps are
-   written when asked, none reach the image). With a token nothing has
-   been tried. A failed upload only warns: the first main build's log says
-   whether it worked, and the Sentry check in section 2 is the proof.
-2. **The Sentry token is a build arg, not a BuildKit secret.** It is scoped
-   to the `sourcemaps` stage and is not in the final image.
-3. **Mixed pods during a rollout.** With two replicas, old and new pods share
+1. **Done on the first main build: the source-map upload works** (66 files
+   uploaded for release `fc5575a`). That same build printed the Sentry token
+   in its log, because it was passed as a build argument and BuildKit prints
+   a command with its arguments filled in; it is also in that build's cache
+   in the registry. The token is a build secret from the next build on, and
+   **the token used on 2026-11-29 must be replaced in Sentry and in Secret
+   Manager (`forecasting_sentry_auth_token`).**
+2. **Mixed pods during a rollout.** With two replicas, old and new pods share
    the Service for a few seconds, and the frontend of one cannot use the
    other. Accepted as a blip.
-4. **Server-side Sentry is now on** in staging and prod (decision 48).
+3. **Server-side Sentry is now on** in staging and prod (decision 48).
    Expect server events where there were none. Panics only.
-5. **Browser events are no longer tunnelled** through `/monitoring`
+4. **Browser events are no longer tunnelled** through `/monitoring`
    (decision 42).
-6. **The runtime image still carries `npm` and `yarn`** from `node:24-alpine`.
+5. **The runtime image still carries `npm` and `yarn`** from `node:24-alpine`.
    Node is needed only for the migration runner.
-7. **Not seen working anywhere real:** Pub/Sub publishing (one notification of
+6. **Not seen working anywhere real:** Pub/Sub publishing (one notification of
    each type on staging), a real MCP client, Sentry receiving a browser
    event and a server panic.
-8. **Prod's database URL is Neon's pooled host.** Decision 68 is what makes
+7. **Prod's database URL is Neon's pooled host.** Decision 68 is what makes
    that safe. The failure and the fix were reproduced against a local
    PgBouncer (`api/internal/db/pooler_test.go`), which is run by hand: CI
    has no pooler, so nothing guards it automatically.
-9. **Follow-ups, none blocking:** certificate verification for the database
-   connection (off, as in the old app, in both `db/runner/runner.ts` and
-   `api/internal/db`); Storybook was not carried over; the two
-   Docker-backed tests of the compiled migration runner were deleted with
-   the old test harness; the bifrost registry's comments and the fleet notes
-   still describe Next; `K8S` stays in the base configmap until rolling back
-   to a Next image is off the table; bundle size (decision 44).
+8. **Follow-ups, none blocking:**
+   - Build time. The first (cold) main build took 4 min 19 s. Compare the
+     second, then look at where the time goes: the image runs `npm ci` for
+     the tools package and for the frontend, and compiles Go.
+   - Certificate verification for the database connection: done on branch
+     `db-verify-tls`, to be tried on a preview before prod.
+   - Storybook was not carried over.
+   - The two Docker-backed tests of the compiled migration runner were
+     deleted with the old test harness.
+   - The bifrost registry's comments (bifrost#91) and the fleet notes still
+     describe Next.
+   - `K8S` stays in the base configmap until rolling back to a Next image
+     is off the table.
+   - Bundle size (decision 44).
+   - The factory agent cannot add an API endpoint (`routes.json` is test
+     data); decide whether that should change when the middle tier is
+     loosened.

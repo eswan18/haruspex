@@ -9,8 +9,9 @@
 #   SENTRY_RELEASE       the commit's short SHA. Stamped into the Go binary
 #                        (main.release) and the browser bundle.
 #   SENTRY_SOURCEMAPS    "1" makes the frontend build write source maps.
-#   SENTRY_AUTH_TOKEN    when set, those maps are uploaded to Sentry in a
-#                        step of their own. The frontend build never sees it.
+# One build secret (optional), passed with `--secret`, never as an argument:
+#   sentry_auth_token    when given, those maps are uploaded to Sentry in a
+#                        stage of their own. The frontend build never sees it.
 #   SENTRY_ORG, SENTRY_PROJECT   for that upload only.
 #   VITE_SENTRY_DSN      the browser's DSN; defaults to the shared one below.
 #   VITE_SENTRY_RELEASE  defaults to SENTRY_RELEASE.
@@ -72,8 +73,8 @@ RUN VITE_SENTRY_DSN="$VITE_SENTRY_DSN" VITE_SENTRY_RELEASE="$VITE_SENTRY_RELEASE
 # with a writable node_modules, and nothing from that filesystem is executed
 # here. Only the build's output is copied in, as data, to a directory with
 # nothing else in it, and the CLI is run from outside it so a file planted in
-# the output cannot configure it. The token is an ARG of this stage alone,
-# never ENV, and the final image copies only dist/ from here.
+# the output cannot configure it. The token is a build secret mounted for
+# the one upload command, and the final image copies only dist/ from here.
 #
 # The upload injects debug IDs into the bundle, which is how Sentry pairs a
 # stack trace with its map. A failed upload costs legible stack traces, not
@@ -85,8 +86,14 @@ ARG SENTRY_RELEASE
 ARG VITE_SENTRY_RELEASE=$SENTRY_RELEASE
 ARG SENTRY_ORG
 ARG SENTRY_PROJECT
-ARG SENTRY_AUTH_TOKEN
-RUN if [ -n "$SENTRY_AUTH_TOKEN" ] && [ -n "$(find /upload/dist -name '*.map')" ]; then \
+# The token arrives as a BuildKit secret, mounted for this one command as an
+# environment variable. It must never be an ARG: a build argument's value is
+# printed in the build log as part of the command, and recorded in the build
+# cache that is pushed to the registry. (It was an ARG for one build, on
+# 2026-11-29, and that token was replaced.) Without the secret, as in a
+# preview or a local build, the variable is unset and nothing is uploaded.
+RUN --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
+    if [ -n "${SENTRY_AUTH_TOKEN:-}" ] && [ -n "$(find /upload/dist -name '*.map')" ]; then \
       /app/web/node_modules/.bin/sentry sourcemaps upload /upload/dist --release "$VITE_SENTRY_RELEASE" \
         || echo "WARNING: source maps were not uploaded to Sentry"; \
     fi

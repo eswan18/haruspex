@@ -257,3 +257,15 @@ over memory. Agents do not commit; the coordinator commits after each report.
 - Done since: Next app deleted, db/ in place (42ccbd0); README/CLAUDE.md;
   backend review fixes (exec mode, timeouts, stats for tokens); CUTOVER.md
   section 8 rewritten. Next: open the cutover PR as a draft so CI runs.
+- 2026-11-29 evening. PR 294 (draft) green at 974b975: sign-out fix (F2),
+  pooler test (1,407/3,000 failed in the old mode, 0 in the new), guard
+  drift test now a ceiling. Waiting on the owner's retest (5 items, above
+  plus: sign out from /account lands on plain /login) or his choice to
+  merge and retest on staging.
+- Parked for AFTER cutover: branch `db-verify-tls` (pushed, bdf0d03, no
+  PR): certificate verification in Go pool and migration runner. Open its
+  PR against main once 294 merges; needs a preview run; one conflict in
+  CUTOVER.md item 9 (keep go-rewrite's text). Owner to check whether the
+  prod secret carries `sslmode=require` (pgx: unverified).
+- bifrost#91 (registry comments) to merge after 294. Fleet notes
+  (`ibormeith/.claude/CLAUDE.md`) to update after 294.
