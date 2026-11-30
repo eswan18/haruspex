@@ -34,7 +34,7 @@ import { Pool, type PoolConfig } from "pg";
 
 import { verifyMigrations } from "./check";
 import { MIGRATION_MANIFEST } from "./manifest";
-import { sslFor } from "./ssl";
+import { checkedSsl } from "./ssl";
 
 /** A compiled migration set: migration name -> the module's `up`/`down`. */
 export type CompiledMigrations = Readonly<Record<string, Migration>>;
@@ -121,10 +121,12 @@ function waitedTooLongForLock(error: unknown): boolean {
  * advisory lock anyway; a pool would only hold connections a preview's small
  * Neon branch could use elsewhere. TLS is `./ssl.ts`'s rule, the one
  * `.config/kysely.config.ts` and the Go server use too: none for a loopback
- * host, and otherwise a verified certificate that names the host.
+ * host, and otherwise a verified certificate that names the host. It throws
+ * when the connection string's own parameters would undo that without saying
+ * `sslmode=disable` or `sslmode=no-verify` (see `checkedSsl`).
  */
 export function migrationPoolConfig(connectionString: string): PoolConfig {
-  return { connectionString, max: 1, ssl: sslFor(connectionString) };
+  return { connectionString, max: 1, ssl: checkedSsl(connectionString) };
 }
 
 /**
@@ -393,7 +395,14 @@ export async function runMigrationCli(
 
   io.info(`Migrating ${describeConnection(connectionString)}`);
 
-  const db = createMigrationDb(connectionString);
+  let db: Kysely<unknown>;
+  try {
+    db = createMigrationDb(connectionString);
+  } catch (error) {
+    // The TLS check (`checkedSsl`); its message never quotes the string.
+    io.error(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
   try {
     return await runMigrations(db, migrations, io);
   } catch (error) {

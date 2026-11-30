@@ -14,7 +14,7 @@ import { Kysely, PostgresDialect } from "kysely";
 import { defineConfig } from "kysely-ctl";
 import { Pool } from "pg";
 
-import { sslFor } from "../db/runner/ssl";
+import { checkedSsl } from "../db/runner/ssl";
 
 export default defineConfig({
   // A factory, so `migrate make` works with no database configured.
@@ -24,10 +24,11 @@ export default defineConfig({
       throw new Error("DATABASE_URL is not set: which database should this migrate?");
     }
     // The runner's TLS rule (db/runner/ssl.ts): none for localhost,
-    // 127.0.0.1 or ::1, and otherwise a verified certificate.
+    // 127.0.0.1 or ::1, and otherwise a verified certificate. It throws if
+    // the string's own parameters would undo that without saying so.
     return new Kysely({
       dialect: new PostgresDialect({
-        pool: new Pool({ connectionString, max: 10, ssl: sslFor(connectionString) }),
+        pool: new Pool({ connectionString, max: 10, ssl: checkedSsl(connectionString) }),
       }),
     });
   },

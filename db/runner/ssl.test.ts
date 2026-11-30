@@ -8,8 +8,8 @@ import * as tls from "node:tls";
 import { Client } from "pg";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { migrationPoolConfig } from "./runner";
-import { LOCAL_HOSTS, isLocalDatabase, sslFor } from "./ssl";
+import { migrationPoolConfig, runMigrationCli, type RunnerIo } from "./runner";
+import { LOCAL_HOSTS, checkedSsl, isLocalDatabase, sslFor } from "./ssl";
 
 const REMOTE = "postgresql://u:hunter2@db.example.test:5432/d";
 
@@ -59,7 +59,8 @@ describe("which hosts are local", () => {
 
 describe("what pg does with the runner's settings", () => {
   // pg lets the connection string's own TLS parameters override the ssl
-  // option, which is the runner's way out. These pin pg's reading of them.
+  // option. checkedSsl lets that through only for sslmode=disable and
+  // sslmode=no-verify; these pin what pg then does.
   const ssl = (connectionString: string): unknown =>
     new Client(migrationPoolConfig(connectionString)).ssl;
 
@@ -76,6 +77,82 @@ describe("what pg does with the runner's settings", () => {
     expect(ssl(`${REMOTE}?sslmode=no-verify`)).toEqual({
       rejectUnauthorized: false,
     });
+  });
+
+  it("verifies under sslmode=require and sslmode=verify-full (pg 8)", () => {
+    // pg replaces the option with {} for both: TLS with Node's defaults,
+    // which verify the certificate and the host name.
+    expect(ssl(`${REMOTE}?sslmode=require`)).toEqual({});
+    expect(ssl(`${REMOTE}?sslmode=verify-full`)).toEqual({});
+  });
+});
+
+describe("what the runner refuses", () => {
+  // pg reads these from the URL over the runner's ssl option. Each one would
+  // leave a remote connection without TLS or without verification, or means
+  // nothing pg recognises, and none of them says sslmode=disable or
+  // sslmode=no-verify.
+  const refused: Array<[name: string, query: string, pgWouldUse: unknown]> = [
+    ["an empty ssl", "?ssl=", false],
+    ["an empty sslmode and an empty ssl", "?sslmode=&ssl=", false],
+    ["ssl=0", "?ssl=0", false],
+    ["ssl=false, which pg keeps as a string", "?ssl=false", "false"],
+    ["ssl=no-verify, not sslmode=no-verify", "?ssl=no-verify", { rejectUnauthorized: false }],
+    ["libpq's require, which does not verify", "?uselibpqcompat=true&sslmode=require", { rejectUnauthorized: false }],
+  ];
+
+  it.each(refused)("refuses %s on a remote host", (_name, query, pgWouldUse) => {
+    // What pg alone would have done with the runner's option.
+    expect(
+      new Client({ connectionString: REMOTE + query, ssl: sslFor(REMOTE) }).ssl,
+    ).toEqual(pgWouldUse);
+
+    expect(() => checkedSsl(REMOTE + query)).toThrow();
+    expect(() => migrationPoolConfig(REMOTE + query)).toThrow();
+    try {
+      checkedSsl(REMOTE + query);
+    } catch (error) {
+      expect(String(error)).not.toContain("hunter2");
+      expect(String(error)).not.toContain("db.example.test");
+    }
+  });
+
+  it("refuses an empty or unrecognised ssl for a local host too", () => {
+    expect(() => checkedSsl("postgresql://u:p@localhost/d?ssl=")).toThrow(/ssl/);
+    expect(() => checkedSsl("postgresql://u:p@localhost/d?ssl=false")).toThrow(/ssl/);
+  });
+
+  it.each([
+    ["sslmode=disable", "?sslmode=disable"],
+    ["sslmode=no-verify", "?sslmode=no-verify"],
+    ["sslmode=disable, even after ssl=true", "?ssl=true&sslmode=disable"],
+    ["sslmode=require", "?sslmode=require"],
+    ["sslmode=verify-full", "?sslmode=verify-full"],
+    ["an empty sslmode, so the rule's", "?sslmode="],
+    ["ssl=true", "?ssl=true"],
+    ["ssl=1", "?ssl=1"],
+  ])("lets %s through on a remote host", (_name, query) => {
+    expect(checkedSsl(REMOTE + query)).toEqual({ rejectUnauthorized: true });
+  });
+
+  it("lets a local host through, ssl=0 included", () => {
+    expect(checkedSsl("postgresql://u:p@localhost:5432/d")).toBe(false);
+    expect(checkedSsl("postgresql://u:p@127.0.0.1:5432/d?ssl=0")).toBe(false);
+  });
+
+  it("makes the compiled runner's entry point fail before connecting", async () => {
+    const previous = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = `${REMOTE}?ssl=`;
+    const error: string[] = [];
+    const io: RunnerIo = { info: () => {}, error: (line) => error.push(line) };
+    try {
+      expect(await runMigrationCli({}, io)).toBe(1);
+      expect(error.join("\n")).toContain("ssl");
+      expect(error.join("\n")).not.toContain("hunter2");
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
   });
 });
 
