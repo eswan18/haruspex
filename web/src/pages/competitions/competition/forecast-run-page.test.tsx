@@ -128,23 +128,24 @@ describe("/competitions/[competitionId]/forecast", () => {
 
     await user.click(screen.getByRole("button", { name: "All 5 props" }));
     const show = within(screen.getByRole("group", { name: "Show" }));
-    const chips = within(screen.getByRole("group", { name: "Category" }));
+    const category = () => screen.getByRole("combobox", { name: "Category" });
     // It opens on the work outstanding: the one already forecast is not listed.
     expect(show.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
-    expect(chips.getByRole("button", { name: "All categories · 4" })).toHaveAttribute("aria-pressed", "true");
+    expect(category()).toHaveTextContent("All categories · 4");
     expect(screen.queryByRole("button", { name: /The bridge will reopen on time/ })).not.toBeInTheDocument();
 
     await user.click(show.getByRole("button", { name: "All" }));
-    expect(chips.getByRole("button", { name: "All categories · 5" })).toBeInTheDocument();
+    expect(category()).toHaveTextContent("All categories · 5");
     expect(screen.getByRole("button", { name: /The bridge will reopen on time\s*60%/ })).toBeInTheDocument();
 
-    await user.click(chips.getByRole("button", { name: "Sports · 1" }));
+    await user.click(category());
+    await user.click(await screen.findByRole("option", { name: "Sports · 1" }));
     expect(screen.queryByText(todoBinary.prop_text)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /The home side wins the final/ }));
 
     // The list closes on the prop tapped.
     expect(claim()).toHaveTextContent(sportsProp.prop_text);
-    expect(screen.queryByRole("group", { name: "Category" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Category" })).not.toBeInTheDocument();
     expect(screen.getByText("05")).toBeInTheDocument();
   });
 

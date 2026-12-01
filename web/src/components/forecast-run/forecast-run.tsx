@@ -15,6 +15,13 @@ import {
 } from "@/components/forecast-card/choice-entry";
 import { useChoiceForecastEntry } from "@/components/forecast-card/use-choice-forecast-entry";
 import Link from "@/components/link";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { MarkdownRenderer } from "@/components/markdown";
 import { useServerAction } from "@/hooks/use-server-action";
 import { isOpenToForecast } from "@/lib/owed-forecasts";
@@ -153,6 +160,9 @@ function CardFrame({
     </main>
   );
 }
+
+/** The category picker's value for "no category chosen". */
+const ALL_CATEGORIES = "__all__";
 
 /** Which props the list shows: the same three words as the open-props page. */
 type Stage = "todo" | "done" | "all";
@@ -614,25 +624,26 @@ export function ForecastRun({
             </button>
           ))}
         </span>
-      </div>
-      <div className="chips" role="group" aria-label="Category">
-        <button
-          type="button"
-          aria-pressed={category === null}
-          onClick={() => setCategory(null)}
-        >
-          All categories · {staged.length}
-        </button>
-        {categories.map((c) => (
-          <button
-            key={c}
-            type="button"
-            aria-pressed={category === c}
-            onClick={() => setCategory(c)}
+        {categories.length > 1 && (
+          <Select
+            value={category ?? ALL_CATEGORIES}
+            onValueChange={(v) => setCategory(v === ALL_CATEGORIES ? null : v)}
           >
-            {c} · {staged.filter((p) => categoryOf(p) === c).length}
-          </button>
-        ))}
+            <SelectTrigger className="riso-pick" aria-label="Category">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="riso-pick-list">
+              <SelectItem value={ALL_CATEGORIES}>
+                All categories · {staged.length}
+              </SelectItem>
+              {categories.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {c} · {staged.filter((p) => categoryOf(p) === c).length}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
       </div>
       <div>
         {rows.map(({ p, k }) => (

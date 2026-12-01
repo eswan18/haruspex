@@ -408,35 +408,18 @@ body:has(.hxr) { background: var(--riso-paper); }
   color: var(--ink);
 }
 .hxr .find::placeholder { color: var(--ink-faint); }
-.hxr .stage { padding-top: 0.875rem; }
-.hxr .stage .riso-seg button { min-height: 2.75rem; padding: 0 0.875rem; }
-.hxr .chips {
+/* one row under the search rule: how far along on the left, which category
+   on the right (the picker itself is .riso-pick, in globals) */
+.hxr .stage {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 0.75rem 1.5rem;
   padding: 0.875rem 0 0.5rem;
 }
-.hxr .chips button {
-  flex: none;
-  min-height: 2.75rem;
-  padding: 0 0.75rem;
-  background: transparent;
-  color: var(--ink);
-  border: 1px solid var(--ink);
-  border-radius: 0;
-  font-family: var(--mono);
-  font-size: 0.6875rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.hxr .chips button:hover { color: var(--red-text); border-color: var(--red-text); }
-.hxr .chips button[aria-pressed="true"] {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
-}
+.hxr .stage .riso-seg button { min-height: 2.75rem; padding: 0 0.875rem; }
+.hxr .stage .riso-pick { min-height: 2.75rem; }
 .hxr .rowbtn {
   display: grid;
   grid-template-columns: 2rem minmax(0, 1fr) auto;
@@ -536,7 +519,5 @@ body:has(.hxr) { background: var(--riso-paper); }
   .hxr .entry { margin-top: 1.5rem; }
   /* the plate goes full width, above previous and skip, under the thumb */
   .hxr .acts .plate { order: -1; flex: 1 1 100%; margin-left: 0; }
-  /* one row of category chips that scrolls sideways */
-  .hxr .chips { flex-wrap: nowrap; overflow-x: auto; }
 }
 `;
