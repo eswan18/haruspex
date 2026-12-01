@@ -63,20 +63,26 @@ export function shortDate(date: Date): string {
 /**
  * Opens the date picker behind `trigger`, steps forward a month at a time
  * until `date` is on show, and clicks it. The plain date picker closes
- * itself; the date-and-time picker is closed with Escape (its hour stays at
- * the default, 12:00 UTC).
+ * itself; the date-and-time picker, the one with an hour field, stays open
+ * and is closed with Escape (its hour stays at the default, 12:00 UTC).
+ *
+ * Which kind it is is read from the open calendar before the day is clicked,
+ * not from whether a calendar is still on screen after: the plain one stays
+ * on screen while it fades out, and an Escape sent then can arrive once it
+ * has gone and close the dialog it was opened from instead.
  */
 export async function pickDate(page: Page, trigger: Locator, date: Date) {
   await trigger.click();
   const label = `${MONTHS[date.getUTCMonth()]} ${ordinal(date.getUTCDate())}, ${date.getUTCFullYear()}`;
   const day = page.getByRole("button", { name: new RegExp(label) });
+  const nextMonth = page.getByRole("button", { name: /next month/i });
   for (let step = 0; step < 24 && !(await day.isVisible()); step++) {
-    await page.getByRole("button", { name: /next month/i }).click();
+    await nextMonth.click();
   }
   await expect(day).toBeVisible();
+  const staysOpen =
+    (await page.getByRole("spinbutton", { name: /^Hour/ }).count()) > 0;
   await day.click();
-  if (await page.getByRole("button", { name: /next month/i }).isVisible()) {
-    await page.keyboard.press("Escape");
-  }
-  await expect(page.getByRole("button", { name: /next month/i })).toBeHidden();
+  if (staysOpen) await page.keyboard.press("Escape");
+  await expect(nextMonth).toBeHidden();
 }
