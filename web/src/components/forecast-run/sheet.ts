@@ -207,6 +207,8 @@ body:has(.hxr) { background: var(--riso-paper); }
   max-width: 34rem;
   font-size: 0.9375rem;
   color: var(--ink-muted);
+  /* a pasted link is one unbreakable word, and would run off the sheet */
+  overflow-wrap: anywhere;
 }
 .hxr .entry { margin-top: 2.5rem; }
 
@@ -250,6 +252,24 @@ body:has(.hxr) { background: var(--riso-paper); }
   font-variant-numeric: tabular-nums;
 }
 .hxr .fig.unset { color: var(--ink-faint); }
+/* The figure is itself a field: type a number into it. The rule under it is
+   what says so, and carries the focus in the red ink. */
+.hxr .fig .typed {
+  width: 1.85em;
+  padding: 0 0 0.04em;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid var(--rule);
+  border-radius: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.hxr .fig .typed::placeholder { color: var(--ink-faint); opacity: 1; }
+.hxr .fig .typed:hover { border-bottom-color: var(--ink); }
+.hxr .fig .typed:focus { outline: none; border-bottom-color: var(--red-text); }
 .hxr .fig .pc { font-size: 0.4em; letter-spacing: 0; margin-left: 0.1em; }
 .hxr .scale {
   display: flex;
@@ -289,7 +309,7 @@ body:has(.hxr) { background: var(--riso-paper); }
   justify-content: space-between;
   gap: 1rem;
 }
-.hxr .opt .name { font-size: 1rem; font-weight: 600; }
+.hxr .opt .name { font-size: 1rem; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .hxr .opt .v {
   flex: none;
   font-family: var(--mono);
@@ -388,6 +408,8 @@ body:has(.hxr) { background: var(--riso-paper); }
   color: var(--ink);
 }
 .hxr .find::placeholder { color: var(--ink-faint); }
+.hxr .stage { padding-top: 0.875rem; }
+.hxr .stage .riso-seg button { min-height: 2.75rem; padding: 0 0.875rem; }
 .hxr .chips {
   display: flex;
   flex-wrap: wrap;

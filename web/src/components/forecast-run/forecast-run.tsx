@@ -154,6 +154,14 @@ function CardFrame({
   );
 }
 
+/** Which props the list shows: the same three words as the open-props page. */
+type Stage = "todo" | "done" | "all";
+const STAGES: { id: Stage; label: string }[] = [
+  { id: "todo", label: "To do" },
+  { id: "done", label: "Done" },
+  { id: "all", label: "All" },
+];
+
 /**
  * A yes/no prop: one percent, set with the slider, the steppers or a preset.
  * Nothing is set until the reader touches it, so Record waits for a touch.
@@ -184,6 +192,8 @@ function BinaryCard({
     showSuccessToast: false,
   });
   const busy = create.isLoading || update.isLoading;
+  // What is in the figure's field while it has focus; null when it does not.
+  const [typed, setTyped] = useState<string | null>(null);
   const set = (v: number) => onPct(Math.max(0, Math.min(100, Math.round(v))));
 
   const record = async () => {
@@ -218,7 +228,32 @@ function BinaryCard({
           −
         </button>
         <span className={pct === null ? "fig unset" : "fig"}>
-          {pct ?? "–"}
+          <input
+            className="typed"
+            value={typed ?? (pct === null ? "" : String(pct))}
+            inputMode="numeric"
+            maxLength={3}
+            placeholder="–"
+            aria-label="Type your forecast, percent"
+            onFocus={(e) => {
+              setTyped(pct === null ? "" : String(pct));
+              e.currentTarget.select();
+            }}
+            onChange={(e) => {
+              // Digits only, held to 0..100 as they are typed, so the figure
+              // on screen is always the one Record would save.
+              const digits = e.target.value.replace(/[^0-9]/g, "");
+              const next =
+                digits === "" ? "" : String(Math.min(100, Number(digits)));
+              setTyped(next);
+              if (next !== "") set(Number(next));
+            }}
+            onBlur={() => setTyped(null)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") e.currentTarget.blur();
+              if (e.key === "Enter" && pct !== null && !busy) void record();
+            }}
+          />
           <span className="pc">%</span>
         </span>
         <button
@@ -421,6 +456,8 @@ export function ForecastRun({
   const [listOpen, setListOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
+  // The list opens on the work outstanding, as the open-props page does.
+  const [stage, setStage] = useState<Stage>("todo");
   const [last, setLast] = useState<{ n: string; text: string } | null>(null);
   const [moved, setMoved] = useState(false);
 
@@ -464,6 +501,7 @@ export function ForecastRun({
     setListOpen(false);
     setQuery("");
     setCategory(null);
+    setStage("todo");
     setMoved(true);
   };
 
@@ -538,10 +576,14 @@ export function ForecastRun({
     p.category_name ?? "Uncategorised";
   const categories = Array.from(new Set(list.map(categoryOf))).sort();
   const needle = query.trim().toLowerCase();
+  const inStage = (p: PropWithUserForecast) =>
+    stage === "all" || (stage === "done") === isSaved(p);
+  const staged = list.filter(inStage);
   const rows = list
     .map((p, k) => ({ p, k }))
     .filter(
       ({ p }) =>
+        inStage(p) &&
         (category === null || categoryOf(p) === category) &&
         (needle === "" ||
           `${p.prop_text} ${p.prop_notes ?? ""} ${categoryOf(p)}`
@@ -559,13 +601,27 @@ export function ForecastRun({
         placeholder="Search props…"
         aria-label="Search props"
       />
+      <div className="stage">
+        <span className="riso-seg" role="group" aria-label="Show">
+          {STAGES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={stage === s.id}
+              onClick={() => setStage(s.id)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </span>
+      </div>
       <div className="chips" role="group" aria-label="Category">
         <button
           type="button"
           aria-pressed={category === null}
           onClick={() => setCategory(null)}
         >
-          All · {n}
+          All categories · {staged.length}
         </button>
         {categories.map((c) => (
           <button
@@ -574,7 +630,7 @@ export function ForecastRun({
             aria-pressed={category === c}
             onClick={() => setCategory(c)}
           >
-            {c} · {list.filter((p) => categoryOf(p) === c).length}
+            {c} · {staged.filter((p) => categoryOf(p) === c).length}
           </button>
         ))}
       </div>
@@ -596,7 +652,13 @@ export function ForecastRun({
           </button>
         ))}
       </div>
-      {rows.length === 0 && <p className="none">No props match that search.</p>}
+      {rows.length === 0 && (
+        <p className="none">
+          {stage === "todo" && staged.length === 0
+            ? "Nothing left to do: every prop has your forecast."
+            : "No props match those filters."}
+        </p>
+      )}
     </main>
   );
 
@@ -657,6 +719,7 @@ export function ForecastRun({
               setListOpen(!listOpen);
               setQuery("");
               setCategory(null);
+              setStage("todo");
             }}
           >
             {listOpen ? "Close list ×" : `All ${n} props`}

@@ -127,10 +127,16 @@ describe("/competitions/[competitionId]/forecast", () => {
     await screen.findByRole("heading", { level: 2, name: todoBinary.prop_text });
 
     await user.click(screen.getByRole("button", { name: "All 5 props" }));
+    const show = within(screen.getByRole("group", { name: "Show" }));
     const chips = within(screen.getByRole("group", { name: "Category" }));
-    expect(chips.getByRole("button", { name: "All · 5" })).toHaveAttribute("aria-pressed", "true");
+    // It opens on the work outstanding: the one already forecast is not listed.
+    expect(show.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
+    expect(chips.getByRole("button", { name: "All categories · 4" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /The bridge will reopen on time/ })).not.toBeInTheDocument();
+
+    await user.click(show.getByRole("button", { name: "All" }));
+    expect(chips.getByRole("button", { name: "All categories · 5" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /The bridge will reopen on time\s*60%/ })).toBeInTheDocument();
-    expect(screen.getAllByText("To do")).toHaveLength(4);
 
     await user.click(chips.getByRole("button", { name: "Sports · 1" }));
     expect(screen.queryByText(todoBinary.prop_text)).not.toBeInTheDocument();
@@ -140,6 +146,16 @@ describe("/competitions/[competitionId]/forecast", () => {
     expect(claim()).toHaveTextContent(sportsProp.prop_text);
     expect(screen.queryByRole("group", { name: "Category" })).not.toBeInTheDocument();
     expect(screen.getByText("05")).toBeInTheDocument();
+  });
+
+  it("takes a figure typed into the field", async () => {
+    renderApp("/competitions/1/forecast", { handlers: world() });
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { level: 2, name: todoBinary.prop_text });
+
+    await user.type(screen.getByRole("textbox", { name: "Type your forecast, percent" }), "37");
+    expect(screen.getByRole("slider", { name: "Your forecast, percent" })).toHaveValue("37");
+    expect(record(/^Record & next/)).toBeEnabled();
   });
 
   it("says so when nothing is open", async () => {
