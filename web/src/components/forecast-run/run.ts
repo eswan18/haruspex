@@ -38,17 +38,33 @@ export const KIND_WORD: Record<PropKind, string> = {
 /** A binary forecast as the run prints it: "62%". */
 export const binaryLabel = (p: number) => `${toPercent(p)}%`;
 
-/** A choice forecast as the run prints it: one figure per option, "50 / 30 / 20". */
+/** The most options whose figures still fit on a list row, side by side. */
+const FIGURES_IN_A_ROW = 3;
+
+/**
+ * A choice forecast as the run prints it. Up to three options print a figure
+ * each, "50 / 30 / 20". More than that cannot fit on a row (fifteen figures
+ * squeezed the claim beside them into a one-letter column), so the row says
+ * how many options there are and the prop's own card shows the figures.
+ */
 export function choiceLabel(
   values: ChoiceEntryValues,
   optionIds: readonly number[],
 ): string {
+  if (optionIds.length > FIGURES_IN_A_ROW) return `${optionIds.length} options`;
   return optionIds
     .map((id) => {
       const v = values[id];
       return v === null || v === undefined ? "–" : String(toPercent(v));
     })
     .join(" / ");
+}
+
+/** The line under a card after a save: "✓ 03 recorded at 62%". */
+export function receipt(position: string, label: string): string {
+  return /options$/.test(label)
+    ? `✓ ${position} recorded`
+    : `✓ ${position} recorded at ${label}`;
 }
 
 /** The reader's forecast already on the server, as the run prints it. */

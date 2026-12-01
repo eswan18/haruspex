@@ -30,6 +30,7 @@ import { isChoiceKind } from "@/lib/prop-kind";
 import {
   KIND_WORD,
   choiceLabel,
+  receipt,
   nextTodo,
   pad,
   serverLabel,
@@ -126,7 +127,7 @@ function CardFrame({
 
       {nav.last && (
         <p className="last mono">
-          ✓ {nav.last.n} recorded at {nav.last.text}
+          {receipt(nav.last.n, nav.last.text)}
         </p>
       )}
 

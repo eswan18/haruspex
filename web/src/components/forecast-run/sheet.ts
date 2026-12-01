@@ -447,6 +447,7 @@ body:has(.hxr) { background: var(--riso-paper); }
 .hxr .rowbtn .t { font-size: 0.9375rem; overflow-wrap: anywhere; }
 .hxr .rowbtn.here .t { font-weight: 700; }
 .hxr .rowbtn .f {
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 0.875rem;
   font-weight: 700;
