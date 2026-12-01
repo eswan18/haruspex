@@ -143,6 +143,34 @@ export function usePropsWithUserForecasts(
 }
 
 /**
+ * E25 for one reader in several competitions at once (the dashboard asks for
+ * every live season, to count what the reader still owes). Same key and
+ * request as `usePropsWithUserForecasts`, so the cache is shared with the
+ * competition pages and a forecast save's invalidation refreshes these too.
+ * One result per id, in the order given; a failure stays on its own result.
+ */
+export function usePropsWithUserForecastsFor(
+  userId: number | undefined,
+  competitionIds: readonly number[],
+  options: QueryOptions = {},
+) {
+  return useQueries({
+    queries: competitionIds.map((competitionId) => ({
+      queryKey: keys.props.withForecasts({
+        user_id: userId ?? -1,
+        competition_id: competitionId,
+      }),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<PropWithUserForecast[]>("/props/with-forecasts", {
+          query: { user_id: userId, competition_id: competitionId },
+          signal,
+        }),
+      enabled: userId !== undefined && (options.enabled ?? true),
+    })),
+  });
+}
+
+/**
  * E26 `GET /forecasts/recently-resolved` (`getRecentlyResolvedForecasts`):
  * newest settled forecasts first. `limit` defaults to 3, as the server does.
  */

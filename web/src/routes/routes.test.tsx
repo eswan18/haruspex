@@ -1,18 +1,20 @@
 import { screen } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { users } from "@/mocks/fixtures";
-import { sessionHandlers } from "@/mocks/handlers";
+import { apiPath, sessionHandlers } from "@/mocks/handlers";
 import { renderApp } from "@/test/render";
 
 import { routes } from "./route-table";
 
 describe("the route table", () => {
-  it("has all 31 pages of frontend.md §2.1, once each", () => {
+  // 31 from frontend.md §2.1, plus the forecasting run (32), which is new.
+  it("has all 31 pages of frontend.md §2.1, and the run, once each", () => {
     expect(routes.map((route) => route.page).sort((a, b) => a - b)).toEqual(
-      Array.from({ length: 31 }, (_, index) => index + 1),
+      Array.from({ length: 32 }, (_, index) => index + 1),
     );
-    expect(new Set(routes.map((route) => route.path)).size).toBe(31);
+    expect(new Set(routes.map((route) => route.path)).size).toBe(32);
   });
 
   it("guards each page as the old app did", () => {
@@ -51,6 +53,7 @@ describe("the route table", () => {
       "/admin/suggested-props": "admin",
       "/admin/stats": "admin",
       "/admin/forecast-progress": "admin",
+      "/competitions/:competitionId/forecast": "signed-in",
     });
   });
 
@@ -117,6 +120,7 @@ const PORTED: Record<string, { heading: string } | { text: string }> = {
   "/competitions/:competitionId/props/:propId": {
     heading: "It will rain in Chicago on Friday",
   },
+  "/competitions/:competitionId/forecast": { heading: "2026 Public Season" },
 };
 
 describe("every route renders behind the mock API", () => {
@@ -126,7 +130,15 @@ describe("every route renders behind the mock API", () => {
     "%s",
     async (_path, route) => {
       const { router } = renderApp(route.example, {
-        handlers: sessionHandlers({ user: users.admin }),
+        handlers: [
+          // On `/` a reader who owes forecasts gets a modal dialog over the
+          // dashboard, which hides the shell from role queries; this check is
+          // about the shell, so there the admin owes nothing.
+          ...(route.path === "/"
+            ? [http.get(apiPath("/props/with-forecasts"), () => HttpResponse.json([]))]
+            : []),
+          ...sessionHandlers({ user: users.admin }),
+        ],
       });
 
       // The page itself, inside the shell.

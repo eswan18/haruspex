@@ -23,6 +23,11 @@ const PHASE_OF: Record<CompetitionStatus, SeasonPhase> = {
   upcoming: "final",
 };
 
+/** Where a season is in its life, as the dashboard reads it. */
+export function seasonPhase(competition: Competition, now: Date): SeasonPhase {
+  return PHASE_OF[getCompetitionStatusFromObject(competition, now)];
+}
+
 /**
  * One season's line on the dashboard. Pure, so the ranking is testable without
  * transitively importing `lib/database.ts`.
@@ -58,7 +63,7 @@ export function buildStanding({
   return {
     id: competition.id,
     name: competition.name,
-    phase: PHASE_OF[getCompetitionStatusFromObject(competition, now)],
+    phase: seasonPhase(competition, now),
     isPrivate: competition.is_private,
     leaders: ranked.slice(0, 3),
     you: mine ? { rank: mine.rank, score: mine.score } : null,

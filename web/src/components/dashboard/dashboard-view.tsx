@@ -1,5 +1,7 @@
 import Link from "@/components/link";
+import type { Owed } from "@/lib/owed-forecasts";
 
+import { forecastRunHref, shortDate } from "./forecast-nudge";
 import { SeasonFilter } from "./season-filter";
 
 import {
@@ -46,6 +48,12 @@ export interface Standing {
   leaders: { userId: number; userName: string; score: number }[];
   you: { rank: number; score: number } | null;
   fieldSize: number;
+  /**
+   * What the reader still owes a season taking forecasts. Absent until that
+   * read settles (the dashboard does not wait for it), and for a season that
+   * is not live.
+   */
+  owed?: Pick<Owed, "toForecast" | "open" | "closesAt">;
 }
 
 export interface ResolvedItem {
@@ -319,9 +327,52 @@ body:has(.hxd) { background: var(--riso-paper); }
   .hxd .compact .name { grid-area: 1 / 1; }
   .hxd .compact .fig { grid-area: 1 / 2; text-align: right; }
   .hxd .compact .tag { grid-area: 2 / 2; width: auto; text-align: right; }
+  .hxd .compact .owed { grid-column: 1 / -1; }
 }
 
+/* ---- what a season taking forecasts still wants from you ----
+   A quiet line, not a plate: the red is the count of what is still to do, and
+   the link is the way back in once the landing notice has been put away. */
+.hxd .owed {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.375rem 1rem;
+  margin-top: 1.25rem;
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.hxd .owed .todo { color: var(--red-text); font-weight: 700; }
+.hxd .owed .done { color: var(--ink-muted); }
+.hxd .owed .go {
+  margin-left: auto;
+  padding: 0.75rem 0;
+  color: var(--ink);
+}
+.hxd .owed .go:hover { color: var(--red-text); }
+.hxd .owed .go:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.hxd .compact .owed { flex-basis: 100%; margin-top: 0; }
+
 `;
+
+/** "12 to forecast · 0 of 12 done · closes 31 Dec · Start forecasting →" */
+function OwedLine({ standing }: { standing: Standing }) {
+  const { owed } = standing;
+  if (!owed || owed.toForecast === 0) return null;
+  return (
+    <div className="owed">
+      <span className="todo">{owed.toForecast} to forecast</span>
+      <span className="done">
+        {owed.open - owed.toForecast} of {owed.open} done
+        {owed.closesAt !== null && ` · closes ${shortDate(owed.closesAt)}`}
+      </span>
+      <Link className="go" href={forecastRunHref(standing.id)}>
+        Start forecasting →
+      </Link>
+    </div>
+  );
+}
 
 function Rank({ n }: { n: number }) {
   const text = ordinal(n);
@@ -375,6 +426,8 @@ function FeaturedSeason({
           ))}
         </div>
       )}
+
+      <OwedLine standing={standing} />
     </section>
   );
 }
@@ -403,6 +456,7 @@ function CompactSeason({ standing }: { standing: Standing }) {
       <span className="tag">
         <CompetitionStamp state={STAMP_OF[standing.phase]} />
       </span>
+      <OwedLine standing={standing} />
     </div>
   );
 }
