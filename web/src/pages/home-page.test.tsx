@@ -9,6 +9,17 @@ import { forecastsHandlers } from "@/mocks/forecasts";
 import { apiPath, failEndpoint, sessionHandlers } from "@/mocks/handlers";
 import { renderApp } from "@/test/render";
 
+/*
+ * When the reader owes forecasts, the dashboard opens a "forecasts open"
+ * dialog over itself, which hides the page from role queries; the default
+ * mock world owes a few. These tests are about the dashboard underneath, so
+ * their reader owes nothing. The dialog has its own tests
+ * (components/dashboard/forecast-nudge.test.tsx).
+ */
+const owesNothing = http.get(apiPath("/props/with-forecasts"), () =>
+  HttpResponse.json([]),
+);
+
 describe("/ signed out", () => {
   it("is the landing page, with a way in", async () => {
     renderApp("/", { handlers: sessionHandlers({ user: null }) });
@@ -24,7 +35,9 @@ describe("/ signed out", () => {
 
 describe("/ signed in", () => {
   it("renders the dashboard from the default mock API", async () => {
-    renderApp("/", { handlers: sessionHandlers({ user: users.member }) });
+    renderApp("/", {
+      handlers: [owesNothing, ...sessionHandlers({ user: users.member })],
+    });
     // The member's seasons: the open public one and the private one, but not
     // the upcoming one (for anyone, admins included).
     expect(await screen.findByRole("heading", { name: "Public competitions" })).toBeInTheDocument();
@@ -51,7 +64,9 @@ describe("/ signed in", () => {
   });
 
   it("hides the upcoming season from an admin too", async () => {
-    renderApp("/", { handlers: sessionHandlers({ user: users.admin }) });
+    renderApp("/", {
+      handlers: [owesNothing, ...sessionHandlers({ user: users.admin })],
+    });
     await screen.findByRole("heading", { name: "Recently resolved" });
     expect(screen.queryByText(/2999 Future Season/)).not.toBeInTheDocument();
   });
@@ -107,6 +122,7 @@ describe("/ signed in", () => {
   it("leaves a failed read empty rather than showing a sheet", async () => {
     renderApp("/", {
       handlers: [
+        owesNothing,
         ...sessionHandlers({ user: users.member }),
         failEndpoint("get", "/forecasts/recently-resolved", 403, "UNAUTHORIZED", "No"),
         failEndpoint("get", "/competitions/1/scores", 404, "NOT_FOUND", "Gone"),
@@ -139,11 +155,13 @@ describe("/ signed in", () => {
       forecasts_close_date: new Date("2019-06-01T00:00:00Z"),
       end_date: new Date("2019-12-31T00:00:00Z"),
     };
-    const world = () =>
-      sessionHandlers({
+    const world = () => [
+      owesNothing,
+      ...sessionHandlers({
         user: users.member,
         competitions: [competitions.open, finished],
-      });
+      }),
+    ];
 
     it("hides finished seasons by default and says how many", async () => {
       renderApp("/", { handlers: world() });

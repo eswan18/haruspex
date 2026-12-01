@@ -81,6 +81,16 @@ const SWEEP: Sweep[] = [
     },
   },
   {
+    route: "/competitions/:competitionId/forecast",
+    url: `/competitions/${seed.competition.id}/forecast`,
+    as: "reader",
+    // The run's head is there whether or not anything is left to forecast.
+    shows: async (page) => {
+      await h1(page, seed.competition.name);
+      await expect(page.getByText("Forecasting", { exact: true })).toBeVisible();
+    },
+  },
+  {
     route: "/competitions/:competitionId/props/awaiting",
     url: `/competitions/${seed.competition.id}/props/awaiting`,
     as: "reader",

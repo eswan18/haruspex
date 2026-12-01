@@ -793,6 +793,244 @@
   align-self: center;
 }
 
+/* The same notice once its dialog has been put away: a band across the top
+   of the dashboard, there until the reader owes nothing or forecasting
+   closes. Out here because it sits above the dashboard's sheet, not in it. */
+.riso-forecast-band {
+  background: var(--riso-ink);
+  color: var(--riso-paper);
+  font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+}
+.riso-forecast-band .in {
+  max-width: 58rem;
+  margin: 0 auto;
+  padding: 0.75rem 1.75rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.625rem 1.25rem;
+}
+.riso-forecast-band .tag,
+.riso-forecast-band .when,
+.riso-forecast-band .go {
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  text-transform: uppercase;
+}
+.riso-forecast-band .tag {
+  flex: none;
+  font-size: 0.6875rem;
+  letter-spacing: 0.16em;
+  border: 1px solid currentColor;
+  padding: 2px 0.5rem;
+}
+.riso-forecast-band .msg {
+  flex: 1 1 15rem;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.riso-forecast-band .msg b {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.riso-forecast-band .when {
+  display: block;
+  margin-top: 0.1875rem;
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  color: color-mix(in oklab, var(--riso-paper) 78%, transparent);
+}
+.riso-forecast-band .go {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 1.25rem;
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  background: var(--riso-paper);
+  color: var(--riso-ink);
+  font-size: 0.75rem;
+  letter-spacing: 0.16em;
+  font-weight: 700;
+  text-decoration: none;
+}
+.riso-forecast-band .go:hover {
+  background: var(--riso-red);
+  color: var(--riso-paper);
+}
+.riso-forecast-band .go:focus-visible {
+  outline: 2px solid var(--riso-red);
+  outline-offset: 2px;
+}
+@media (max-width: 40rem) {
+  .riso-forecast-band .go {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+}
+
+/* ---- the dashboard's "forecasts open" notice ---------------------------
+   (components/dashboard/forecast-nudge.tsx.) A centred plate on a wide
+   screen; on a phone a sheet pinned to the bottom edge, full width and ruled
+   only along its top. The kicker is the dialog's title, as on every dialog
+   here; the sentence under it is the description, set large. */
+.riso-dialog.riso-nudge {
+  display: block;
+  max-width: 30rem;
+  padding: 1rem 1.75rem 1.75rem;
+}
+/* the panel takes focus on arrival (forecast-nudge.tsx); it is not a control */
+.riso-dialog.riso-nudge:focus {
+  outline: none;
+}
+.riso-nudge .riso-dialog-title {
+  padding-right: 2.75rem;
+}
+/* The close mark sits in the kicker row, with a full-size touch target. */
+.riso-nudge .riso-dialog-close {
+  top: 0.25rem;
+  right: 1rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.riso-nudge .riso-dialog-close svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.riso-dialog .riso-nudge-claim {
+  margin: 1.25rem 0 0;
+  font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  font-size: 1.625rem;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--riso-ink);
+  text-wrap: balance;
+}
+.riso-nudge-count {
+  display: flex;
+  align-items: flex-end;
+  gap: 1.25rem;
+  margin-top: 1.75rem;
+}
+/* the count, printed the way the dashboard prints a rank: ink over a red
+   impression set off by the misregistration */
+.riso-nudge-fig {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 800;
+  font-size: 5.5rem;
+  line-height: 0.82;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+}
+.riso-nudge-fig .ghost {
+  position: absolute;
+  inset: 0;
+  color: var(--riso-red);
+  transform: translate(6px, 6px);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.riso-nudge-fig .ink {
+  position: relative;
+}
+.riso-nudge-cap {
+  padding-bottom: 0.125rem;
+}
+.riso-nudge-cap .what {
+  display: block;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.riso-nudge-cap .when {
+  display: block;
+  margin-top: 0.375rem;
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: color-mix(in oklab, var(--riso-ink) 70%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.riso-nudge-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  margin-top: 1.75rem;
+}
+.riso-nudge-go {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+  min-height: 3.25rem;
+  padding: 0 1.25rem;
+  background: var(--riso-ink);
+  color: var(--riso-paper);
+  text-decoration: none;
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  font-size: 0.8125rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-weight: 700;
+  transition: background-color 120ms ease;
+}
+.riso-nudge-go:hover {
+  background: var(--riso-red);
+  color: var(--riso-paper);
+}
+.riso-nudge-go:focus-visible {
+  outline: 2px solid var(--riso-red);
+  outline-offset: 3px;
+}
+/* "Not now" keeps its underline at the words; the hit area is grown around
+   it instead, to a full touch target. */
+.riso-nudge .quit {
+  position: relative;
+}
+.riso-nudge .quit::after {
+  content: "";
+  position: absolute;
+  inset: -0.875rem -0.75rem;
+}
+@media (max-width: 40rem) {
+  .riso-dialog.riso-nudge {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    translate: none;
+    width: 100%;
+    max-width: none;
+    border-width: 3px 0 0;
+    padding: 0.75rem 1.25rem calc(1.75rem + env(safe-area-inset-bottom, 0px));
+    /* rise from the edge rather than zoom from the middle */
+    --tw-enter-scale: 1;
+    --tw-exit-scale: 1;
+    --tw-enter-translate-y: 1.5rem;
+    --tw-exit-translate-y: 1.5rem;
+  }
+  .riso-nudge .riso-dialog-close {
+    top: 0;
+    right: 0.5rem;
+  }
+  .riso-nudge-go {
+    flex-basis: 100%;
+  }
+  .riso-nudge .quit {
+    margin: 0 auto;
+  }
+}
+
 /* ---------------------------------------------------------------------------
    The chrome that is always on: toasts, the mobile drawer, and the banners
    above the navbar. Same reason these live here as the dialogs — Radix

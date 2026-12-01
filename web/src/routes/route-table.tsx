@@ -73,6 +73,7 @@ const FeatureFlagsPage = lazy(() => import("@/pages/admin/feature-flags/feature-
 const SuggestedPropsPage = lazy(() => import("@/pages/admin/suggested-props/suggested-props-page"));
 const AdminStatsPage = lazy(() => import("@/pages/admin/stats/stats-page"));
 const ForecastProgressPage = lazy(() => import("@/pages/admin/forecast-progress/forecast-progress-page"));
+const ForecastRunPage = lazy(() => import("@/pages/competitions/competition/forecast-run-page"));
 
 export const routes: readonly AppRoute[] = [
   {
@@ -353,5 +354,15 @@ export const routes: readonly AppRoute[] = [
     access: "admin",
     Component: ForecastProgressPage,
     loading: loading.adminForecastProgress,
+  },
+  {
+    // New with the "forecasts open" notice; frontend.md §2.1 has no row 32 yet.
+    page: 32,
+    path: "/competitions/:competitionId/forecast",
+    example: "/competitions/1/forecast",
+    name: "Forecasting run",
+    access: "signed-in",
+    Component: ForecastRunPage,
+    loading: loading.competition,
   },
 ];

@@ -221,6 +221,14 @@ export function CompetitionOverview({
                     All {counts.open} open →
                   </Link>
                 )}
+                {counts.toForecast > 0 && (
+                  <Link
+                    className="aside"
+                    href={`/competitions/${data.id}/forecast`}
+                  >
+                    Forecast them →
+                  </Link>
+                )}
               </span>
             </h2>
 

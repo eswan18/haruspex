@@ -81,6 +81,8 @@ afterEach(() => {
   // last test's toast would still be showing in the next test's Toaster.
   toast({}).dismiss();
   window.localStorage.clear();
+  // The dashboard remembers a put-away "forecasts open" notice here.
+  window.sessionStorage.clear();
   vi.restoreAllMocks();
 });
 

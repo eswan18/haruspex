@@ -45,6 +45,10 @@
  * toast is "Success" / `successMessage` (default "Operation completed
  * successfully"); the failure toast is "Error" / the message, destructive;
  * the toast comes before the callback.
+ *
+ * 6. One more new option, `showSuccessToast` (default: `showToast`): `false`
+ *    keeps the failure toast but drops the success one, for a surface that
+ *    saves many times in a row and says so itself (the forecasting run).
  */
 import { useCallback } from "react";
 import {
@@ -67,6 +71,8 @@ export interface UseServerActionOptions<TResult = void> {
   onSuccess?: (data: TResult) => void;
   onError?: (error: string, code?: string) => void;
   showToast?: boolean;
+  /** Whether a success is toasted. Default: `showToast`. */
+  showSuccessToast?: boolean;
   successMessage?: string;
   /** Query keys to invalidate after a success (API.md §4 "Invalidates"). */
   invalidates?: readonly QueryKey[];
@@ -89,6 +95,7 @@ export function useServerAction<TParams = void, TResult = void>(
     onSuccess,
     onError,
     showToast = true,
+    showSuccessToast = showToast,
     successMessage = "Operation completed successfully",
     invalidates,
   } = options;
@@ -126,7 +133,7 @@ export function useServerAction<TParams = void, TResult = void>(
         };
       }
 
-      if (showToast) {
+      if (showSuccessToast) {
         toast({
           title: "Success",
           description: successMessage,
@@ -150,6 +157,7 @@ export function useServerAction<TParams = void, TResult = void>(
       onSuccess,
       onError,
       showToast,
+      showSuccessToast,
       successMessage,
       invalidates,
       queryClient,

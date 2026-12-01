@@ -21,6 +21,8 @@ import {
 interface UseChoiceForecastEntryOptions {
   /** Called after a successful save. The save already invalidates the queries that hold the prop. */
   onSaved?: () => void;
+  /** `false` drops the "Forecast saved!" toast; a failure is still toasted. Default `true`. */
+  showSuccessToast?: boolean;
 }
 
 interface ChoiceForecastEntry {
@@ -52,7 +54,7 @@ interface ChoiceForecastEntry {
  */
 export function useChoiceForecastEntry(
   prop: PropWithUserForecast,
-  { onSaved }: UseChoiceForecastEntryOptions = {},
+  { onSaved, showSuccessToast = true }: UseChoiceForecastEntryOptions = {},
 ): ChoiceForecastEntry {
   // `one_of` is the safe fallback for a non-choice prop: an empty entry never
   // totals 100%, so `canSave` stays false.
@@ -81,6 +83,7 @@ export function useChoiceForecastEntry(
     successMessage: "Forecast saved!",
     invalidates: saveChoiceForecastInvalidates,
     onSuccess: onSaved,
+    showSuccessToast,
   });
 
   const setValue = useCallback((optionId: number, value: number) => {
