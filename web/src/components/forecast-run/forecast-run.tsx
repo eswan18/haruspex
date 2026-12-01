@@ -7,7 +7,6 @@ import {
   updateForecastInvalidates,
 } from "@/api/hooks/forecasts";
 import type { Competition, PropWithUserForecast } from "@/api/types.gen";
-import { shortDate } from "@/components/dashboard/forecast-nudge";
 import {
   entryTotalPercent,
   valuesFromOptions,
@@ -24,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import { MarkdownRenderer } from "@/components/markdown";
 import { useServerAction } from "@/hooks/use-server-action";
-import { isOpenToForecast } from "@/lib/owed-forecasts";
+import { isOpenToForecast, shortDate } from "@/lib/owed-forecasts";
 import { isChoiceKind } from "@/lib/prop-kind";
 
 import {

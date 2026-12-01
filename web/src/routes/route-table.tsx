@@ -356,7 +356,8 @@ export const routes: readonly AppRoute[] = [
     loading: loading.adminForecastProgress,
   },
   {
-    // New with the "forecasts open" notice; frontend.md §2.1 has no row 32 yet.
+    // Added after the rewrite. frontend.md §2.1 records the old app's 31
+    // pages, so it has no row 32 and is not getting one.
     page: 32,
     path: "/competitions/:competitionId/forecast",
     example: "/competitions/1/forecast",

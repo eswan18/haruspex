@@ -610,6 +610,37 @@ not be framed.
 - **Pages** are rows in `routes/route-table.tsx` plus a file under `pages/`.
   A new route also needs an entry in `e2e/routes.e2e.ts`.
 
+### Forecasts owed: the notice and the forecasting run
+
+A reader "owes" a prop when it is open for forecasting, not voided, and has
+none of their forecasts. `web/src/lib/owed-forecasts.ts` is the one place
+that says so (`isOwed`, `owedIn`); the dashboard, the competition overview
+and the run all use it, so their counts cannot disagree. There is no
+endpoint for it: the dashboard reads each live competition's props
+(`usePropsWithUserForecastsFor`, the same query keys the run reads) and
+counts.
+
+- **The notice** (`components/dashboard/forecast-nudge.tsx`). On landing, a
+  reader who owes forecasts gets a dialog for one competition, the one whose
+  forecasts close soonest (`pickNudge`). It opens once: putting it away, or
+  following it, is remembered per competition in `localStorage`
+  (`nudge-cadence.ts`, the one place that decides this). From then on a band
+  across the top of the dashboard says the same thing, and cannot be
+  dismissed, until the reader owes nothing there or forecasting closes. Each
+  season's row also carries "N to forecast".
+- **The run** (`/competitions/:id/forecast`, `components/forecast-run/`).
+  One open prop at a time. The order is fixed when the page first has the
+  props: a refetch after a save updates each prop but never reorders the run
+  or drops the prop on screen. Record saves through the same mutations as the
+  open-props page, with the success toast off (`showSuccessToast: false` on
+  `useServerAction`); the line under the card is the receipt. Choice props
+  reuse `useChoiceForecastEntry` and its rules.
+- **In tests**, the default mock data has the member owing forecasts, so a
+  test that renders `/` gets the dialog over the page, and Radix hides
+  everything behind a dialog from role queries. Pass a handler that answers
+  `/props/with-forecasts` with `[]` (see `owesNothing` in
+  `pages/home-page.test.tsx`) unless the notice is what is being tested.
+
 ### Dates and timezones
 
 All dates render in the **browser's** timezone. `getBrowserTimezone()`
@@ -665,6 +696,7 @@ vocabulary.
   `components/standings/`), `.hxl` (login, `pages/login/login-sheet.tsx`),
   `.hx3` (the signed-out landing page, `components/signed-out-landing.tsx`),
   `.hxf` (the form vocabulary, `components/form-sheet/` and globals),
+  `.hxr` (the forecasting run, `components/forecast-run/sheet.ts`),
   `.hxload` / `.hxstop` (loading and refusal, `components/stop-sheet/`). A
   sheet re-declares local aliases (`--paper`, `--ink`, `--rule`,
   `--ink-muted`, ...) from the riso tokens. The app renders straight into
@@ -673,8 +705,9 @@ vocabulary.
   `.riso-nav`, `.riso-dialog*`, `.riso-menu*`, `.riso-stamp` (a season's
   state), `.riso-cal` / `.riso-clock` (the date pickers), `.riso-banner`,
   `.riso-toast`, `.riso-pick`, `.riso-md-link`, `.riso-seg` (a segmented
-  filter bar), and the whole `.hxf` form vocabulary (`.field`, `.choose`,
-  `.picker`, `.submit`, `.quit`).
+  filter bar), `.riso-nudge*` and `.riso-forecast-band` (the forecasts-open
+  dialog and band), and the whole `.hxf` form vocabulary (`.field`,
+  `.choose`, `.picker`, `.submit`, `.quit`).
 
 **Rules**
 

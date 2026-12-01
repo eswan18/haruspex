@@ -4,6 +4,7 @@
  * run agree on one rule and it can be tested without rendering either.
  */
 import type { Competition, PropWithUserForecast } from "@/api/types.gen";
+import { getBrowserTimezone } from "@/hooks/getBrowserTimezone";
 
 import { isOpenInCompetition } from "./prop-status";
 
@@ -92,4 +93,17 @@ export function daysLeft(closesAt: Date | null, now: Date): number | null {
   return Math.floor(
     (new Date(closesAt).getTime() - now.getTime()) / 86_400_000,
   );
+}
+
+/** Where a competition's forecasting run lives. */
+export const forecastRunHref = (competitionId: number) =>
+  `/competitions/${competitionId}/forecast`;
+
+/** A close date as the notice and the run print it: day and month, in the reader's timezone. */
+export function shortDate(date: Date): string {
+  return new Intl.DateTimeFormat(undefined, {
+    day: "numeric",
+    month: "short",
+    timeZone: getBrowserTimezone(),
+  }).format(new Date(date));
 }
