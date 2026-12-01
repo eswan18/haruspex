@@ -1,7 +1,7 @@
 import Link from "@/components/link";
 import type { Owed } from "@/lib/owed-forecasts";
 
-import { forecastRunHref, shortDate } from "./forecast-nudge";
+import { forecastRunHref, shortDate } from "@/lib/owed-forecasts";
 import { SeasonFilter } from "./season-filter";
 
 import {

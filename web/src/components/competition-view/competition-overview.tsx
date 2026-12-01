@@ -1,4 +1,5 @@
 import Link from "@/components/link";
+import { forecastRunHref } from "@/lib/owed-forecasts";
 import { CompetitionStamp } from "@/components/competition-stamp/competition-stamp";
 import type { CompetitionViewData } from "./types";
 import {
@@ -224,7 +225,7 @@ export function CompetitionOverview({
                 {counts.toForecast > 0 && (
                   <Link
                     className="aside"
-                    href={`/competitions/${data.id}/forecast`}
+                    href={forecastRunHref(data.id)}
                   >
                     Forecast them →
                   </Link>

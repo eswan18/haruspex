@@ -7,14 +7,14 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { getBrowserTimezone } from "@/hooks/getBrowserTimezone";
-import { daysLeft, type Owed } from "@/lib/owed-forecasts";
+import {
+  daysLeft,
+  forecastRunHref,
+  shortDate,
+  type Owed,
+} from "@/lib/owed-forecasts";
 
 import { dismissNudge, isNudgeDismissed } from "./nudge-cadence";
-
-/** Where a competition's forecasting run lives. */
-export const forecastRunHref = (competitionId: number) =>
-  `/competitions/${competitionId}/forecast`;
 
 /*
  * A name that ends in one of these reads as a thing with an article: "the
@@ -30,15 +30,6 @@ export function takingForecasts(name: string): string {
   const article =
     TAKES_THE.test(bare) && !/^the\s/i.test(bare) && !/['’]s\b/i.test(bare);
   return `${article ? "The " : ""}${bare} is taking forecasts.`;
-}
-
-/** A close date as the dashboard prints it: day and month, in the reader's timezone. */
-export function shortDate(date: Date): string {
-  return new Intl.DateTimeFormat(undefined, {
-    day: "numeric",
-    month: "short",
-    timeZone: getBrowserTimezone(),
-  }).format(new Date(date));
 }
 
 /** "Closes 31 Dec · 31 days left". */

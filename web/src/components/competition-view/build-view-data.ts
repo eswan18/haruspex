@@ -4,6 +4,7 @@ import {
   type CompetitionStatus,
 } from "@/lib/competition-status";
 import { toForecasterScores } from "@/lib/leaderboard";
+import { isOwed } from "@/lib/owed-forecasts";
 import { isOpenInCompetition } from "@/lib/prop-status";
 import type { CompetitionScore } from "@/api/types.gen";
 import type { Competition, PropWithUserForecast } from "@/api/types.gen";
@@ -71,8 +72,10 @@ export function buildViewData({
 
   // Soonest deadline first; a prop with no deadline sorts last since there is
   // no urgency to convey.
-  const owed = openProps
-    .filter((p) => p.user_forecast_id === null)
+  // "Owed" is the shared rule, so this count, the dashboard's notice and the
+  // forecasting run cannot disagree.
+  const owed = props
+    .filter((p) => isOwed(p, isPrivate, now))
     .map((p) => ({
       propId: p.prop_id,
       propText: p.prop_text,
