@@ -43,7 +43,14 @@ export default function DatePicker({
           </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" align="start">
+      {/* Never taller than the room beside the trigger: a month that spans
+          six weeks otherwise pushes the calendar's own header, and its month
+          arrows, off the top of a short window. It scrolls inside instead. */}
+      <PopoverContent
+        className="w-auto p-0 max-h-(--radix-popover-content-available-height) overflow-y-auto"
+        align="start"
+        collisionPadding={8}
+      >
         <Calendar
           className="riso-cal"
           classNames={{ today: "riso-today" }}
