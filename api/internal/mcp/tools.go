@@ -163,7 +163,9 @@ func (t *tools) listCategories(ctx context.Context) outcome {
 	return succeed(out, fmt.Sprintf("%d %s", len(out.Categories), noun))
 }
 
-// listProps is the old listPropsTool.
+// listProps is the old listPropsTool, plus the forecasted filter, which is
+// new: the old server had no way to ask "which of these have I forecast?"
+// short of get_prop on every prop.
 //
 // TRAP, reproduced: no prop in the list carries its options, not even a
 // choice prop's. The old list never attached them (integrations.md Q1);
@@ -194,12 +196,36 @@ func (t *tools) listProps(ctx context.Context, args map[string]any) outcome {
 	if err != nil {
 		return fail(errorText(err, "Failed to fetch props"))
 	}
+	// forecasted keeps the props the caller has (true) or has not (false)
+	// forecast. A forecast row is what counts, as everywhere else: a choice
+	// prop has one once its options are answered. It is a second read, and
+	// only when the filter is asked for.
+	wantForecasted, byForecast := argBool(args, "forecasted")
+	forecasted := map[int64]bool{}
+	if byForecast {
+		userID := t.caller.User.ID
+		filter := ops.ForecastFilter{UserID: &userID}
+		if len(competitionIDs) == 1 {
+			filter.Competition = &competitionIDs[0]
+		}
+		forecasts, err := t.h.ops.ListForecasts(ctx, t.caller, filter)
+		if err != nil {
+			t.h.log.ErrorContext(ctx, "Reading the caller's forecasts for list_props", "error", err)
+			return fail("Failed to fetch props")
+		}
+		for _, f := range forecasts {
+			forecasted[f.PropID] = true
+		}
+	}
 	wantStatus, filtered := argString(args, "status")
 	now := t.now()
 	matching := make([]propResult, 0, len(rows))
 	for _, r := range rows {
 		p := propResultFrom(r, nil, now)
 		if filtered && p.Status != wantStatus {
+			continue
+		}
+		if byForecast && forecasted[p.ID] != wantForecasted {
 			continue
 		}
 		matching = append(matching, p)

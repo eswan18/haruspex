@@ -131,11 +131,12 @@ var toolDefs = []toolDef{
 	{
 		name:        toolListProps,
 		title:       "List props",
-		description: "List props (forecasting questions) you can see, newest first: those in one competition, or your personal props, or all of them. Filter by status (open for forecasts, closed awaiting resolution, resolved, or voided). truncated is true when more matched than limit (default 50).",
+		description: "List props (forecasting questions) you can see, newest first: those in one competition, or your personal props, or all of them. Filter by status (open for forecasts, closed awaiting resolution, resolved, or voided) and by whether you have forecast them: status open with forecasted false lists the forecasts you still owe. truncated is true when more matched than limit (default 50).",
 		input: zObject{
 			{name: "competition", t: idOrName, optional: true, description: "A competition id or name. Omit for every competition."},
 			{name: "personal", t: zBool{}, optional: true, description: "true for only your personal props. Not with competition."},
 			{name: "status", t: propStatusType, optional: true},
+			{name: "forecasted", t: zBool{}, optional: true, description: "true for only props you have forecast, false for only props you have not. Omit for both."},
 			{name: "limit", t: zInt().between(1, 200), optional: true},
 		},
 		output:      zObject{{name: "props", t: zArray{propResultType}}, {name: "truncated", t: zBool{}}},

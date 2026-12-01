@@ -287,6 +287,37 @@ func TestMCPToolsUnderRowLevelSecurity(t *testing.T) {
 				t.Errorf("by id: %q", text)
 			}
 		})
+		t.Run("forecasted keeps the props the caller has, or has not, forecast", func(t *testing.T) {
+			member := d.CreateUser(t, testdb.UserOpts{})
+			other := d.CreateUser(t, testdb.UserOpts{})
+			comp := d.CreatePrivateCompetition(t, testdb.CompetitionOpts{})
+			d.AddMember(t, comp.ID, member.ID, testdb.RoleForecaster)
+			d.AddMember(t, comp.ID, other.ID, testdb.RoleForecaster)
+			done := d.CreateCompetitionProp(t, comp.ID, testdb.PropOpts{})
+			owed := d.CreateCompetitionProp(t, comp.ID, testdb.PropOpts{})
+			d.CreateForecast(t, member.ID, done.ID, 0.6)
+			// Someone else's forecast on a prop is not the caller's.
+			d.CreateForecast(t, other.ID, owed.ID, 0.2)
+
+			var yes, no, both, everywhere propsOutput
+			w.data(w.call(member, "haruspex:read", "list_props", map[string]any{"competition": comp.ID, "forecasted": true}), &yes)
+			w.data(w.call(member, "haruspex:read", "list_props", map[string]any{"competition": comp.ID, "status": "open", "forecasted": false}), &no)
+			w.data(w.call(member, "haruspex:read", "list_props", map[string]any{"competition": comp.ID}), &both)
+			w.data(w.call(member, "haruspex:read", "list_props", map[string]any{"forecasted": true, "limit": 200}), &everywhere)
+			if !reflect.DeepEqual(propIDs(yes), []int64{done.ID}) {
+				t.Errorf("forecasted true: %v, want [%d]", propIDs(yes), done.ID)
+			}
+			if !reflect.DeepEqual(propIDs(no), []int64{owed.ID}) {
+				t.Errorf("forecasted false: %v, want [%d]", propIDs(no), owed.ID)
+			}
+			if len(both.Props) != 2 {
+				t.Errorf("without the filter: %v, want both props", propIDs(both))
+			}
+			// With no competition named it reads across everything the caller sees.
+			if !reflect.DeepEqual(propIDs(everywhere), []int64{done.ID}) {
+				t.Errorf("forecasted true, every competition: %v, want [%d]", propIDs(everywhere), done.ID)
+			}
+		})
 		t.Run("shows a private competition's props to a member (positive membership branch)", func(t *testing.T) {
 			member := d.CreateUser(t, testdb.UserOpts{})
 			outsider := d.CreateUser(t, testdb.UserOpts{})
