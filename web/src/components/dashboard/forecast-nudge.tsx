@@ -48,9 +48,8 @@ export function closesPhrase(closesAt: Date, now: Date): string {
  * top of the dashboard says the same thing instead, for as long as the reader
  * still owes forecasts there.
  *
- * Desktop: a centred dialog. Phone: a sheet pinned to the bottom edge. Both
- * are `.riso-nudge` in globals.css, because Radix portals the dialog out of
- * the dashboard's sheet.
+ * A centred dialog at every width. Its styles are `.riso-nudge` in
+ * globals.css, because Radix portals the dialog out of the dashboard's sheet.
  */
 export function ForecastNudge({ owed, now }: { owed: Owed | null; now: Date }) {
   // Storage remembers a dismissal across loads; this remembers it for the
