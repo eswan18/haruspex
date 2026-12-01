@@ -870,9 +870,8 @@
 }
 
 /* ---- the dashboard's "forecasts open" notice ---------------------------
-   (components/dashboard/forecast-nudge.tsx.) A centred plate on a wide
-   screen; on a phone a sheet pinned to the bottom edge, full width and ruled
-   only along its top. The kicker is the dialog's title, as on every dialog
+   (components/dashboard/forecast-nudge.tsx.) A centred plate, on a phone as
+   on a wide screen. The kicker is the dialog's title, as on every dialog
    here; the sentence under it is the description, set large. */
 .riso-dialog.riso-nudge {
   display: block;
@@ -1003,21 +1002,12 @@
   inset: -0.875rem -0.75rem;
 }
 @media (max-width: 40rem) {
+  /* Centred on a phone too, with a margin of page either side. It was a
+     sheet pinned to the bottom edge, which on a real phone filled most of
+     the screen and left the dimmed page showing as a pale bar above it. */
   .riso-dialog.riso-nudge {
-    top: auto;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    translate: none;
-    width: 100%;
-    max-width: none;
-    border-width: 3px 0 0;
-    padding: 0.75rem 1.25rem calc(1.75rem + env(safe-area-inset-bottom, 0px));
-    /* rise from the edge rather than zoom from the middle */
-    --tw-enter-scale: 1;
-    --tw-exit-scale: 1;
-    --tw-enter-translate-y: 1.5rem;
-    --tw-exit-translate-y: 1.5rem;
+    width: calc(100% - 2rem);
+    padding: 0.75rem 1.25rem 1.5rem;
   }
   .riso-nudge .riso-dialog-close {
     top: 0;
