@@ -249,6 +249,16 @@ Deliberate departures, for DECISIONS.md.
     tool calls in one request: at most 50", in case the two parsers ever
     disagree on what a batch is. The body bound is unchanged: 4 MiB, 413.
 
+## Added since the port
+
+- `list_props` takes `forecasted` (boolean, optional): true keeps the props
+  the caller has a forecast row on, false those they do not. It is a second
+  read (`ListForecasts` for the caller, narrowed to the competition when one
+  is named) made only when the argument is present, so every older call
+  behaves exactly as before. `testdata/tools.golden.json` was edited by hand
+  for it; `zod_vectors.jsonl`, which was captured from the old server, was
+  not.
+
 ## Quirks reproduced on purpose
 
 - `list_props` never returns options, even for a choice prop (Q1).

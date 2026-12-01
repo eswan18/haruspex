@@ -453,6 +453,11 @@ The code is `api/internal/mcp`; its tools call `ops` through the
   deactivated user), 503 (`MCP_RESOURCE_URL` or `IDP_PUBLIC_URL` unset, or
   identity's keys unreachable). A user must have signed in to the site once
   before their token works.
+- **Forecasts are read-only to agents.** `get_prop` returns the caller's own
+  forecast, and `list_props` takes `forecasted` (true or false) to keep the
+  props the caller has or has not forecast, so `status: "open"` with
+  `forecasted: false` is "what do I still owe". There is deliberately no tool
+  that records a forecast: an agent may not forecast as the reader.
 - What an agent sees (tool names, schemas, messages, outputs) matches the old
   server byte for byte where the Go SDK allows; `testdata/tools.golden.json`
   and `testdata/zod_vectors.jsonl` pin it. Input is bounded: 1,000 items per
