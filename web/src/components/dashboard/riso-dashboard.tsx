@@ -103,17 +103,19 @@ export function RisoDashboard({ user }: { user: VUser }) {
 
   return (
     <>
+      {/* Held until every season's read is in, so the notice cannot open on
+          one season and then switch to another that closes sooner. Before the
+          view because, once the dialog has been put away, it is a band across
+          the top of the dashboard. */}
+      <ForecastNudge
+        owed={owedSettled ? pickNudge([...owedById.values()]) : null}
+        now={now}
+      />
       <DashboardView
         standings={shown}
         resolved={resolved}
         showAll={showAll}
         hiddenCount={standings.length - shown.length}
-      />
-      {/* Held until every season's read is in, so the notice cannot open on
-          one season and then switch to another that closes sooner. */}
-      <ForecastNudge
-        owed={owedSettled ? pickNudge([...owedById.values()]) : null}
-        now={now}
       />
     </>
   );

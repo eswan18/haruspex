@@ -47,25 +47,36 @@ describe("the dashboard's forecasts-open notice", () => {
     ).toHaveAttribute("href", "/competitions/1/forecast");
   });
 
-  it("goes away on Not now, and stays away for the session", async () => {
+  it("goes away on Not now for good, and leaves a band in its place", async () => {
     const user = userEvent.setup();
     const first = renderApp("/", { handlers: world() });
     const dialog = await screen.findByRole("dialog", { name: "Forecasts open" });
+    // While the dialog is up it is the notice; the band is not there as well.
+    expect(document.querySelector(".riso-forecast-band")).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Not now" }));
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
 
-    // The season's own line is the way back in.
+    // The band says the same thing and leads to the run.
+    const band = within(
+      screen.getByRole("complementary", { name: "Forecasts open" }),
+    );
+    expect(band.getByText("2026 Public Season")).toBeInTheDocument();
+    expect(band.getByText(/props need your forecast/)).toBeInTheDocument();
+    expect(band.getByRole("link", { name: "Start forecasting" })).toHaveAttribute(
+      "href",
+      "/competitions/1/forecast",
+    );
+    // So does the season's own line.
     expect(screen.getByText("2 to forecast")).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Start forecasting →" }),
-    ).toHaveAttribute("href", "/competitions/1/forecast");
 
-    // A fresh load in the same browser session does not raise it again.
+    // A later load does not raise the dialog again: the band is there instead.
     first.unmount();
     renderApp("/", { handlers: world() });
-    await screen.findByText("2 to forecast");
+    expect(
+      await screen.findByRole("complementary", { name: "Forecasts open" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
