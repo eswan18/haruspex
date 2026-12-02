@@ -219,7 +219,7 @@ func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Cal
 
 // isLogout reports whether r is the sign-out request, E54.
 func isLogout(r *http.Request) bool {
-	return r.Method == http.MethodPost && r.URL.Path == logoutPath
+	return r.Method+" "+r.URL.Path == logoutPattern
 }
 
 // tokenNearExpiry reports whether a session token should be refreshed: its
