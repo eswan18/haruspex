@@ -57,4 +57,5 @@ var Manifest = []string{
 	"1793420000000_user-active-days",
 	"1795095727135_resolutions-owner-from-prop",
 	"1795721754183_add-voided-resolutions",
+	"1796188995308_pin-security-definer-search-path",
 }

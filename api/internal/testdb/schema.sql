@@ -71,6 +71,7 @@ CREATE FUNCTION public.check_competition_is_private() RETURNS trigger
 
 CREATE FUNCTION public.check_forecast_matches_prop_kind() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
     BEGIN
       IF (prop_kind_of(NEW.prop_id) = 'binary') <> (NEW.forecast IS NOT NULL) THEN
@@ -126,6 +127,7 @@ CREATE FUNCTION public.check_voided_resolution_has_no_outcomes() RETURNS trigger
 
 CREATE FUNCTION public.current_user_id() RETURNS integer
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
 			SELECT NULLIF(current_setting('app.current_user_id', true), '')::INTEGER;
 		$$;
@@ -151,6 +153,7 @@ CREATE FUNCTION public.forbid_prop_kind_change() RETURNS trigger
 
 CREATE FUNCTION public.is_competition_admin(comp_id integer) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
       SELECT EXISTS (
         SELECT 1 FROM competition_members
@@ -166,6 +169,7 @@ CREATE FUNCTION public.is_competition_admin(comp_id integer) RETURNS boolean
 
 CREATE FUNCTION public.is_competition_member(comp_id integer) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
       SELECT EXISTS (
         SELECT 1 FROM competition_members
@@ -179,6 +183,7 @@ CREATE FUNCTION public.is_competition_member(comp_id integer) RETURNS boolean
 
 CREATE FUNCTION public.is_current_user_admin() RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
 		SELECT COALESCE(
 			(
@@ -196,6 +201,7 @@ CREATE FUNCTION public.is_current_user_admin() RETURNS boolean
 
 CREATE FUNCTION public.prop_kind_of(p_id integer) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
       SELECT kind FROM props WHERE id = p_id
     $$;
@@ -937,6 +943,7 @@ INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1793418140100_s
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1793420000000_user-active-days', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1795095727135_resolutions-owner-from-prop', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1795721754183_add-voided-resolutions', '2000-01-01T00:00:00.000Z');
+INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796188995308_pin-security-definer-search-path', '2000-01-01T00:00:00.000Z');
 
 --
 -- Data for Name: kysely_migration_lock; Type: TABLE DATA; Schema: public; Owner: -

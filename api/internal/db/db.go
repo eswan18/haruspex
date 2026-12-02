@@ -1,8 +1,9 @@
 // Package db is the connection pool and the one way the application tells
 // Postgres who is acting.
 //
-// Authorization lives in the database: twelve tables have row-level security
+// Authorization lives in the database: eleven tables have row-level security
 // whose policies read the transaction-local setting app.current_user_id.
+// users is not one of them; it has no policies at all.
 // WithRLS opens a transaction, sets that as its first statement, and runs the
 // caller's function inside it. That is the whole mechanism; there is no
 // SET ROLE and no per-user database role.
