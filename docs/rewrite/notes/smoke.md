@@ -166,7 +166,7 @@ survives a reload:
 | `deactivate-user` | admin deactivates a user; that user's still-valid cookie is refused (sign-in page, `/api/v1/me` anonymous); reactivated, it works again |
 | `impersonation` | start (banner, `/account` is the target, `/admin` refuses the target), across a reload; stop (back to `/admin/users`, admin again) |
 | `unsubscribe` | a signed link (format of integrations.md §5, signed with the harness's `JWT_SECRET`) opened with no session asks and writes nothing (no `notification_preferences` row; the account page still says on); pressing "Turn it off" writes `enabled = false`, survives a reload, and the account page agrees |
-| `sign-out` | user menu → Log out → `/login`; `token` cookie gone; signed out across a reload and on `/account`, `/`, `/api/v1/me`. The strict "nothing that needs a session is sent" variant was fixme (F2) until the fix |
+| `sign-out` | user menu → Log out → `/login`; `token` and `refresh_token` cookies gone, and a planted `token=x` stays anonymous; signed out across a reload and on `/account`, `/`, `/api/v1/me`. The strict "nothing that needs a session is sent" variant was fixme (F2) until the fix |
 | `token-refresh` | (not a write flow; the stub's refresh grant made it possible) a real sign-in with a 30 s token; the account page's burst of requests leads to exactly one refresh at the stub (DECISIONS.md 34) and an hour-long cookie; still signed in after a reload |
 | `stale-bundle` | the help page's chunk answered 404 once on a client-side navigation → one reload, Help renders; answered 404 every time → one reload only, then the "Something went wrong" sheet |
 

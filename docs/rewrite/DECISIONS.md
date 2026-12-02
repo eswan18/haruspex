@@ -94,7 +94,7 @@ Collected from the inventories; each has a file and line there.
 - The email preview and comms use different major versions of the markdown
   parser, so tables and heading levels render differently in the real mail.
 - Sign-out clears only the access-token cookie; the refresh token and any
-  impersonation cookie survive.
+  impersonation cookie survive. (Fixed on 2026-12-01; see 36.)
 - Parallel token refreshes can spend one single-use refresh token twice,
   which makes identity revoke the whole sign-in.
 - Several updates and deletes report success when row-level security matched
@@ -139,9 +139,9 @@ Collected from the inventories; each has a file and line there.
     non-browser client sends no `Origin`. They cannot start impersonation or
     sign out. Cookie requests are checked as designed.
 
-17. **Sign-out is `POST /api/v1/logout`** and keeps the old behaviour of
+17. **Sign-out is `POST /api/v1/logout`** and kept the old behaviour of
     clearing only the access-token cookie. (Listed above as a bug to fix
-    afterwards; reproduced for now.)
+    afterwards; reproduced at first, fixed on 2026-12-01, see 36.)
 
 18. **Sorting takes `sort=<key>&order=asc|desc` from an allow-list.** The old
     operations accepted a raw ordering expression from the caller. No page
@@ -243,6 +243,16 @@ Collected from the inventories; each has a file and line there.
     One of these was NOT reproduced after a review: a user who becomes an
     admin while an impersonation cookie for them is still valid is no longer
     impersonated.
+
+    **The sign-out weakness was fixed on 2026-12-01.** The surviving refresh
+    token was not inert, as had been thought: a request with an unreadable
+    `token` cookie counts as near expiry (`tokenNearExpiry`, ported on
+    purpose and unchanged), so it spent the refresh token and signed the
+    previous reader back in. Sign-out now expires `token`, `refresh_token`,
+    `impersonate` and `refresh_backoff`, so an admin who signs out also stops
+    impersonating. It still does not contact identity, so identity's own
+    session lives on and "Continue" on the login page can sign straight back
+    in while it does.
 
 37. **Code exchange and userinfo calls now time out after 15 seconds.** The
     old ones had no timeout.

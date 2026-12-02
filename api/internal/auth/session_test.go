@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -703,8 +704,10 @@ func TestMeLogoutConfig(t *testing.T) {
 		}
 	})
 
-	// Trap T5 / quirk 6, pinned: sign-out clears the token cookie only.
-	t.Run("POST /logout clears only the token cookie", func(t *testing.T) {
+	// Trap T5 / quirk 6 was reproduced at first and fixed on 2026-12-01
+	// (DECISIONS.md, 36): sign-out expires every session cookie, not only
+	// token, and still never contacts identity.
+	t.Run("POST /logout expires token, refresh_token, impersonate and refresh_backoff", func(t *testing.T) {
 		a := newApp(t)
 		adminUser := a.addUser(subAdmin, admin)
 		target := a.addUser(subUser)
@@ -716,9 +719,16 @@ func TestMeLogoutConfig(t *testing.T) {
 		if rec.Code != 204 || rec.Body.Len() != 0 {
 			t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
 		}
-		got := rec.Header().Values("Set-Cookie")
-		if len(got) != 1 || got[0] != "token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" {
-			t.Fatalf("Set-Cookie = %q", got)
+		// Each expiry carries the attributes the cookie was set with (Path=/,
+		// no Domain), or the browser would keep the original.
+		want := []string{
+			"token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+			"refresh_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+			"impersonate=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+			"refresh_backoff=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+		}
+		if got := rec.Header().Values("Set-Cookie"); !slices.Equal(got, want) {
+			t.Fatalf("Set-Cookie = %q\nwant %q", got, want)
 		}
 		if a.idp.refreshCount() != 0 || len(a.idp.requests()) != 0 {
 			t.Fatal("sign-out contacted identity")
@@ -731,8 +741,14 @@ func TestMeLogoutConfig(t *testing.T) {
 		if rec.Code != 204 {
 			t.Fatalf("status %d", rec.Code)
 		}
-		if got := rec.Header().Get("Set-Cookie"); got != "token=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" {
-			t.Fatalf("Set-Cookie = %q", got)
+		want := []string{
+			"token=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+			"refresh_token=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+			"impersonate=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+			"refresh_backoff=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+		}
+		if got := rec.Header().Values("Set-Cookie"); !slices.Equal(got, want) {
+			t.Fatalf("Set-Cookie = %q\nwant %q", got, want)
 		}
 	})
 

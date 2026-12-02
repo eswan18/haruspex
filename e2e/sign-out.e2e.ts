@@ -57,11 +57,21 @@ test("signing out from the user menu signs the browser out, across a reload", as
   context,
 }) => {
   await openAccount(page);
+  const cookieNames = async () => (await context.cookies()).map((cookie) => cookie.name);
+  expect(await cookieNames()).toEqual(expect.arrayContaining(["token", "refresh_token"]));
   await logOut(page);
-  // The session cookie is gone. (The refresh token is left behind, as the old
-  // app left it: platform.md T5, DECISIONS.md 36.)
-  const cookies = (await context.cookies()).map((cookie) => cookie.name);
+  // Both session cookies are gone. (The old app left the refresh token
+  // behind: platform.md T5, DECISIONS.md 36.)
+  const cookies = await cookieNames();
   expect(cookies).not.toContain("token");
+  expect(cookies).not.toContain("refresh_token");
+
+  // With no refresh token left, a token cookie that is not a token at all
+  // cannot be traded for a session.
+  await context.addCookies([{ name: "token", value: "x", url: new URL(page.url()).origin }]);
+  const planted = await page.request.get("/api/v1/me");
+  expect(await planted.json()).toEqual({ user: null, impersonating: false });
+  await context.clearCookies({ name: "token" });
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();

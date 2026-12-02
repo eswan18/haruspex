@@ -429,8 +429,13 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
   `Content-Type: application/json` (even with no body) and, unless it carries
   `Authorization`, a same-origin `Origin` or `Sec-Fetch-Site`; otherwise 403
   "Cross-site request refused".
-- Sign-out (`POST /api/v1/logout`) clears only the `token` cookie. That and
-  the other weaknesses kept on purpose are listed in DECISIONS.md, 36.
+- Sign-out (`POST /api/v1/logout`) expires `token`, `refresh_token`,
+  `impersonate` and `refresh_backoff`. Clearing only `token`, as the old app
+  did, was not enough: a request with an unreadable `token` cookie counts as
+  near expiry and spends whatever refresh token is left. Sign-out does not
+  contact identity, so identity's own session survives and "Continue" on the
+  login page can sign straight back in. The weaknesses still kept on purpose
+  are listed in DECISIONS.md, 36.
 
 ## MCP
 
