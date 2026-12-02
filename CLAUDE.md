@@ -412,7 +412,8 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
   change `IDP_AUDIENCE` with it, or everyone is signed out.
 - A bad, expired or unknown session is **anonymous**, never an error. The
   server never redirects to the login page: it answers 401 and the frontend
-  redirects. Near expiry the middleware refreshes the token; concurrent
+  redirects. Near expiry the middleware refreshes the token (never on the
+  sign-out request itself); concurrent
   refreshes in one process are collapsed and the result kept for 10 seconds,
   because identity's refresh tokens are single-use and spending one twice
   revokes the sign-in.

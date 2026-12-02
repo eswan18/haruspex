@@ -6,10 +6,11 @@ import { useLogoutMutation } from "@/api/hooks/session";
  * Sign out, then optionally go somewhere. Same call as the old hook:
  * `const logout = useLogout("/login")`.
  *
- * As before: `POST /logout` (which clears the `token` cookie only), a
- * console line, `/me` re-read, then the navigation, and no toast. Unlike
- * before, a failed request is logged rather than left as an unhandled
- * rejection; the reader stays where they are, signed in, either way.
+ * As before: `POST /logout`, a console line, `/me` re-read, then the
+ * navigation, and no toast. Unlike before, sign-out expires every session
+ * cookie, not only `token` (DECISIONS.md, 36), and a failed request is
+ * logged rather than left as an unhandled rejection; the reader stays where
+ * they are, signed in, either way.
  *
  * The navigation is committed synchronously (`flushSync`): when the mutation
  * resolves, the new `/me` is in the cache but no component has rendered it

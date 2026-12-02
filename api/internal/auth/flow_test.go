@@ -153,7 +153,19 @@ func TestFullSessionFlow(t *testing.T) {
 		t.Fatalf("refreshed again too early: %d", idp.refreshCount())
 	}
 
-	// 6. Sign out: a same-origin JSON POST.
+	// 6. Sign out: a same-origin JSON POST. The browser also holds an
+	// impersonate and a refresh_backoff cookie, so the check below proves
+	// all four go, not merely the two this flow happened to set.
+	jar.SetCookies(appURL, []*http.Cookie{
+		{Name: "impersonate", Value: "held", Path: "/"},
+		{Name: "refresh_backoff", Value: "1", Path: "/"},
+	})
+	held = cookies()
+	for _, name := range []string{"token", "refresh_token", "impersonate", "refresh_backoff"} {
+		if _, ok := held[name]; !ok {
+			t.Fatalf("before sign-out the browser has no %s cookie", name)
+		}
+	}
 	resp, body := call("POST", "/api/v1/logout", map[string]string{"Content-Type": "application/json", "Origin": server.URL})
 	if resp.StatusCode != 204 {
 		t.Fatalf("logout: %d %s", resp.StatusCode, body)

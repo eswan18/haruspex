@@ -118,6 +118,10 @@ func NewFromPool(cfg config.Config, pool *db.Pool) *Service {
 // token outside an HTTP request.
 func (s *Service) Validator() *Validator { return s.validator }
 
+// logoutPath is E54's path. The middleware also reads it: sign-out never
+// refreshes the session it is ending.
+const logoutPath = "/api/v1/logout"
+
 // Register adds this package's routes to mux:
 //
 //	GET    /oauth/login            start sign-in
@@ -135,7 +139,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/me", s.handleMe)
 	mux.HandleFunc("POST /api/v1/impersonation", s.handleStartImpersonation)
 	mux.HandleFunc("DELETE /api/v1/impersonation", s.handleStopImpersonation)
-	mux.HandleFunc("POST /api/v1/logout", s.handleLogout)
+	mux.HandleFunc("POST "+logoutPath, s.handleLogout)
 	mux.HandleFunc("GET /api/v1/config", s.handleConfig)
 }
 

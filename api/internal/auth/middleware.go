@@ -154,6 +154,10 @@ func writeEnvelope(w http.ResponseWriter, status int, code ops.Code, message str
 //     leave the session cookies alone, go on with the token as it is.
 //     d. identity rejects the grant: clear token, refresh_token and
 //     refresh_backoff; anonymous.
+//  4. Sign-out (POST /api/v1/logout) never refreshes. It is about to expire
+//     every session cookie, so a refresh would only spend the refresh token
+//     and start a result that a concurrent request from the same browser
+//     could pick up and set again after the sign-out had cleared it.
 func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Caller, sessionState) {
 	ctx := r.Context()
 	token := cookieValue(r, cookieToken)
@@ -161,7 +165,7 @@ func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Cal
 		return nil, sessionState{}
 	}
 
-	if tokenNearExpiry(token, s.now(), refreshBuffer) {
+	if !isLogout(r) && tokenNearExpiry(token, s.now(), refreshBuffer) {
 		refreshToken := cookieValue(r, cookieRefreshToken)
 		if refreshToken != "" && !hasCookie(r, cookieBackoff) {
 			result, ok := s.refresher.refreshFor(ctx, refreshToken, token)
@@ -211,6 +215,11 @@ func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Cal
 	}
 	s.recordActiveDay(resolved.Real.ID)
 	return resolved.Caller, sessionState{impersonationCookieValid: resolved.ImpersonationCookieValid}
+}
+
+// isLogout reports whether r is the sign-out request, E54.
+func isLogout(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == logoutPath
 }
 
 // tokenNearExpiry reports whether a session token should be refreshed: its

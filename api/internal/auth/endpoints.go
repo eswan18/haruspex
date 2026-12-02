@@ -154,9 +154,11 @@ func (s *Service) handleStopImpersonation(w http.ResponseWriter, r *http.Request
 // refresh_token, impersonate and refresh_backoff. The old app cleared only
 // token, and the refresh token it left behind was not inert: a request with
 // any unreadable token cookie counts as near expiry and spends the refresh
-// token, which signed the previous reader back in (DECISIONS.md, 36). The
+// token, which could sign the previous reader back in (DECISIONS.md, 36). The
 // impersonate cookie went the same way, so an admin who signed out and back
 // in within the hour was still impersonating.
+//
+// The middleware never refreshes on this request (isLogout).
 //
 // identity's own session is untouched, so "Continue" on the login page can
 // still sign straight back in while that session lives.

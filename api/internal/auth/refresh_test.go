@@ -133,6 +133,37 @@ func TestRefresh(t *testing.T) {
 		wantUser(t, decodeBody(t, rec), w.userID)
 	})
 
+	// A refresh here would spend the refresh token for nothing, and a
+	// concurrent request sharing its result could set the cookies again
+	// after sign-out had cleared them.
+	for _, left := range []time.Duration{30 * time.Second, -time.Minute} {
+		t.Run(fmt.Sprintf("sign-out does not refresh (token had %v left)", left), func(t *testing.T) {
+			w := newRefreshWorld(t, left)
+			rec := w.do("POST", "/api/v1/logout", sameOrigin(),
+				withCookie("token", w.oldToken), withCookie("refresh_token", w.refreshToken))
+			if rec.Code != 204 {
+				t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+			}
+			if w.idp.refreshCount() != 0 {
+				t.Fatalf("sign-out refreshed: %d", w.idp.refreshCount())
+			}
+			for _, ck := range rec.Result().Cookies() {
+				if ck.Value != "" || ck.MaxAge >= 0 {
+					t.Fatalf("sign-out set a cookie: %v", rec.Header().Values("Set-Cookie"))
+				}
+			}
+		})
+	}
+
+	t.Run("an unreadable token cookie does not make sign-out refresh", func(t *testing.T) {
+		w := newRefreshWorld(t, time.Hour)
+		w.do("POST", "/api/v1/logout", sameOrigin(),
+			withCookie("token", "garbage"), withCookie("refresh_token", w.refreshToken))
+		if w.idp.refreshCount() != 0 {
+			t.Fatalf("sign-out refreshed: %d", w.idp.refreshCount())
+		}
+	})
+
 	t.Run("a refresh_token cookie with no token cookie is not used", func(t *testing.T) {
 		w := newRefreshWorld(t, -time.Minute)
 		rec := w.do("GET", "/api/v1/echo", withCookie("refresh_token", w.refreshToken))

@@ -1,8 +1,4 @@
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../client";
 import { keys } from "../keys";
@@ -60,6 +56,9 @@ export function useConfig() {
 export function useLogoutMutation() {
   const queryClient = useQueryClient();
   return useMutation({
+    // Cancel in-flight reads first: one that answered after sign-out could
+    // carry cookies from a token refresh and sign the reader back in.
+    onMutate: () => queryClient.cancelQueries(),
     mutationFn: () => api.post("/logout"),
     onSuccess: () => resetSession(queryClient),
   });
@@ -72,7 +71,8 @@ export function useLogoutMutation() {
 export function useStartImpersonation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: ImpersonationStart) => api.post("/impersonation", input),
+    mutationFn: (input: ImpersonationStart) =>
+      api.post("/impersonation", input),
     onSuccess: () => resetSession(queryClient),
   });
 }

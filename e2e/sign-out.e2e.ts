@@ -3,8 +3,8 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import { STATE } from "./support/harness";
 
-// Signing out clears this browser's cookie only; the session other specs load
-// from the same storage state is unaffected.
+// Signing out clears this browser's session cookies only; the session other
+// specs load from the same storage state is unaffected.
 test.use({ storageState: STATE.user });
 
 async function openAccount(page: Page) {

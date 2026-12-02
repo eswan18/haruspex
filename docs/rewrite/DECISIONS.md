@@ -236,7 +236,7 @@ Collected from the inventories; each has a file and line there.
     and no refresh token works until it actually expires.
 
 36. **Reproduced on purpose, each one a known weakness to revisit:** sign-out
-    clears only the access-token cookie; the callback updates a deactivated
+    clears only the access-token cookie (fixed since; see below); the callback updates a deactivated
     user's profile before refusing them (issue 253); the temporary sign-in
     cookies are cleared only on success; stopping impersonation has no
     authorization check; a bad impersonation cookie is ignored, not cleared.
@@ -247,12 +247,19 @@ Collected from the inventories; each has a file and line there.
     **The sign-out weakness was fixed on 2026-12-01.** The surviving refresh
     token was not inert, as had been thought: a request with an unreadable
     `token` cookie counts as near expiry (`tokenNearExpiry`, ported on
-    purpose and unchanged), so it spent the refresh token and signed the
-    previous reader back in. Sign-out now expires `token`, `refresh_token`,
-    `impersonate` and `refresh_backoff`, so an admin who signs out also stops
-    impersonating. It still does not contact identity, so identity's own
-    session lives on and "Continue" on the login page can sign straight back
-    in while it does.
+    purpose and unchanged), so any such request after sign-out would spend
+    the refresh token and could sign the previous reader back in. Sign-out
+    now expires `token`, `refresh_token`, `impersonate` and
+    `refresh_backoff`, so an admin who signs out also stops impersonating.
+
+    Two smaller changes close the window around it. The sign-out request
+    itself never refreshes (the middleware skips it), because a refresh
+    there spends the refresh token for nothing, and a concurrent request
+    that shared its result could set the cookies again after sign-out had
+    cleared them. And the frontend cancels its in-flight queries before it
+    sends sign-out, so none of their responses lands afterwards. Sign-out
+    still does not contact identity, so identity's own session lives on and
+    "Continue" on the login page can sign straight back in while it does.
 
 37. **Code exchange and userinfo calls now time out after 15 seconds.** The
     old ones had no timeout.
