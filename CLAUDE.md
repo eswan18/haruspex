@@ -283,8 +283,10 @@ would be compiled.
 
 ### Row-level security and `db.WithRLS`
 
-Authorization lives in the database. Twelve tables have policies that read
-the transaction-local setting `app.current_user_id`. `Pool.WithRLS(ctx,
+Authorization lives in the database. Eleven tables have row-level security,
+with policies that read the transaction-local setting `app.current_user_id`;
+`users` is not one of them (nor `categories`, `feature_flags` or
+`kysely_migration`). `Pool.WithRLS(ctx,
 actor, fn)` opens a transaction whose first statement is `SELECT
 set_config('app.current_user_id', $1, true)` and runs `fn` inside it
 (`db.User(id)`, or `db.Nobody` for an anonymous caller). Traps, all silent:

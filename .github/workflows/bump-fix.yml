@@ -430,11 +430,29 @@ jobs:
           # `sha` makes the merge fail if the branch moved after these checks.
           if gh api --method PUT "repos/$REPO/pulls/$number/merge" \
               -f merge_method=squash -f sha="$HEAD_SHA" > /dev/null; then
-            gh api --method POST "repos/$REPO/issues/$number/comments" \
-              -f body="Merged automatically: dependency files only, all checks passed, untouched by the agent. Passing run: $CHECKS_RUN" > /dev/null
-            # So the promotion to production lists it among what nobody has read.
-            gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=unreviewed" > /dev/null || true
+            # So the promotion to production lists it among what nobody has
+            # read. If the label cannot be added, say so loudly rather than let
+            # the bump drop off that list. A re-run cannot add it later: it
+            # finds no open pull request.
+            labelled=false
+            for _ in 1 2 3; do
+              if gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=unreviewed" > /dev/null; then
+                labelled=true
+                break
+              fi
+              sleep 5
+            done
+            if [ "$labelled" = true ]; then
+              gh api --method POST "repos/$REPO/issues/$number/comments" \
+                -f body="Merged automatically: dependency files only, all checks passed, untouched by the agent. Passing run: $CHECKS_RUN" > /dev/null
+            else
+              echo "::error::Merged pull request #$number, but could not label it unreviewed."
+              gh api --method POST "repos/$REPO/issues/$number/comments" \
+                -f body="@$OWNER this bump was merged automatically: dependency files only, all checks passed, untouched by the agent. The \`unreviewed\` label could not be added, so it will not appear in the list checked before promotion. Read it before the next promotion to production. Passing run: $CHECKS_RUN" > /dev/null
+            fi
             echo "Merged pull request #$number."
+            # Fail the run, so the missing label shows in the Actions list too.
+            [ "$labelled" = true ] || exit 1
           else
             notify "It qualified for automatic merging, but the merge was refused, most likely because a required check has not passed yet."
           fi
