@@ -118,6 +118,11 @@ func NewFromPool(cfg config.Config, pool *db.Pool) *Service {
 // token outside an HTTP request.
 func (s *Service) Validator() *Validator { return s.validator }
 
+// logoutPattern is E54's route. The middleware also reads it: sign-out never
+// refreshes the session it is ending. It stays a single string constant so
+// the route list (internal/api/routes_list_test.go) can read it.
+const logoutPattern = "POST /api/v1/logout"
+
 // Register adds this package's routes to mux:
 //
 //	GET    /oauth/login            start sign-in
@@ -135,7 +140,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/me", s.handleMe)
 	mux.HandleFunc("POST /api/v1/impersonation", s.handleStartImpersonation)
 	mux.HandleFunc("DELETE /api/v1/impersonation", s.handleStopImpersonation)
-	mux.HandleFunc("POST /api/v1/logout", s.handleLogout)
+	mux.HandleFunc(logoutPattern, s.handleLogout)
 	mux.HandleFunc("GET /api/v1/config", s.handleConfig)
 }
 

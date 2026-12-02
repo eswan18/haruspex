@@ -157,7 +157,9 @@ security). Only `RecordActiveDay` runs under `WithRLS(db.User(id))`.
 
 ## Quirks reproduced on purpose
 
-- Sign-out clears only `token` (T5 / quirk 6).
+- Sign-out cleared only `token` (T5 / quirk 6). Reproduced at first; fixed
+  on 2026-12-01, when it began clearing `refresh_token`, `impersonate` and
+  `refresh_backoff` too (DECISIONS.md, 36).
 - The callback syncs the profile before the deactivated check, which reads
   the pre-sync row (quirk 7, issue #253).
 - A failed profile sync is ignored (quirk 8).

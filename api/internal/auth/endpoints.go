@@ -150,19 +150,25 @@ func (s *Service) handleStopImpersonation(w http.ResponseWriter, r *http.Request
 }
 
 // handleLogout is E54, POST /api/v1/logout (lib/auth/logout.ts). It expires
-// the token cookie and nothing else.
+// every cookie that carries the session in this browser: token,
+// refresh_token, impersonate and refresh_backoff. The old app cleared only
+// token, and the refresh token it left behind was not inert: a request with
+// any unreadable token cookie counts as near expiry and spends the refresh
+// token, which could sign the previous reader back in (DECISIONS.md, 36). The
+// impersonate cookie went the same way, so an admin who signed out and back
+// in within the hour was still impersonating.
 //
-// Known gap, kept: refresh_token and impersonate survive, and identity's own
-// session is untouched. The leftover refresh token is inert, because a
-// request with no token cookie never refreshes. But an admin who signs out
-// and back in within the hour is still impersonating, and "Continue" on the
-// login page signs straight back in if identity's session is alive. If that
-// is to be fixed, this is the one place.
+// The middleware never refreshes on this request (isLogout).
+//
+// identity's own session is untouched, so "Continue" on the login page can
+// still sign straight back in while that session lives.
 func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if refuseBearer(w, r) {
 		return
 	}
-	s.clearCookie(w, cookieToken)
+	for _, name := range []string{cookieToken, cookieRefreshToken, cookieImpersonate, cookieBackoff} {
+		s.clearCookie(w, name)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

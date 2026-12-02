@@ -1958,10 +1958,11 @@ package; E55 and E56 are new and have no old operation (§8).
 
 - **Implements:** `logout` (platform.md §2.4).
 - **Who:** anyone. Cookie session only.
-- **Behaviour:** expires the **`token`** cookie (empty value, `Max-Age=0`).
-  TRAP (platform.md trap T5, listed as a known bug in `DECISIONS.md`): it does
-  not clear `refresh_token` or `impersonate` and does not contact identity.
-  If the owner decides to fix that, this is the one place it changes.
+- **Behaviour:** expires the `token`, `refresh_token`, `impersonate` and
+  `refresh_backoff` cookies (empty value, `Max-Age=0`, the attributes they
+  were set with). It does not contact identity, so identity's own session
+  survives. The old app cleared only `token` (platform.md trap T5); that was
+  fixed on 2026-12-01 (`DECISIONS.md`, 36).
 - **Success:** 204, always.
 - **Invalidates:** everything (the frontend clears its cache and re-reads
   E51).
