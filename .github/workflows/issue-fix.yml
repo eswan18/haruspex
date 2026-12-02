@@ -398,9 +398,26 @@ jobs:
           # `sha` makes the merge fail if the branch moved after these checks.
           if gh api --method PUT "repos/$REPO/pulls/$number/merge" \
               -f merge_method=squash -f sha="$HEAD_SHA" > /dev/null; then
-            gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=unreviewed" > /dev/null || true
-            gh api --method POST "repos/$REPO/issues/$number/comments" \
-              -f body="Merged automatically after $repairs repair(s): all checks passed and every commit is the factory's. Nobody has read this change. It is labelled \`unreviewed\` so it can be found before the next promotion to production; remove the label once it has been read. Passing run: $CHECKS_RUN" > /dev/null
+            # The label is how this change is found before the next promotion
+            # (README, "Before promoting to production"). If it cannot be
+            # added, say so loudly rather than let the change drop off that
+            # list. A re-run cannot add it later: it finds no open pull request.
+            labelled=false
+            for _ in 1 2 3; do
+              if gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=unreviewed" > /dev/null; then
+                labelled=true
+                break
+              fi
+              sleep 5
+            done
+            if [ "$labelled" = true ]; then
+              gh api --method POST "repos/$REPO/issues/$number/comments" \
+                -f body="Merged automatically after $repairs repair(s): all checks passed and every commit is the factory's. Nobody has read this change. It is labelled \`unreviewed\` so it can be found before the next promotion to production; remove the label once it has been read. Passing run: $CHECKS_RUN" > /dev/null
+            else
+              echo "::error::Merged pull request #$number, but could not label it unreviewed."
+              gh api --method POST "repos/$REPO/issues/$number/comments" \
+                -f body="@$OWNER this pull request was merged automatically after $repairs repair(s): all checks passed and every commit is the factory's. Nobody has read this change, and the \`unreviewed\` label could not be added, so it will not appear in the list checked before promotion. Read it before the next promotion to production. Passing run: $CHECKS_RUN" > /dev/null
+            fi
             echo "Merged pull request #$number."
             # "Closes #n" in the pull request does not close the issue here:
             # GitHub closes it as whoever merged, and the App has no say over
@@ -408,6 +425,8 @@ jobs:
             GH_TOKEN="$READ_TOKEN" gh api --method PATCH "repos/$REPO/issues/$issue" \
               -f state=closed -f state_reason=completed > /dev/null \
               || echo "::warning::Merged, but issue #$issue could not be closed."
+            # Fail the run, so the missing label shows in the Actions list too.
+            [ "$labelled" = true ] || exit 1
           else
             notify "It qualified for automatic merging, but the merge was refused."
           fi
