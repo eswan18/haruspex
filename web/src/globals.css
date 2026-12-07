@@ -1336,6 +1336,18 @@
 .riso-banner.alarm {
   background: var(--riso-red);
 }
+/* The site-title banner at the top of every page: a blue plate, by request,
+   outside the four inks on purpose. */
+.riso-title-banner {
+  background: #1d4ed8;
+  color: #ffffff;
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  font-size: 0.8125rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-align: center;
+  padding: 0.5rem 1rem;
+}
 .riso-banner a {
   color: inherit;
   text-decoration: underline;
