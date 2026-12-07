@@ -1333,6 +1333,16 @@
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
+/* The site-title banner at the top of every page. Blue by the owner's
+   request, a deliberate exception to the two-ink rule. */
+.riso-title-banner {
+  background: #1d4ed8;
+  color: #ffffff;
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  font-size: 0.75rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
 .riso-banner.alarm {
   background: var(--riso-red);
 }

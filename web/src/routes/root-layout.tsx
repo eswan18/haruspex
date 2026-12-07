@@ -19,6 +19,9 @@ import { Toaster } from "@/components/ui/toaster";
 export function RootLayout() {
   return (
     <>
+      <div className="riso-title-banner w-full py-1.5 text-center font-medium">
+        Haruspex
+      </div>
       <StatusIndicatorStack />
       <NavBar />
       <div className="w-full">
