@@ -1342,6 +1342,19 @@
   text-underline-offset: 0.2em;
 }
 
+/* The site title banner at the top of every page: a solid blue plate with the
+   title in paper-coloured mono caps. */
+.site-title-banner {
+  background: #1d4ed8;
+  color: #ffffff;
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  font-size: 0.8125rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  padding: 0.5rem 1rem;
+  text-align: center;
+}
+
 /* A control on a banner: paper on the plate, ruled rather than boxed, so it
    does not become a second surface floating on the first. */
 .riso-banner-act {

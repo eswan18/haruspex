@@ -19,6 +19,7 @@ import { Toaster } from "@/components/ui/toaster";
 export function RootLayout() {
   return (
     <>
+      <div className="site-title-banner">Haruspex</div>
       <StatusIndicatorStack />
       <NavBar />
       <div className="w-full">
