@@ -84,3 +84,39 @@
 .benchmark-editor .submit {
   margin-top: 1rem;
 }
+
+.bench-description {
+  margin-block: 0.75rem 1.25rem;
+  max-inline-size: 68ch;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.bench-description :is(p, blockquote, ul, ol, pre) + * {
+  margin-block-start: 0.75em;
+}
+.bench-description blockquote {
+  border-inline-start: 2px solid var(--rule);
+  padding-inline-start: 1em;
+}
+.bench-description p {
+  white-space: pre-line;
+}
+.bench-description :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+.bench-description ul {
+  list-style: disc;
+}
+.bench-description ol {
+  list-style: decimal;
+}
+.bench-description pre {
+  white-space: pre-wrap;
+}
+.benchmarks .bench-empty {
+  margin-block-start: 1rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--rule);
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}

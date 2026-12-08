@@ -1,7 +1,7 @@
 import { Pencil } from "lucide-react";
 import Link from "@/components/link";
 import { useBenchmarks } from "@/api/hooks/benchmarks";
-import "./benchmarks.css";
+import { BenchmarkDescription } from "./description";
 
 const percent = new Intl.NumberFormat(undefined, {
   style: "percent",
@@ -56,9 +56,11 @@ export function BenchmarkSection({
                     )}
                     <details>
                       <summary>{b.name}</summary>
-                      <p>{b.description}</p>
+                      <BenchmarkDescription text={b.description} />
                       {b.forecasts.length === 0 && (
-                        <p>No forecasts released yet.</p>
+                        <p className="bench-empty">
+                          No forecasts released yet.
+                        </p>
                       )}
                       {b.forecasts.map((f) => (
                         <div className="bench-prop" key={f.prop_id}>

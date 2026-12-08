@@ -16,7 +16,9 @@ test("admin previews and saves a benchmark; a participant sees only its setup wh
   await page.getByLabel("Benchmark name").fill(name);
   await page
     .getByLabel("Setup description")
-    .fill("An explicit probability per prop.");
+    .fill(
+      "An explicit probability per prop.\n\n> Read the question.\n> [prop title]\n>\n> Give a **whole-number** forecast.",
+    );
   await page.getByText("Paste forecasts", { exact: true }).click();
   await page
     .getByLabel("Tab-separated columns", { exact: false })
@@ -32,6 +34,7 @@ test("admin previews and saves a benchmark; a participant sees only its setup wh
     page.getByRole("button", { name: "Save changes" }),
   ).toBeVisible();
   await expect(page).toHaveURL(/\/benchmarks\/\d+\/edit$/);
+  await expect(page.locator("blockquote strong")).toHaveText("whole-number");
   const editURL = page.url();
   await page.getByRole("link", { name: "← Benchmarks" }).click();
   await expect(page.getByLabel("Benchmark name")).toHaveCount(0);
@@ -60,6 +63,10 @@ test("admin previews and saves a benchmark; a participant sees only its setup wh
   await expect(
     participant.getByText("An explicit probability per prop."),
   ).toBeVisible();
+  await expect(participant.locator("blockquote p")).toHaveCount(2);
+  await expect(participant.locator("blockquote strong")).toHaveText(
+    "whole-number",
+  );
   await expect(
     participant.getByText("No forecasts released yet."),
   ).toBeVisible();
