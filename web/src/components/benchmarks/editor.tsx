@@ -188,8 +188,9 @@ export function BenchmarkEditor({
               />
             </label>
             <label>
-              Setup description
+              Setup description (Markdown supported)
               <textarea
+                rows={5}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
