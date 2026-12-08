@@ -1,0 +1,27 @@
+package ops
+
+import "github.com/eswan18/haruspex/api/internal/store"
+
+type Benchmark = store.Benchmark
+type BenchmarkInputOption struct {
+	OptionID    int64    `json:"option_id"`
+	Probability *float64 `json:"probability"`
+}
+type BenchmarkPrediction struct {
+	PropID        int64                  `json:"prop_id"`
+	Forecast      *float64               `json:"forecast,omitempty"`
+	Probabilities []BenchmarkInputOption `json:"probabilities,omitempty"`
+	Notes         string                 `json:"notes,omitempty"`
+}
+type BenchmarkCreate struct {
+	Name        string                `json:"name"`
+	Description string                `json:"description,omitempty"`
+	Forecasts   []BenchmarkPrediction `json:"forecasts,omitempty"`
+}
+type BenchmarkBatch struct {
+	Forecasts []BenchmarkPrediction `json:"forecasts"`
+}
+
+func init() {
+	registerTypes("3.15 Benchmarks", store.BenchmarkOption{}, store.BenchmarkEntry{}, Benchmark{}, BenchmarkInputOption{}, BenchmarkPrediction{}, BenchmarkCreate{}, BenchmarkBatch{})
+}

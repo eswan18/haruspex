@@ -48,6 +48,17 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
+-- Name: benchmark_released(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.benchmark_released(pid integer) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+      SELECT EXISTS (SELECT FROM v_props WHERE prop_id = pid AND
+        (resolution_id IS NOT NULL OR competition_forecasts_close_date <= now()))
+    $$;
+
+--
 -- Name: check_competition_is_private(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -196,6 +207,17 @@ CREATE FUNCTION public.is_current_user_admin() RETURNS boolean
 		$$;
 
 --
+-- Name: manages_benchmarks(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manages_benchmarks(cid integer) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+      SELECT EXISTS (SELECT FROM competitions WHERE id = cid AND
+        CASE WHEN is_private THEN is_competition_admin(id) ELSE is_current_user_admin() END)
+    $$;
+
+--
 -- Name: prop_kind_of(integer); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -222,6 +244,63 @@ CREATE FUNCTION public.set_updated_at() RETURNS trigger
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: benchmark_forecasts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.benchmark_forecasts (
+    benchmark_id integer NOT NULL,
+    competition_id integer NOT NULL,
+    prop_id integer NOT NULL,
+    forecast double precision,
+    notes text DEFAULT ''::text NOT NULL,
+    updated_by integer,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT benchmark_forecasts_forecast_check CHECK (((forecast >= (0)::double precision) AND (forecast <= (1)::double precision)))
+);
+
+--
+-- Name: benchmark_probabilities; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.benchmark_probabilities (
+    benchmark_id integer NOT NULL,
+    prop_id integer NOT NULL,
+    option_id integer NOT NULL,
+    probability double precision NOT NULL,
+    CONSTRAINT benchmark_probabilities_probability_check CHECK (((probability >= (0)::double precision) AND (probability <= (1)::double precision)))
+);
+
+--
+-- Name: benchmarks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.benchmarks (
+    id integer NOT NULL,
+    competition_id integer NOT NULL,
+    name text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    CONSTRAINT benchmarks_name_check CHECK ((btrim(name) <> ''::text))
+);
+
+--
+-- Name: benchmarks_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.benchmarks_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: benchmarks_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.benchmarks_id_seq OWNED BY public.benchmarks.id;
 
 --
 -- Name: categories; Type: TABLE; Schema: public; Owner: -
@@ -626,6 +705,35 @@ CREATE SEQUENCE public.users_id_seq
 ALTER SEQUENCE public.users_id_seq OWNED BY public.users.id;
 
 --
+-- Name: v_benchmark_forecasts; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.v_benchmark_forecasts WITH (security_invoker='true', security_barrier='true') AS
+ SELECT forecasts.benchmark_id,
+    forecasts.competition_id,
+    forecasts.prop_id,
+    forecasts.forecast,
+    forecasts.notes,
+    forecasts.updated_by,
+    forecasts.updated_at,
+    props.text AS prop_text,
+        CASE
+            WHEN resolutions.voided THEN NULL::double precision
+            WHEN (props.kind = 'binary'::text) THEN power((((resolutions.resolution)::integer)::double precision - forecasts.forecast), (2)::double precision)
+            ELSE ( SELECT (sum(power((((ro.outcome)::integer)::double precision - fo.probability), (2)::double precision)) * (
+                    CASE props.kind
+                        WHEN 'one_of'::text THEN 0.5
+                        ELSE (1.0 / (NULLIF(count(*), 0))::numeric)
+                    END)::double precision)
+               FROM (public.benchmark_probabilities fo
+                 JOIN public.resolution_options ro ON (((ro.option_id = fo.option_id) AND (ro.resolution_id = resolutions.id))))
+              WHERE ((fo.benchmark_id = forecasts.benchmark_id) AND (fo.prop_id = forecasts.prop_id)))
+        END AS score
+   FROM ((public.benchmark_forecasts forecasts
+     JOIN public.props ON ((props.id = forecasts.prop_id)))
+     LEFT JOIN public.resolutions ON ((resolutions.prop_id = props.id)));
+
+--
 -- Name: v_competition_members; Type: VIEW; Schema: public; Owner: -
 --
 
@@ -696,18 +804,15 @@ CREATE VIEW public.v_forecasts WITH (security_barrier='true', security_invoker='
     resolutions.voided AS resolution_voided,
         CASE
             WHEN resolutions.voided THEN NULL::double precision
-            ELSE
-            CASE props.kind
-                WHEN 'binary'::text THEN power((((resolutions.resolution)::integer)::double precision - (forecasts.forecast)::double precision), (2)::double precision)
-                ELSE ( SELECT (sum(power((((ro.outcome)::integer)::double precision - fo.probability), (2)::double precision)) * (
-                        CASE props.kind
-                            WHEN 'one_of'::text THEN 0.5
-                            ELSE (1.0 / (NULLIF(count(*), 0))::numeric)
-                        END)::double precision)
-                   FROM (public.forecast_options fo
-                     JOIN public.resolution_options ro ON (((ro.option_id = fo.option_id) AND (ro.resolution_id = resolutions.id))))
-                  WHERE (fo.forecast_id = forecasts.id))
-            END
+            WHEN (props.kind = 'binary'::text) THEN power((((resolutions.resolution)::integer)::double precision - (forecasts.forecast)::double precision), (2)::double precision)
+            ELSE ( SELECT (sum(power((((ro.outcome)::integer)::double precision - fo.probability), (2)::double precision)) * (
+                    CASE props.kind
+                        WHEN 'one_of'::text THEN 0.5
+                        ELSE (1.0 / (NULLIF(count(*), 0))::numeric)
+                    END)::double precision)
+               FROM (public.forecast_options fo
+                 JOIN public.resolution_options ro ON (((ro.option_id = fo.option_id) AND (ro.resolution_id = resolutions.id))))
+              WHERE (fo.forecast_id = forecasts.id))
         END AS score
    FROM (((((public.users
      JOIN public.forecasts ON ((users.id = forecasts.user_id)))
@@ -797,6 +902,12 @@ CREATE VIEW public.v_suggested_props WITH (security_barrier='true', security_inv
      LEFT JOIN public.v_users decider ON ((suggested_props.decided_by = decider.id)));
 
 --
+-- Name: benchmarks id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmarks ALTER COLUMN id SET DEFAULT nextval('public.benchmarks_id_seq'::regclass);
+
+--
 -- Name: categories id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -855,6 +966,18 @@ ALTER TABLE ONLY public.suggested_props ALTER COLUMN id SET DEFAULT nextval('pub
 --
 
 ALTER TABLE ONLY public.users ALTER COLUMN id SET DEFAULT nextval('public.users_id_seq'::regclass);
+
+--
+-- Data for Name: benchmark_forecasts; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+--
+-- Data for Name: benchmark_probabilities; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+--
+-- Data for Name: benchmarks; Type: TABLE DATA; Schema: public; Owner: -
+--
 
 --
 -- Data for Name: categories; Type: TABLE DATA; Schema: public; Owner: -
@@ -944,6 +1067,7 @@ INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1793420000000_u
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1795095727135_resolutions-owner-from-prop', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1795721754183_add-voided-resolutions', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796188995308_pin-security-definer-search-path', '2000-01-01T00:00:00.000Z');
+INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796601600000_competition-benchmarks', '2000-01-01T00:00:00.000Z');
 
 --
 -- Data for Name: kysely_migration_lock; Type: TABLE DATA; Schema: public; Owner: -
@@ -984,6 +1108,12 @@ INSERT INTO public.kysely_migration_lock (id, is_locked) VALUES ('migration_lock
 --
 
 INSERT INTO public.users (id, name, email, is_admin, created_at, updated_at, deactivated_at, idp_user_id, username, picture_url) VALUES (1, 'System Admin', 'admin@system.local', true, '2000-01-01 00:00:00+00', '2000-01-01 00:00:00+00', NULL, NULL, NULL, NULL);
+
+--
+-- Name: benchmarks_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
+--
+
+SELECT pg_catalog.setval('public.benchmarks_id_seq', 1, false);
 
 --
 -- Name: categories_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
@@ -1044,6 +1174,41 @@ SELECT pg_catalog.setval('public.suggested_props_id_seq', 1, false);
 --
 
 SELECT pg_catalog.setval('public.users_id_seq', 1, true);
+
+--
+-- Name: benchmark_forecasts benchmark_forecasts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmark_forecasts
+    ADD CONSTRAINT benchmark_forecasts_pkey PRIMARY KEY (benchmark_id, prop_id);
+
+--
+-- Name: benchmark_probabilities benchmark_probabilities_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmark_probabilities
+    ADD CONSTRAINT benchmark_probabilities_pkey PRIMARY KEY (benchmark_id, prop_id, option_id);
+
+--
+-- Name: benchmarks benchmarks_competition_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmarks
+    ADD CONSTRAINT benchmarks_competition_id_name_key UNIQUE (competition_id, name);
+
+--
+-- Name: benchmarks benchmarks_id_competition_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmarks
+    ADD CONSTRAINT benchmarks_id_competition_id_key UNIQUE (id, competition_id);
+
+--
+-- Name: benchmarks benchmarks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmarks
+    ADD CONSTRAINT benchmarks_pkey PRIMARY KEY (id);
 
 --
 -- Name: categories categories_name_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -1177,6 +1342,13 @@ ALTER TABLE ONLY public.prop_options
 
 ALTER TABLE ONLY public.forecasts
     ADD CONSTRAINT prop_user_unique UNIQUE NULLS NOT DISTINCT (prop_id, user_id);
+
+--
+-- Name: props props_id_competition_unique; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.props
+    ADD CONSTRAINT props_id_competition_unique UNIQUE (id, competition_id);
 
 --
 -- Name: props props_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -1374,6 +1546,48 @@ CREATE TRIGGER set_updated_at BEFORE INSERT OR UPDATE ON public.suggested_props 
 CREATE TRIGGER set_updated_at BEFORE INSERT OR UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 --
+-- Name: benchmark_forecasts benchmark_forecasts_benchmark_id_competition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmark_forecasts
+    ADD CONSTRAINT benchmark_forecasts_benchmark_id_competition_id_fkey FOREIGN KEY (benchmark_id, competition_id) REFERENCES public.benchmarks(id, competition_id) ON DELETE CASCADE;
+
+--
+-- Name: benchmark_forecasts benchmark_forecasts_prop_id_competition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmark_forecasts
+    ADD CONSTRAINT benchmark_forecasts_prop_id_competition_id_fkey FOREIGN KEY (prop_id, competition_id) REFERENCES public.props(id, competition_id) ON DELETE CASCADE;
+
+--
+-- Name: benchmark_forecasts benchmark_forecasts_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmark_forecasts
+    ADD CONSTRAINT benchmark_forecasts_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: benchmark_probabilities benchmark_probabilities_benchmark_id_prop_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmark_probabilities
+    ADD CONSTRAINT benchmark_probabilities_benchmark_id_prop_id_fkey FOREIGN KEY (benchmark_id, prop_id) REFERENCES public.benchmark_forecasts(benchmark_id, prop_id) ON DELETE CASCADE;
+
+--
+-- Name: benchmark_probabilities benchmark_probabilities_option_id_prop_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmark_probabilities
+    ADD CONSTRAINT benchmark_probabilities_option_id_prop_id_fkey FOREIGN KEY (option_id, prop_id) REFERENCES public.prop_options(id, prop_id) ON DELETE CASCADE;
+
+--
+-- Name: benchmarks benchmarks_competition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.benchmarks
+    ADD CONSTRAINT benchmarks_competition_id_fkey FOREIGN KEY (competition_id) REFERENCES public.competitions(id) ON DELETE CASCADE;
+
+--
 -- Name: competition_members competition_members_competition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1531,6 +1745,66 @@ CREATE POLICY admin_all_access ON public.forecasts USING (public.is_current_user
 --
 
 CREATE POLICY admin_all_access ON public.suggested_props USING (public.is_current_user_admin()) WITH CHECK (public.is_current_user_admin());
+
+--
+-- Name: benchmark_forecasts benchmark_forecast_manage; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY benchmark_forecast_manage ON public.benchmark_forecasts USING (public.manages_benchmarks(competition_id));
+
+--
+-- Name: benchmark_forecasts benchmark_forecast_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY benchmark_forecast_read ON public.benchmark_forecasts FOR SELECT USING (public.benchmark_released(prop_id));
+
+--
+-- Name: benchmark_forecasts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.benchmark_forecasts ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: benchmarks benchmark_manage; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY benchmark_manage ON public.benchmarks USING (public.manages_benchmarks(competition_id));
+
+--
+-- Name: benchmark_probabilities; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.benchmark_probabilities ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: benchmark_probabilities benchmark_probability_manage; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY benchmark_probability_manage ON public.benchmark_probabilities USING ((EXISTS ( SELECT
+   FROM public.benchmarks b
+  WHERE ((b.id = benchmark_probabilities.benchmark_id) AND public.manages_benchmarks(b.competition_id)))));
+
+--
+-- Name: benchmark_probabilities benchmark_probability_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY benchmark_probability_read ON public.benchmark_probabilities FOR SELECT USING ((EXISTS ( SELECT
+   FROM public.benchmark_forecasts f
+  WHERE ((f.benchmark_id = benchmark_probabilities.benchmark_id) AND (f.prop_id = benchmark_probabilities.prop_id)))));
+
+--
+-- Name: benchmarks benchmark_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY benchmark_read ON public.benchmarks FOR SELECT USING ((EXISTS ( SELECT
+   FROM public.competitions c
+  WHERE (c.id = benchmarks.competition_id))));
+
+--
+-- Name: benchmarks; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.benchmarks ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: competition_members; Type: ROW SECURITY; Schema: public; Owner: -
@@ -1813,6 +2087,30 @@ CREATE POLICY write_own_notification_preferences ON public.notification_preferen
 GRANT USAGE ON SCHEMA public TO app_user;
 
 --
+-- Name: TABLE benchmark_forecasts; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.benchmark_forecasts TO app_user;
+
+--
+-- Name: TABLE benchmark_probabilities; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.benchmark_probabilities TO app_user;
+
+--
+-- Name: TABLE benchmarks; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.benchmarks TO app_user;
+
+--
+-- Name: SEQUENCE benchmarks_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.benchmarks_id_seq TO app_user;
+
+--
 -- Name: TABLE categories; Type: ACL; Schema: public; Owner: -
 --
 
@@ -1967,6 +2265,12 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.users TO app_user;
 --
 
 GRANT SELECT,USAGE ON SEQUENCE public.users_id_seq TO app_user;
+
+--
+-- Name: TABLE v_benchmark_forecasts; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.v_benchmark_forecasts TO app_user;
 
 --
 -- Name: TABLE v_competition_members; Type: ACL; Schema: public; Owner: -

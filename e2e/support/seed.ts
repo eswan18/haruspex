@@ -144,6 +144,7 @@ export interface MockTruthRows {
    * forecasters. Its props each have their own deadline, a week out.
    */
   competition: TestCompetition;
+  benchmarkId: number;
   /** Binary, open, forecast by `mockTruth` at 0.3: that forecast is changed (E22). */
   forecastToChange: { prop: TestProp; forecastId: number };
   /** Binary, open, no forecasts: forecast (E21). */
@@ -511,6 +512,7 @@ async function seedMockTruth(
   const forecastToChange = await factory.createForecast(mockTruth.id, forecastToChangeProp.id, {
     forecast: 0.3,
   });
+  const benchmark = await db.insertInto("benchmarks").values({ competition_id: competition.id, name: "E2E baseline" }).returning("id").executeTakeFirstOrThrow();
   const binaryToForecast = await binary("E2E mock-truth binary to forecast");
   const choiceToForecast = await choice("one_of", ["Yes", "No"], "E2E mock-truth choice to forecast");
   const openChoice = await choice("one_of", ["Red", "Green", "Blue"], "E2E mock-truth open choice");
@@ -546,6 +548,15 @@ async function seedMockTruth(
     ],
     { user_id: admin.id },
   );
+
+  const reference = { benchmark_id: benchmark.id, competition_id: competition.id, updated_by: mockTruth.id };
+  await db.insertInto("benchmark_forecasts").values([
+    { ...reference, prop_id: resolvedChoice.prop.id, forecast: null },
+    { ...reference, prop_id: resolvedBinary.id, forecast: 0.5 },
+  ]).execute();
+  await db.insertInto("benchmark_probabilities").values(resolvedChoice.options.map((o) => ({
+    benchmark_id: benchmark.id, prop_id: resolvedChoice.prop.id, option_id: o.id, probability: 0.5,
+  }))).execute();
 
   const propToEdit = await binary("E2E mock-truth prop to edit");
   const propToDelete = await binary("E2E mock-truth prop to delete");
@@ -628,6 +639,7 @@ async function seedMockTruth(
       deactivatable,
       competition,
       forecastToChange: { prop: forecastToChangeProp, forecastId: forecastToChange.id },
+      benchmarkId: benchmark.id,
       binaryToForecast,
       choiceToForecast,
       openChoice,

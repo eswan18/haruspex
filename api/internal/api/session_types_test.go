@@ -172,7 +172,7 @@ func TestSessionTypeMirrorsMatchTheRealHandlers(t *testing.T) {
 	})
 }
 
-// Every type of API.md section 3 is registered for the generator: the 74
+// Every type of API.md section 3 is registered for the generator: the 81
 // names below are the contract's, in its order.
 func TestEveryContractTypeIsRegistered(t *testing.T) {
 	contract := []string{
@@ -206,9 +206,11 @@ func TestEveryContractTypeIsRegistered(t *testing.T) {
 		"AnnouncementSend", "AnnouncementResult", "ManualEmailSend", "ManualEmailResult",
 		// 3.14
 		"Me", "ImpersonationStart", "AppConfig", "UnsubscribePreview",
+		// 3.15
+		"Benchmark", "BenchmarkEntry", "BenchmarkOption", "BenchmarkCreate", "BenchmarkBatch", "BenchmarkPrediction", "BenchmarkInputOption",
 	}
-	if len(contract) != 74 {
-		t.Fatalf("the list has %d names, the contract 74", len(contract))
+	if len(contract) != 81 {
+		t.Fatalf("the list has %d names, the contract 81", len(contract))
 	}
 	registered := map[string]bool{}
 	for _, wt := range ops.WireTypes() {

@@ -52,6 +52,7 @@ type Handlers struct {
 func Register(mux *http.ServeMux, svc *ops.Service) {
 	h := &Handlers{svc: svc}
 	registerCompetitions(mux, h)
+	registerBenchmarks(mux, h)
 	registerCompetitionMembers(mux, h)
 	registerCategories(mux, h)
 	registerProps(mux, h)

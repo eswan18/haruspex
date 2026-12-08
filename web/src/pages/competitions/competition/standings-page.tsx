@@ -1,3 +1,4 @@
+import { BenchmarkSection } from "@/components/benchmarks/section";
 import { useCategories } from "@/api/hooks/categories";
 import { useCompetitionScores } from "@/api/hooks/scores";
 import { ApiErrorPage } from "@/components/pages/api-error-page";
@@ -48,6 +49,8 @@ function StandingsBody({ access }: { access: GrantedAccess }) {
           ? `/competitions/${competition.id}/standings`
           : `/competitions/${competition.id}/standings?showIncomplete=1`
       }
-    />
+    >
+      <BenchmarkSection key={competition.id} cid={competition.id} uid={user.id} canManage={access.isAdmin} />
+    </Standings>
   );
 }

@@ -17,6 +17,22 @@ import type {
 export type PropKind = "binary" | "one_of" | "any_of";
 
 export interface Database {
+  benchmarks: { id: Generated<number>; competition_id: number; name: string; description: Generated<string> };
+  benchmark_forecasts: {
+    benchmark_id: number;
+    prop_id: number;
+    competition_id: number;
+    forecast: number | null;
+    notes: Generated<string>;
+    updated_by: number | null;
+    updated_at: Generated<Date>;
+  };
+  benchmark_probabilities: {
+    benchmark_id: number;
+    prop_id: number;
+    option_id: number;
+    probability: number;
+  };
   categories: CategoriesTable;
   competitions: CompetitionsTable;
   competition_members: CompetitionMembersTable;

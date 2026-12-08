@@ -44,6 +44,7 @@ export const keys = {
     writable: () => ["competitions", "writable"] as const,
     /** E3 `GET /competitions/{id}`; also a prefix of every read below. */
     detail: (id: number) => ["competitions", id] as const,
+    benchmarks: (id: number, manage: boolean) => ["competitions", id, "benchmarks", { manage }] as const,
     /** E7 `GET /competitions/{id}/members`. */
     members: (id: number) => ["competitions", id, "members"] as const,
     /** E8 `GET /competitions/{id}/role`. */

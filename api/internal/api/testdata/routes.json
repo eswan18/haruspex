@@ -48,6 +48,21 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/competitions/{competition_id}/benchmarks",
+      "source": "internal/api/benchmarks.go"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/competitions/{competition_id}/benchmarks",
+      "source": "internal/api/benchmarks.go"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/competitions/{competition_id}/benchmarks/{benchmark_id}/forecasts",
+      "source": "internal/api/benchmarks.go"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/competitions/{competition_id}/eligible-members",
       "source": "internal/api/competition_members.go"
     },
