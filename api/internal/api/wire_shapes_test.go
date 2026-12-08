@@ -194,7 +194,7 @@ func (c *wireChecker) errorBody(where string, rec *httptest.ResponseRecorder, st
 // requestTypes are the registered types that are only ever request bodies,
 // so no response shows them. Every other registered struct must be seen.
 var requestTypes = []string{
-	"BenchmarkCreate", "BenchmarkBatch", "BenchmarkPrediction", "BenchmarkInputOption",
+	"BenchmarkCreate", "BenchmarkUpdate", "BenchmarkBatch", "BenchmarkPrediction", "BenchmarkInputOption",
 	"CompetitionCreate", "CompetitionUpdate", "MemberAdd", "MemberRoleUpdate",
 	"PropCreate", "PropUpdate", "PropOptionsUpdate", "PropOptionLabel",
 	"ForecastCreate", "ForecastUpdate", "ChoiceForecastSave", "OptionProbability",

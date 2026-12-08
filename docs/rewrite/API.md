@@ -2245,8 +2245,8 @@ bearer requests; the sort allow-lists of §1.6; E55; E56.
 ## Competition benchmarks
 
 Under `/api/v1/competitions/{competition_id}/benchmarks`, scripts may use the
-same admin operations as the portal. Bearer tokens use `haruspex:write` for
-POST and PUT and `haruspex:read` for GET. Public competitions require a site
+same admin operations as the portal. GET uses the `haruspex:read` bearer scope.
+POST, PATCH, and PUT use `haruspex:write`. Public competitions require a site
 admin for management. Private competitions require the admin membership role
 in that competition. See §1.3 for authentication.
 
@@ -2276,6 +2276,11 @@ curl --fail-with-body --json @benchmark.json \
   -H "Authorization: Bearer ${HARUSPEX_TOKEN}" \
   "https://haruspex.fyi/api/v1/competitions/${COMPETITION_ID}/benchmarks"
 ```
+
+**PATCH** `/{benchmark_id}` accepts a `BenchmarkUpdate` with a new `name`,
+`description`, or both. An empty description clears the setup text. A name
+must be nonblank and unique in the competition. The response is HTTP 204.
+Omitted fields and all forecasts keep their current values.
 
 **PUT** `/{benchmark_id}/forecasts` accepts `{"forecasts":[...]}` with the same
 row format and returns 204. Each submitted row replaces that prop's complete

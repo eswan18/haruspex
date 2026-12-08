@@ -57,6 +57,11 @@
       "source": "internal/api/benchmarks.go"
     },
     {
+      "method": "PATCH",
+      "path": "/api/v1/competitions/{competition_id}/benchmarks/{benchmark_id}",
+      "source": "internal/api/benchmarks.go"
+    },
+    {
       "method": "PUT",
       "path": "/api/v1/competitions/{competition_id}/benchmarks/{benchmark_id}/forecasts",
       "source": "internal/api/benchmarks.go"

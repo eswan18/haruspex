@@ -39,6 +39,7 @@ export function benchmarksHandlers(benchmarks: Benchmark[] = []) {
     http.post(apiPath("/competitions/:id/benchmarks"), () =>
       HttpResponse.json({ id: 1 }),
     ),
+    http.patch(apiPath("/competitions/:id/benchmarks/:benchmark"), () => noContent()),
     http.put(apiPath("/competitions/:id/benchmarks/:benchmark/forecasts"), () =>
       noContent(),
     ),

@@ -86,6 +86,39 @@ func (s *Service) CreateBenchmark(ctx context.Context, caller *Caller, cid int64
 	return out, nil
 }
 
+func (s *Service) UpdateBenchmark(ctx context.Context, caller *Caller, cid, id int64, in BenchmarkUpdate) error {
+	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
+		if err := benchmarkAccess(ctx, tx, caller, cid, true); err != nil {
+			return err
+		}
+		if in.Name == nil && in.Description == nil {
+			return Validation("Supply a benchmark name or description")
+		}
+		if in.Name != nil {
+			name := strings.TrimSpace(*in.Name)
+			if name == "" {
+				return Validation("Enter a benchmark name")
+			}
+			in.Name = &name
+		}
+		found, err := store.UpdateBenchmark(ctx, tx, cid, id, in.Name, in.Description)
+		if db.IsUniqueViolation(err) {
+			return Validation("A benchmark with that name already exists in this competition")
+		}
+		if err != nil {
+			return err
+		}
+		if !found {
+			return NotFound("Benchmark not found")
+		}
+		return nil
+	})
+	if err != nil {
+		return s.failure(ctx, "updateBenchmark", "Failed to update benchmark", err)
+	}
+	return nil
+}
+
 func (s *Service) SaveBenchmarkBatch(ctx context.Context, caller *Caller, cid, id int64, in BenchmarkBatch) error {
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
 		if err := benchmarkAccess(ctx, tx, caller, cid, true); err != nil {

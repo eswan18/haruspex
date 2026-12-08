@@ -142,6 +142,11 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
       params: { competition_id: split(competition, mockCompetition.private) },
       body: { name: "Mock truth benchmark import", forecasts: [{ prop_id: split(rows.binaryToForecast.id, mockProp.open), forecast: 0.5 }] },
     }],
+    "PATCH /competitions/{competition_id}/benchmarks/{benchmark_id}": [{
+      name: "competition admin edits benchmark setup", as: "mockTruth",
+      params: { competition_id: split(competition, mockCompetition.private), benchmark_id: split(rows.benchmarkId, 1) },
+      body: { description: "Updated benchmark setup" },
+    }],
     "PUT /competitions/{competition_id}/benchmarks/{benchmark_id}/forecasts": [{
       name: "bulk benchmark correction", as: "mockTruth",
       params: { competition_id: split(competition, mockCompetition.private), benchmark_id: split(rows.benchmarkId, 1) },

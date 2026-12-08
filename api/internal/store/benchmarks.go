@@ -62,6 +62,15 @@ func CreateBenchmark(ctx context.Context, q db.Querier, cid int64, name, descrip
 	return id, nil
 }
 
+func UpdateBenchmark(ctx context.Context, q db.Querier, cid, id int64, name, description *string) (bool, error) {
+	tag, err := q.Exec(ctx, `UPDATE benchmarks SET name=COALESCE($3, name), description=COALESCE($4, description)
+ WHERE competition_id=$1 AND id=$2`, cid, id, name, description)
+	if err != nil {
+		return false, fmt.Errorf("updating benchmark: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // Locking the benchmark serializes overlapping imports and scopes every write to the URL's competition.
 func LockBenchmark(ctx context.Context, q db.Querier, cid, id int64) (bool, error) {
 	var locked int64

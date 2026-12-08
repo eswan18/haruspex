@@ -1,7 +1,7 @@
 import { useParams } from "react-router";
 import { useBenchmarks } from "@/api/hooks/benchmarks";
 import { usePropsWithUserForecasts } from "@/api/hooks/forecasts";
-import { BenchmarkDescription } from "@/components/benchmarks/description";
+import { BenchmarkDetailsEditor } from "@/components/benchmarks/details";
 import { BenchmarkEditor } from "@/components/benchmarks/editor";
 import { FormSheet } from "@/components/form-sheet/form-sheet";
 import { InaccessiblePage } from "@/components/inaccessible-page";
@@ -56,7 +56,13 @@ function EditorPage({
         label: "Benchmarks",
       }}
     >
-      {benchmark && <BenchmarkDescription text={benchmark.description} />}
+      {benchmark && (
+        <BenchmarkDetailsEditor
+          key={benchmark.id}
+          cid={competition.id}
+          benchmark={benchmark}
+        />
+      )}
       <BenchmarkEditor
         key={`${competition.id}/${benchmarkId ?? "new"}`}
         cid={competition.id}

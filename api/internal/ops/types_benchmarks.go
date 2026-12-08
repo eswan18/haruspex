@@ -18,10 +18,14 @@ type BenchmarkCreate struct {
 	Description string                `json:"description,omitempty"`
 	Forecasts   []BenchmarkPrediction `json:"forecasts,omitempty"`
 }
+type BenchmarkUpdate struct {
+	Name        *string `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+}
 type BenchmarkBatch struct {
 	Forecasts []BenchmarkPrediction `json:"forecasts"`
 }
 
 func init() {
-	registerTypes("3.15 Benchmarks", store.BenchmarkOption{}, store.BenchmarkEntry{}, Benchmark{}, BenchmarkInputOption{}, BenchmarkPrediction{}, BenchmarkCreate{}, BenchmarkBatch{})
+	registerTypes("3.15 Benchmarks", store.BenchmarkOption{}, store.BenchmarkEntry{}, Benchmark{}, BenchmarkInputOption{}, BenchmarkPrediction{}, BenchmarkCreate{}, BenchmarkUpdate{}, BenchmarkBatch{})
 }
