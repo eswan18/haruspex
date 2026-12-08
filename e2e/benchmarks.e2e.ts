@@ -3,7 +3,7 @@ import { readSeed, STATE } from "./support/harness";
 
 test.use({ storageState: STATE.admin });
 
-test("admin previews and saves a benchmark; a participant sees only its setup while open", async ({
+test("admin parses and saves a benchmark; a participant sees only its setup while open", async ({
   page,
   pageAs,
 }) => {
@@ -20,6 +20,37 @@ test("admin previews and saves a benchmark; a participant sees only its setup wh
       "An explicit probability per prop.\n\n> Read the question.\n> [prop title]\n>\n> Give a **whole-number** forecast.",
     );
   await page.getByText("Paste forecasts", { exact: true }).click();
+  const pasteBox = page.getByLabel("Tab-separated columns", { exact: false });
+  const parseButton = page.getByRole("button", { name: "Parse forecasts" });
+  const createButton = page.getByRole("button", { name: "Create benchmark" });
+  const invalid = [
+    `${seed.binaryForecastProp.id}\t0\t60`,
+    "",
+    "176 0 68",
+    "999999\t0\t55",
+  ].join("\n");
+  await pasteBox.fill(invalid);
+  await expect(createButton).toBeDisabled();
+  await parseButton.click();
+  const issues = page.locator("details").getByRole("alert");
+  await expect(issues).toContainText(
+    "Line 3: Expected 3 or 4 tab-separated columns, found 1",
+  );
+  await expect(issues).toContainText(
+    "Line 4: Prop #999999 is not in this competition",
+  );
+  await expect(issues.locator("strong")).toBeFocused();
+  await expect(issues).toBeInViewport();
+  await expect(pasteBox).toHaveValue(invalid);
+  await expect(createButton).toBeDisabled();
+  await expect(
+    page
+      .getByRole("group", {
+        name: `#${seed.binaryForecastProp.id} · ${seed.binaryForecastProp.text}`,
+        exact: true,
+      })
+      .getByRole("spinbutton"),
+  ).toHaveValue("");
   await page
     .getByLabel("Tab-separated columns", { exact: false })
     .fill(
@@ -27,9 +58,12 @@ test("admin previews and saves a benchmark; a participant sees only its setup wh
         "\t",
       ),
     );
-  await page.getByRole("button", { name: "Preview in editor" }).click();
-  await expect(page.getByText(/Review 1 pasted/)).toBeVisible();
-  await page.getByRole("button", { name: "Create benchmark" }).click();
+  await parseButton.click();
+  await expect(page.getByText(/Parsed 1 value into the editor/)).toBeVisible();
+  await expect(issues).toHaveCount(0);
+  await page.getByText(/Props without a valid value in this paste/).click();
+  await expect(page.getByText(/You can submit a partial batch/)).toBeVisible();
+  await createButton.click();
   await expect(
     page.getByRole("button", { name: "Save changes" }),
   ).toBeVisible();

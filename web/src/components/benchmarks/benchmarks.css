@@ -120,3 +120,20 @@
   color: var(--ink-muted);
   font-size: 0.875rem;
 }
+
+.benchmark-editor .bench-paste-feedback {
+  margin-block: 0.5rem 1rem;
+  padding-inline-start: 0.875rem;
+  border-inline-start: 2px solid currentColor;
+  overflow-wrap: anywhere;
+}
+.bench-paste-feedback[role="alert"] > strong {
+  color: var(--riso-red-text);
+}
+.bench-paste-feedback ul {
+  padding-inline-start: 1.25rem;
+  list-style: disc;
+}
+.bench-paste-feedback :is(li, details) {
+  margin-block-start: 0.4rem;
+}
