@@ -920,6 +920,11 @@ export interface BenchmarkCreate {
   forecasts?: BenchmarkPrediction[];
 }
 
+export interface BenchmarkUpdate {
+  name?: string | null;
+  description?: string | null;
+}
+
 export interface BenchmarkBatch {
   forecasts: BenchmarkPrediction[];
 }

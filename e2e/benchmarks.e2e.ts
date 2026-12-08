@@ -91,12 +91,39 @@ test("admin parses and saves a benchmark; a participant sees only its setup whil
   await page.reload();
   await expect(editor.getByRole("spinbutton")).toHaveValue("62");
 
+  // A note can be corrected on its own, independent of the benchmark setup.
+  await editor.getByLabel("Notes").fill("Updated forecast rationale.");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved." }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(editor.getByLabel("Notes")).toHaveValue(
+    "Updated forecast rationale.",
+  );
+  await expect(editor.getByRole("spinbutton")).toHaveValue("62");
+
+  const updatedName = "E2E revised baseline";
+  await page.getByRole("button", { name: "Edit benchmark details" }).click();
+  await expect(page.getByLabel("Benchmark name")).toHaveValue(name);
+  await page.getByLabel("Benchmark name").fill(updatedName);
+  await page
+    .getByLabel("Setup description")
+    .fill(
+      "Updated prompt.\n\n> Use a **whole-number** forecast.\n> Report the result.\n>\n> Explain your choice.",
+    );
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect(page.getByRole("heading", { name: updatedName })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: updatedName })).toBeVisible();
+  await expect(editor.getByLabel("Notes")).toHaveValue(
+    "Updated forecast rationale.",
+  );
+
   const participant = await pageAs("user");
   await participant.goto(path);
-  await participant.getByText(name, { exact: true }).click();
-  await expect(
-    participant.getByText("An explicit probability per prop."),
-  ).toBeVisible();
+  await participant.getByText(updatedName, { exact: true }).click();
+  await expect(participant.getByText("Updated prompt.")).toBeVisible();
   await expect(participant.locator("blockquote p")).toHaveCount(2);
   await expect(participant.locator("blockquote strong")).toHaveText(
     "whole-number",
@@ -105,13 +132,13 @@ test("admin parses and saves a benchmark; a participant sees only its setup whil
     participant.getByText("No forecasts released yet."),
   ).toBeVisible();
   await expect(
-    participant.getByText("Held until this prop closes."),
+    participant.getByText("Updated forecast rationale."),
   ).toHaveCount(0);
   await expect(
     participant.getByRole("link", { name: "New benchmark" }),
   ).toHaveCount(0);
   await expect(
-    participant.getByRole("link", { name: `Edit ${name}` }),
+    participant.getByRole("link", { name: `Edit ${updatedName}` }),
   ).toHaveCount(0);
   await participant.goto(editURL);
   await expect(

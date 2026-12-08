@@ -5,6 +5,7 @@ import {
   createBenchmark,
   saveBenchmarkForecasts,
 } from "@/api/hooks/benchmarks";
+import { BenchmarkDetailsFields } from "./details";
 import { parseBenchmarkPaste } from "./parse-paste";
 import { useRouter } from "@/lib/navigation";
 import "./benchmarks.css";
@@ -174,24 +175,12 @@ export function BenchmarkEditor({
     >
       <fieldset disabled={save.isPending}>
         {!benchmark && (
-          <>
-            <label>
-              Benchmark name
-              <input
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <label>
-              Setup description (Markdown supported)
-              <textarea
-                rows={5}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </label>
-          </>
+          <BenchmarkDetailsFields
+            name={name}
+            description={description}
+            onNameChange={setName}
+            onDescriptionChange={setDescription}
+          />
         )}
         <details>
           <summary>Paste forecasts</summary>

@@ -5,6 +5,7 @@ import { keys } from "../keys";
 import type {
   Benchmark,
   BenchmarkCreate,
+  BenchmarkUpdate,
   BenchmarkPrediction,
   IdResponse,
 } from "../types.gen";
@@ -23,6 +24,10 @@ export function useBenchmarks(id: number, manage = false, options: QueryOptions 
 export function createBenchmark(id: number, input: BenchmarkCreate) {
   return api.post<IdResponse>(path(id), input);
 }
+export function updateBenchmark(cid: number, id: number, input: BenchmarkUpdate) {
+  return api.patch(`${path(cid)}/${id}`, input);
+}
+
 export function saveBenchmarkForecasts(
   id: number,
   benchmark: number,

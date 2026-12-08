@@ -106,3 +106,37 @@ func TestBenchmarkChoiceVisibilityAndScoring(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateBenchmarkDetails(t *testing.T) {
+	h := newHarness(t)
+	d := h.DB
+	admin := d.CreateAdminUser(t, testdb.UserOpts{})
+	member := d.CreateUser(t, testdb.UserOpts{})
+	competition := d.CreateCompetition(t, testdb.CompetitionOpts{})
+	other := d.CreateCompetition(t, testdb.CompetitionOpts{})
+	path := "/competitions/" + id(competition.ID) + "/benchmarks"
+	write := opstest.BearerCaller(admin, ops.ScopeWrite)
+	b := object(t, h.do(write, "POST", path, `{"name":"Original","description":"Setup"}`))
+	object(t, h.do(write, "POST", path, `{"name":"Taken"}`))
+	bid := id(int64(b["id"].(float64)))
+	target := path + "/" + bid
+	wantError(t, h.do(session(member), "PATCH", target, `{"name":"Other"}`), 403, "UNAUTHORIZED", "Only competition admins can manage benchmarks")
+	wantError(t, h.do(opstest.BearerCaller(admin, ops.ScopeRead), "PATCH", target, `{"name":"Other"}`), 403, "UNAUTHORIZED", "Insufficient scope")
+	wantError(t, h.do(write, "PATCH", "/competitions/"+id(other.ID)+"/benchmarks/"+bid, `{"name":"Other"}`), 404, "NOT_FOUND", "Benchmark not found")
+	wantError(t, h.do(write, "PATCH", target, `{"description":"Bad","name":"Taken"}`), 400, "VALIDATION_ERROR", "A benchmark with that name already exists in this competition")
+	wantError(t, h.do(write, "PATCH", target, `{"name":" "}`), 400, "VALIDATION_ERROR", "Enter a benchmark name")
+	wantNoContent(t, h.do(write, "PATCH", target, `{"name":" Renamed "}`))
+	check := func(description string) {
+		t.Helper()
+		rows := array(t, h.do(session(member), "GET", path, ""))
+		for _, row := range rows {
+			if row["id"] == b["id"] && row["name"] == "Renamed" && row["description"] == description {
+				return
+			}
+		}
+		t.Fatalf("missing updated benchmark in %v", rows)
+	}
+	check("Setup")
+	wantNoContent(t, h.do(write, "PATCH", target, `{"description":""}`))
+	check("")
+}
