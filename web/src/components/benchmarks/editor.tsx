@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import {
   createBenchmark,
   saveBenchmarkForecasts,
 } from "@/api/hooks/benchmarks";
+import { parseBenchmarkPaste } from "./parse-paste";
 import { useRouter } from "@/lib/navigation";
 import "./benchmarks.css";
 import { keys } from "@/api/keys";
@@ -16,6 +17,12 @@ import type {
 
 type Draft = { values: Record<number, string>; notes: string };
 type Drafts = Record<number, Draft>;
+type PasteFeedback = {
+  issues: string[];
+  missing: number[];
+  count: number;
+  reminders: string[];
+};
 
 // Key 0 is the yes/no probability. Real option IDs are positive.
 function existingDraft(
@@ -75,72 +82,61 @@ export function BenchmarkEditor({
   const [description, setDescription] = useState("");
   const [drafts, setDrafts] = useState<Drafts>({});
   const [paste, setPaste] = useState("");
-  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState<PasteFeedback>();
   const [message, setMessage] = useState("");
+  const parseResult = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (feedback) parseResult.current?.focus();
+  }, [feedback]);
   const get = (p: PropWithUserForecast) =>
     drafts[p.prop_id] ?? existingDraft(p, benchmark);
   function update(p: PropWithUserForecast, draft: Draft) {
     setDrafts({ ...drafts, [p.prop_id]: draft });
     setMessage("");
+    if (!paste.trim()) setFeedback(undefined);
   }
-  function preview() {
-    try {
+  function changePaste(text: string) {
+    setPaste(text);
+    setMessage("");
+    setFeedback(undefined);
+  }
+  function parsePaste() {
+    const { entries, issues, missing, count } = parseBenchmarkPaste(
+      paste,
+      props,
+    );
+    const reminders: string[] = [];
+    if (!issues.length) {
       const next = { ...drafts };
-      const seen = new Set<string>();
-      const notesByProp = new Map<number, string>();
-      const lines = paste.split(/\r?\n/).filter((line) => line.trim());
-      for (const [i, line] of lines.entries()) {
-        const [pid, oid, percent, note, ...extra] = line.split("\t");
-        if (
-          !percent?.trim() &&
-          !note?.trim() &&
-          !extra.length &&
-          oid !== undefined
-        )
-          continue;
-        const prop = props.find((p) => p.prop_id === Number(pid));
-        const option = Number(oid);
-        if (
-          !prop ||
-          (prop.prop_kind === "binary"
-            ? option !== 0
-            : !prop.options.some((o) => o.option_id === option)) ||
-          !percent?.trim() ||
-          !Number.isFinite(Number(percent)) ||
-          Number(percent) < 0 ||
-          Number(percent) > 100 ||
-          extra.length
-        )
-          throw new Error(
-            `Check the IDs, percentage, and columns on pasted line ${i + 1}.`,
-          );
-        const key = `${prop.prop_id}/${option}`;
-        if (seen.has(key))
-          throw new Error(`Repeated prediction on pasted line ${i + 1}.`);
-        seen.add(key);
-        if (note?.trim()) {
-          const prior = notesByProp.get(prop.prop_id);
-          if (prior !== undefined && prior !== note)
-            throw new Error(
-              `Supply one note for prop ${prop.prop_id}; pasted line ${i + 1} has a different note.`,
-            );
-          notesByProp.set(prop.prop_id, note);
-        }
-        const old = next[prop.prop_id] ?? existingDraft(prop, benchmark);
-        next[prop.prop_id] = {
-          values: { ...old.values, [option]: percent.trim() },
-          notes: notesByProp.get(prop.prop_id) ?? old.notes,
+      for (const prop of props) {
+        const entry = entries.get(prop.prop_id);
+        if (!entry) continue;
+        const previous = get(prop);
+        const draft = {
+          values: { ...previous.values, ...entry.values },
+          notes: entry.notes ?? previous.notes,
         };
+        next[prop.prop_id] = draft;
+        const missingOptions = prop.options.filter(
+          (o) => !draft.values[o.option_id]?.trim(),
+        );
+        if (missingOptions.length) {
+          reminders.push(
+            `Prop #${prop.prop_id} still needs percentages for options ${missingOptions.map((o) => o.option_id).join(", ")}.`,
+          );
+        } else {
+          try {
+            prediction(prop, draft);
+          } catch (e) {
+            reminders.push((e as Error).message);
+          }
+        }
       }
-      if (!seen.size)
-        throw new Error("Enter at least one percentage before previewing.");
       setDrafts(next);
-      setError("");
       setPaste("");
-      setMessage(`Review ${seen.size} pasted values below, then save.`);
-    } catch (e) {
-      setError((e as Error).message);
     }
+    setMessage("");
+    setFeedback({ issues, missing, count, reminders });
   }
   const save = useMutation({
     mutationFn: async () => {
@@ -160,7 +156,7 @@ export function BenchmarkEditor({
         queryKey: keys.competitions.detail(cid),
       });
       setDrafts({});
-      setError("");
+      setFeedback(undefined);
       setMessage("Saved.");
       if (!benchmark)
         router.replace(`/competitions/${cid}/benchmarks/${id}/edit`);
@@ -171,7 +167,7 @@ export function BenchmarkEditor({
       className="benchmark-editor"
       onSubmit={(event) => {
         event.preventDefault();
-        setError("");
+        if (paste.trim()) return;
         setMessage("");
         save.mutate();
       }}
@@ -205,13 +201,15 @@ export function BenchmarkEditor({
             <textarea
               rows={5}
               value={paste}
-              onChange={(e) => setPaste(e.target.value)}
+              aria-invalid={Boolean(feedback?.issues.length)}
+              aria-describedby={feedback ? "paste-feedback" : undefined}
+              onChange={(e) => changePaste(e.target.value)}
             />
           </label>
           <button
             type="button"
             onClick={() =>
-              setPaste(
+              changePaste(
                 props
                   .flatMap((p) =>
                     (p.prop_kind === "binary"
@@ -225,9 +223,59 @@ export function BenchmarkEditor({
           >
             Load blank template
           </button>
-          <button type="button" disabled={!paste.trim()} onClick={preview}>
-            Preview in editor
+          <button type="button" disabled={!paste.trim()} onClick={parsePaste}>
+            Parse forecasts
           </button>
+          {paste.trim() && !feedback && (
+            <p role="status">Parse the pasted text before saving.</p>
+          )}
+          {feedback && (
+            <div
+              id="paste-feedback"
+              className="bench-paste-feedback"
+              role={feedback.issues.length ? "alert" : "status"}
+            >
+              {feedback.issues.length > 0 ? (
+                <>
+                  <strong tabIndex={-1} ref={parseResult}>
+                    Parsing failed. Correct the errors and parse again.
+                  </strong>
+                  <ul>
+                    {feedback.issues.map((issue) => (
+                      <li key={issue}>{issue}</li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <>
+                  <strong tabIndex={-1} ref={parseResult}>
+                    Parsed {feedback.count}{" "}
+                    {feedback.count === 1 ? "value" : "values"} into the editor.
+                    Review below, then save.
+                  </strong>
+                  {feedback.reminders.length > 0 && (
+                    <ul>
+                      {feedback.reminders.map((note) => (
+                        <li key={note}>{note}</li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+              {feedback.missing.length > 0 && (
+                <details>
+                  <summary>
+                    Props without a valid value in this paste (
+                    {feedback.missing.length})
+                  </summary>
+                  <p>
+                    {feedback.missing.map((id) => `#${id}`).join(", ")}. You can
+                    submit a partial batch.
+                  </p>
+                </details>
+              )}
+            </div>
+          )}
         </details>
         {props.map((p) => {
           const draft = get(p);
@@ -285,9 +333,7 @@ export function BenchmarkEditor({
           {benchmark ? "Save changes" : "Create benchmark"}
         </button>
       </fieldset>
-      {(error || save.error) && (
-        <p role="alert">{error || save.error?.message}</p>
-      )}
+      {save.error && <p role="alert">{save.error.message}</p>}
       {message && <p role="status">{message}</p>}
     </form>
   );
