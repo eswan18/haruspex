@@ -8,6 +8,7 @@ import type {
 
 import { competitionList, config as defaultConfig, meFor, users } from "./fixtures";
 import { announcementsHandlers } from "./announcements";
+import { benchmarksHandlers } from "./benchmarks";
 import { categoriesHandlers } from "./categories";
 import { competitionMembersHandlers } from "./competition-members";
 import { competitionsHandlers } from "./competitions";
@@ -98,6 +99,7 @@ export const defaultHandlers: HttpHandler[] = [
   ...forecastsHandlers(),
   ...resolutionsHandlers(),
   ...categoriesHandlers(),
+  ...benchmarksHandlers(),
   ...usersHandlers(),
   ...suggestedPropsHandlers(),
   ...featureFlagsHandlers(),

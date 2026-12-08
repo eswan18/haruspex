@@ -875,3 +875,51 @@ export interface AppConfig {
 export interface UnsubscribePreview {
   type: OptionalNotificationType;
 }
+
+// --- §3.15 Benchmarks -----------------------------------------------------
+
+export interface BenchmarkOption {
+  option_id: number;
+  text: string;
+  probability: number;
+}
+
+export interface BenchmarkEntry {
+  prop_id: number;
+  prop_text: string;
+  forecast: number | null;
+  notes: string;
+  options: BenchmarkOption[];
+  score: number | null;
+}
+
+export interface Benchmark {
+  id: number;
+  name: string;
+  description: string;
+  forecasts: BenchmarkEntry[];
+  score: number | null;
+  scored: number;
+}
+
+export interface BenchmarkInputOption {
+  option_id: number;
+  probability: number | null;
+}
+
+export interface BenchmarkPrediction {
+  prop_id: number;
+  forecast?: number | null;
+  probabilities?: BenchmarkInputOption[];
+  notes?: string;
+}
+
+export interface BenchmarkCreate {
+  name: string;
+  description?: string;
+  forecasts?: BenchmarkPrediction[];
+}
+
+export interface BenchmarkBatch {
+  forecasts: BenchmarkPrediction[];
+}

@@ -151,6 +151,7 @@ export function CompetitionOverview({
           {/* This page replaced the tab bar, so anything the tabs reached and
               the sections below don't has to be linked from here. */}
           <nav className="links mono">
+            <Link href={`/competitions/${data.id}/standings#benchmarks`}>Benchmarks</Link>
             {showMembers && (
               <Link href={`/competitions/${data.id}/members`}>Members</Link>
             )}

@@ -132,6 +132,21 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
   const mockOption = (i: number) => mock(`builders.choiceOptions.${i}.option_id`);
 
   return {
+    "GET /competitions/{competition_id}/benchmarks": [{
+      name: "released benchmarks with binary and choice predictions", as: "mockTruth",
+      params: { competition_id: split(competition, mockCompetition.private) },
+      world: (m) => m.call("benchmarksHandlers", [m.modules.benchmarks.sampleBenchmark]),
+    }],
+    "POST /competitions/{competition_id}/benchmarks": [{
+      name: "competition admin creates a benchmark with supplied predictions", as: "mockTruth",
+      params: { competition_id: split(competition, mockCompetition.private) },
+      body: { name: "Mock truth benchmark import", forecasts: [{ prop_id: split(rows.binaryToForecast.id, mockProp.open), forecast: 0.5 }] },
+    }],
+    "PUT /competitions/{competition_id}/benchmarks/{benchmark_id}/forecasts": [{
+      name: "bulk benchmark correction", as: "mockTruth",
+      params: { competition_id: split(competition, mockCompetition.private), benchmark_id: split(rows.benchmarkId, 1) },
+      body: { forecasts: [{ prop_id: split(rows.binaryToForecast.id, mockProp.open), forecast: 0.4, notes: "Corrected" }] },
+    }],
     // E1
     "GET /competitions": [
       { name: "every competition the reader can see", as: "mockTruth" },

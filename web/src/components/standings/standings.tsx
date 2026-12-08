@@ -401,6 +401,7 @@ interface Row extends Omit<RankedForecaster, "rank"> {
 }
 
 export interface StandingsProps {
+  children?: React.ReactNode;
   scores: CompetitionScore;
   categories: Category[];
   competitionId: number;
@@ -427,6 +428,7 @@ export interface StandingsProps {
  * move anyone else's rank.
  */
 export function Standings({
+  children,
   scores,
   categories,
   competitionId,
@@ -674,6 +676,7 @@ export function Standings({
             </div>
           </>
         )}
+        {children}
       </div>
     </div>
   );

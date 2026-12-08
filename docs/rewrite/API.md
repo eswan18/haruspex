@@ -841,6 +841,16 @@ Lengths are counted in UTF-16 code units, as JavaScript's `.length` did.
 
 ---
 
+### 3.15 Benchmarks
+
+`Benchmark` contains `id`, `name`, `description`, `score` (nullable mean Brier),
+`scored` (count), and `forecasts` (array of `BenchmarkEntry`). Each entry
+contains `prop_id`, `prop_text`, nullable `forecast`, `notes`, nullable `score`,
+and `options` (array of `BenchmarkOption` with option ID, text, and probability).
+`BenchmarkCreate` and `BenchmarkBatch` accept `BenchmarkPrediction` rows with
+either a binary probability or per-option `BenchmarkInputOption` records.
+See [Competition benchmarks](#competition-benchmarks) for requests and examples.
+
 ## 4. Endpoints in detail
 
 How to read an entry:
@@ -2231,3 +2241,52 @@ errors of §1.4; the bearer-token rules of §1.3, including which endpoints a
 bearer token may call and the 503 mapping; the cross-site exemption for
 bearer requests; the sort allow-lists of §1.6; E55; E56.
 
+
+## Competition benchmarks
+
+Under `/api/v1/competitions/{competition_id}/benchmarks`, scripts may use the
+same admin operations as the portal. Bearer tokens use `haruspex:write` for
+POST and PUT and `haruspex:read` for GET. Public competitions require a site
+admin for management. Private competitions require the admin membership role
+in that competition. See §1.3 for authentication.
+
+**POST** creates a benchmark. Send its name, optional description, and as
+many per-prop forecasts as needed within the 1 MiB JSON request limit. The
+response is HTTP 200 with `{"id":17}`. For example:
+
+```json
+{
+  "name": "Opus · Prompt A",
+  "description": "First 2027 prompt, without web access.",
+  "forecasts": [
+    {"prop_id": 101, "forecast": 0.65, "notes": "Midpoint of the stated range."},
+    {"prop_id": 102, "probabilities": [
+      {"option_id": 301, "probability": 0.7},
+      {"option_id": 302, "probability": 0.3}
+    ]}
+  ]
+}
+```
+
+Save the creation payload as `benchmark.json` and send it with a write-scoped
+admin token. Set `COMPETITION_ID` to the competition’s database ID.
+
+```sh
+curl --fail-with-body --json @benchmark.json \
+  -H "Authorization: Bearer ${HARUSPEX_TOKEN}" \
+  "https://haruspex.fyi/api/v1/competitions/${COMPETITION_ID}/benchmarks"
+```
+
+**PUT** `/{benchmark_id}/forecasts` accepts `{"forecasts":[...]}` with the same
+row format and returns 204. Each submitted row replaces that prop's complete
+prediction and notes. Omitting notes clears them. Omitted props retain their
+forecasts. Retrying the same PUT is safe. A bad row rolls back the entire
+request, including the benchmark record when creating one. Names are unique
+within each competition. Admins may correct forecasts after resolution.
+
+**GET** returns benchmark IDs, names, descriptions, released forecasts with
+notes and per-option values, mean Brier score, and scored-prop count.
+`?manage=true` includes open-prop entries and requires management permission.
+To find prop IDs, GET `/api/v1/props?competition_id={competition_id}`; GET
+`/api/v1/props/{prop_id}` supplies the option IDs. JSON probabilities use
+the inclusive range 0 to 1.

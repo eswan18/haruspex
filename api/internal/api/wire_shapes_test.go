@@ -194,6 +194,7 @@ func (c *wireChecker) errorBody(where string, rec *httptest.ResponseRecorder, st
 // requestTypes are the registered types that are only ever request bodies,
 // so no response shows them. Every other registered struct must be seen.
 var requestTypes = []string{
+	"BenchmarkCreate", "BenchmarkBatch", "BenchmarkPrediction", "BenchmarkInputOption",
 	"CompetitionCreate", "CompetitionUpdate", "MemberAdd", "MemberRoleUpdate",
 	"PropCreate", "PropUpdate", "PropOptionsUpdate", "PropOptionLabel",
 	"ForecastCreate", "ForecastUpdate", "ChoiceForecastSave", "OptionProbability",
@@ -236,6 +237,12 @@ func TestResponsesHaveExactlyTheGeneratedMembers(t *testing.T) {
 		c.body("E3", h.do(fc, "GET", priv, ""), ops.Competition{}, false)
 	})
 
+	t.Run("benchmark with choice probabilities", func(t *testing.T) {
+		path := priv + "/benchmarks"
+		body := fmt.Sprintf(`{"name":"Baseline","forecasts":[{"prop_id":%d,"probabilities":[{"option_id":%d,"probability":0.1},{"option_id":%d,"probability":0.2},{"option_id":%d,"probability":0.3}]}]}`, openChoice.ID, oc[0].ID, oc[1].ID, oc[2].ID)
+		c.body("create benchmark", h.do(ad, "POST", path, body), ops.IdResponse{}, false)
+		c.body("manage benchmarks", h.do(ad, "GET", path+"?manage=true", ""), ops.Benchmark{}, true)
+	})
 	t.Run("members (E7 to E11)", func(t *testing.T) {
 		c.body("E7", h.do(ad, "GET", priv+"/members", ""), ops.VCompetitionMember{}, true)
 		c.body("E8", h.do(fc, "GET", priv+"/role", ""), ops.RoleResponse{}, false)
