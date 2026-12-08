@@ -49,6 +49,7 @@ const UnsubscribePage = lazy(() => import("@/pages/unsubscribe/unsubscribe-page"
 const AccountPage = lazy(() => import("@/pages/account/account-page"));
 const CompetitionsPage = lazy(() => import("@/pages/competitions/competitions-page"));
 const CompetitionOverviewPage = lazy(() => import("@/pages/competitions/competition/overview-page"));
+const BenchmarkPage = lazy(() => import("@/pages/competitions/competition/benchmark-page"));
 const StandingsPage = lazy(() => import("@/pages/competitions/competition/standings-page"));
 const ForecastStatsPage = lazy(() => import("@/pages/competitions/competition/forecast-stats-page"));
 const MembersPage = lazy(() => import("@/pages/competitions/competition/members-page"));
@@ -364,6 +365,24 @@ export const routes: readonly AppRoute[] = [
     name: "Forecasting run",
     access: "signed-in",
     Component: ForecastRunPage,
+    loading: loading.competition,
+  },
+  {
+    page: 33,
+    path: "/competitions/:competitionId/benchmarks/new",
+    example: "/competitions/1/benchmarks/new",
+    name: "New benchmark",
+    access: "signed-in",
+    Component: BenchmarkPage,
+    loading: loading.competition,
+  },
+  {
+    page: 34,
+    path: "/competitions/:competitionId/benchmarks/:benchmarkId/edit",
+    example: "/competitions/1/benchmarks/1/edit",
+    name: "Edit benchmark",
+    access: "signed-in",
+    Component: BenchmarkPage,
     loading: loading.competition,
   },
 ];

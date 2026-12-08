@@ -4,9 +4,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   createBenchmark,
   saveBenchmarkForecasts,
-  useBenchmarks,
 } from "@/api/hooks/benchmarks";
-import { usePropsWithUserForecasts } from "@/api/hooks/forecasts";
+import { useRouter } from "@/lib/navigation";
+import "./benchmarks.css";
 import { keys } from "@/api/keys";
 import type {
   Benchmark,
@@ -60,18 +60,17 @@ function prediction(
   return { ...row, probabilities };
 }
 
-function EntryForm({
+export function BenchmarkEditor({
   cid,
   props,
   benchmark,
-  onCreated,
 }: {
   cid: number;
   props: PropWithUserForecast[];
   benchmark?: Benchmark;
-  onCreated: (id: number) => void;
 }) {
   const cache = useQueryClient();
+  const router = useRouter();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [drafts, setDrafts] = useState<Drafts>({});
@@ -163,11 +162,13 @@ function EntryForm({
       setDrafts({});
       setError("");
       setMessage("Saved.");
-      onCreated(id);
+      if (!benchmark)
+        router.replace(`/competitions/${cid}/benchmarks/${id}/edit`);
     },
   });
   return (
     <form
+      className="benchmark-editor"
       onSubmit={(event) => {
         event.preventDefault();
         setError("");
@@ -195,7 +196,6 @@ function EntryForm({
             </label>
           </>
         )}
-        {benchmark && <p>{benchmark.description}</p>}
         <details>
           <summary>Paste forecasts</summary>
           <label>
@@ -274,6 +274,8 @@ function EntryForm({
           );
         })}
         <button
+          type="submit"
+          className="submit"
           disabled={
             Boolean(paste.trim()) ||
             (Boolean(benchmark) && !Object.keys(drafts).length)
@@ -287,39 +289,5 @@ function EntryForm({
       )}
       {message && <p role="status">{message}</p>}
     </form>
-  );
-}
-
-export function BenchmarkEditor({ cid, uid }: { cid: number; uid: number }) {
-  const list = useBenchmarks(cid, true);
-  const props = usePropsWithUserForecasts(uid, cid);
-  const [selected, setSelected] = useState(0);
-  if (list.error || props.error)
-    return <p role="alert">{(list.error ?? props.error)?.message}</p>;
-  if (!list.data || !props.data) return <p>Loading forecasts…</p>;
-  return (
-    <>
-      <label>
-        Benchmark
-        <select
-          value={selected}
-          onChange={(e) => setSelected(Number(e.target.value))}
-        >
-          <option value={0}>New benchmark</option>
-          {list.data.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <EntryForm
-        key={selected}
-        cid={cid}
-        props={props.data}
-        benchmark={list.data.find((b) => b.id === selected)}
-        onCreated={setSelected}
-      />
-    </>
   );
 }

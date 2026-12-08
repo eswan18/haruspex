@@ -50,7 +50,7 @@ function StandingsBody({ access }: { access: GrantedAccess }) {
           : `/competitions/${competition.id}/standings?showIncomplete=1`
       }
     >
-      <BenchmarkSection key={competition.id} cid={competition.id} uid={user.id} canManage={access.isAdmin} />
+      <BenchmarkSection key={competition.id} cid={competition.id} canManage={access.isAdmin} />
     </Standings>
   );
 }

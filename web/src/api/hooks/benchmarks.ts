@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import type { QueryOptions } from "./options";
 import { api } from "../client";
 import { keys } from "../keys";
 import type {
@@ -10,8 +11,9 @@ import type {
 
 const path = (id: number) => `/competitions/${id}/benchmarks`;
 
-export function useBenchmarks(id: number, manage = false) {
+export function useBenchmarks(id: number, manage = false, options: QueryOptions = {}) {
   return useQuery({
+    enabled: options.enabled ?? true,
     queryKey: keys.competitions.benchmarks(id, manage),
     queryFn: ({ signal }) =>
       api.get<Benchmark[]>(path(id), { signal, query: { manage } }),

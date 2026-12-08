@@ -2,6 +2,7 @@ import { screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
+import { benchmarksHandlers, sampleBenchmark } from "@/mocks/benchmarks";
 import { users } from "@/mocks/fixtures";
 import { apiPath, sessionHandlers } from "@/mocks/handlers";
 import { renderApp } from "@/test/render";
@@ -9,12 +10,11 @@ import { renderApp } from "@/test/render";
 import { routes } from "./route-table";
 
 describe("the route table", () => {
-  // 31 from frontend.md §2.1, plus the forecasting run (32), which is new.
-  it("has all 31 pages of frontend.md §2.1, and the run, once each", () => {
+  it("registers every page once", () => {
     expect(routes.map((route) => route.page).sort((a, b) => a - b)).toEqual(
-      Array.from({ length: 32 }, (_, index) => index + 1),
+      Array.from({ length: 34 }, (_, index) => index + 1),
     );
-    expect(new Set(routes.map((route) => route.path)).size).toBe(32);
+    expect(new Set(routes.map((route) => route.path)).size).toBe(34);
   });
 
   it("guards each page as the old app did", () => {
@@ -29,6 +29,8 @@ describe("the route table", () => {
       "/account": "signed-in",
       "/competitions": "signed-in",
       "/competitions/:competitionId": "signed-in",
+      "/competitions/:competitionId/benchmarks/new": "signed-in",
+      "/competitions/:competitionId/benchmarks/:benchmarkId/edit": "signed-in",
       "/competitions/:competitionId/standings": "signed-in",
       "/competitions/:competitionId/forecast-stats": "signed-in",
       "/competitions/:competitionId/members": "signed-in",
@@ -92,6 +94,8 @@ const PORTED: Record<string, { heading: string } | { text: string }> = {
   "/account": { heading: "Account" },
   "/competitions": { heading: "Competitions" },
   "/competitions/:competitionId": { heading: "2026 Public Season" },
+  "/competitions/:competitionId/benchmarks/new": { heading: "New benchmark" },
+  "/competitions/:competitionId/benchmarks/:benchmarkId/edit": { heading: sampleBenchmark.name },
   "/competitions/:competitionId/standings": { heading: "2026 Public Season" },
   "/competitions/:competitionId/forecast-stats": { heading: "2026 Public Season" },
   // A public competition has no roster.
@@ -137,6 +141,7 @@ describe("every route renders behind the mock API", () => {
           ...(route.path === "/"
             ? [http.get(apiPath("/props/with-forecasts"), () => HttpResponse.json([]))]
             : []),
+          ...benchmarksHandlers([sampleBenchmark]),
           ...sessionHandlers({ user: users.admin }),
         ],
       });
