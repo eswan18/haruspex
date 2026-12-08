@@ -61,18 +61,18 @@
 }
 .benchmarks .bench-entry {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 0.25rem;
 }
 .benchmarks .bench-edit {
-  display: inline-flex;
-  vertical-align: middle;
+  display: flex;
   align-items: center;
   justify-content: center;
   width: 2rem;
-  min-height: 2rem;
+  height: 2rem;
+  /* Center the hit area on the first line, including when details are open. */
+  margin-block: calc((1lh - 2rem) / 2);
   flex-shrink: 0;
-  align-self: flex-start;
   color: var(--ink-muted);
 }
 .benchmarks :is(.bench-edit, .bench-new):hover {
