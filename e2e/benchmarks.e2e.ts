@@ -11,7 +11,8 @@ test("admin previews and saves a benchmark; a participant sees only its setup wh
   const path = `/competitions/${seed.forecastCompetition.id}/standings`;
   const name = "E2E explicit baseline";
   await page.goto(path);
-  await page.getByRole("button", { name: "Manage benchmarks" }).click();
+  await page.getByRole("link", { name: "New benchmark" }).click();
+  await expect(page).toHaveURL(/\/benchmarks\/new$/);
   await page.getByLabel("Benchmark name").fill(name);
   await page
     .getByLabel("Setup description")
@@ -30,6 +31,12 @@ test("admin previews and saves a benchmark; a participant sees only its setup wh
   await expect(
     page.getByRole("button", { name: "Save changes" }),
   ).toBeVisible();
+  await expect(page).toHaveURL(/\/benchmarks\/\d+\/edit$/);
+  const editURL = page.url();
+  await page.getByRole("link", { name: "← Benchmarks" }).click();
+  await expect(page.getByLabel("Benchmark name")).toHaveCount(0);
+  await page.getByRole("link", { name: `Edit ${name}` }).click();
+  await expect(page).toHaveURL(editURL);
   const editor = page.getByRole("group", {
     name: `#${seed.binaryForecastProp.id} · ${seed.binaryForecastProp.text}`,
     exact: true,
@@ -38,6 +45,14 @@ test("admin previews and saves a benchmark; a participant sees only its setup wh
   await expect(editor.getByLabel("Notes")).toHaveValue(
     "Held until this prop closes.",
   );
+
+  await editor.getByRole("spinbutton").fill("62");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved." }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(editor.getByRole("spinbutton")).toHaveValue("62");
 
   const participant = await pageAs("user");
   await participant.goto(path);
@@ -52,6 +67,13 @@ test("admin previews and saves a benchmark; a participant sees only its setup wh
     participant.getByText("Held until this prop closes."),
   ).toHaveCount(0);
   await expect(
-    participant.getByRole("button", { name: "Manage benchmarks" }),
+    participant.getByRole("link", { name: "New benchmark" }),
   ).toHaveCount(0);
+  await expect(
+    participant.getByRole("link", { name: `Edit ${name}` }),
+  ).toHaveCount(0);
+  await participant.goto(editURL);
+  await expect(
+    participant.getByText("Only competition admins can manage benchmarks."),
+  ).toBeVisible();
 });

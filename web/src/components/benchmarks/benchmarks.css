@@ -16,32 +16,34 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.benchmarks :is(summary, button) {
+:is(.benchmarks, .benchmark-editor) summary,
+.benchmark-editor button {
   cursor: pointer;
 }
-.benchmarks button {
+.benchmark-editor button[type="button"],
+.benchmarks .bench-new {
   border: 1px solid currentColor;
   padding: 0.4rem 0.8rem;
   margin: 0.5rem 0.5rem 0.5rem 0;
 }
-.benchmarks button:disabled {
+.benchmark-editor button:disabled {
   opacity: 0.5;
 }
-.benchmarks label {
+.benchmark-editor label {
   display: grid;
   gap: 0.25rem;
   margin-block: 0.6rem;
 }
-.benchmarks :is(input, textarea, select) {
+.benchmark-editor :is(input, textarea) {
   padding: 0.4rem;
   border: 1px solid var(--riso-ink);
   background: var(--riso-paper);
   color: var(--riso-ink);
 }
-.benchmarks input[type="number"] {
+.benchmark-editor input[type="number"] {
   max-width: 9rem;
 }
-.benchmarks .bench-prop {
+:is(.benchmarks, .benchmark-editor) .bench-prop {
   padding-block: 0.75rem;
   border-top: 1px solid var(--riso-ink);
   margin-top: 1rem;
@@ -50,4 +52,35 @@
 .benchmarks .bench-note {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.benchmarks .bench-new {
+  margin: 0;
+  color: var(--riso-ink);
+  text-decoration: none;
+}
+.benchmarks .bench-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
+}
+.benchmarks .bench-edit {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  min-height: 2rem;
+  flex-shrink: 0;
+  align-self: flex-start;
+  color: var(--ink-muted);
+}
+.benchmarks :is(.bench-edit, .bench-new):hover {
+  color: var(--riso-red-text);
+}
+.benchmark-editor > fieldset {
+  min-width: 0;
+}
+.benchmark-editor .submit {
+  margin-top: 1rem;
 }
