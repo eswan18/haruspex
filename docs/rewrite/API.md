@@ -75,12 +75,16 @@ browser is sent to **`GET /oauth/login?returnUrl=<path>`** and comes back
 through **`GET /oauth/callback`** (platform.md §2.2); both live outside
 `/api/v1` and are owned by the `auth` package.
 
-- No cookie, an invalid or expired token that cannot be refreshed, an unknown
-  user, or a deactivated user ⇒ **anonymous**. An invalid cookie is never an
-  error by itself; the endpoint then answers as it does for an anonymous
-  caller.
-- Token refresh is the auth layer's business (platform.md §2.5). A response
-  may carry `Set-Cookie` for `token` / `refresh_token`; clients do nothing.
+- A missing session, a rejected grant, and an unknown or deactivated user
+  produce an anonymous caller. When a temporary Identity failure prevents
+  validation or renewal, an expired session receives 503 with a retry delay.
+- The web client sends `Haruspex-Session: defer-renewal`. When rotation is
+  due the API returns 428 with `Haruspex-Session: renew` before dispatching
+  the operation. The client POSTs to `/api/v1/session/renew`, receives 204,
+  then retries the original request. Other cookie clients can renew inline.
+- Cookie responses identify the real and effective caller in `Haruspex-Account`.
+  A client can echo the value learned from `/me`; a mismatch returns 409
+  with `Haruspex-Session: changed` before dispatch.
 - **Impersonation.** A site admin with a valid `impersonate` cookie *is* the
   impersonated user for every endpoint: the caller, its `is_admin = false`,
   and the row-level-security identity are all the target's (platform.md §4).
@@ -97,7 +101,7 @@ cookies are ignored entirely, so a bearer caller is never impersonating.
 
 - Scopes: `GET` endpoints need `haruspex:read`; every other method needs
   `haruspex:write`.
-- Bearer tokens may call every endpoint **except** E52, E53 and E54 (session
+- Bearer tokens may call every endpoint **except** E52, E53, E54 and browser session renewal (session
   management; cookie only), which answer 403 `UNAUTHORIZED` — "This needs a
   browser session".
 - Gate failures use the normal envelope. These strings come from the MCP gate;

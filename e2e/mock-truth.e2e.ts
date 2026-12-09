@@ -611,6 +611,7 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
     // E53
     "DELETE /impersonation": [{ name: "stop viewing as (always 204)", as: "admin" }],
     // E54
+    "POST /session/renew": [{ name: "check a current browser session", as: "mockTruth" }],
     "POST /logout": [{ name: "sign out (always 204)", as: "mockTruth" }],
     // E55
     "GET /config": [{ name: "the shell's configuration", as: "anonymous" }],

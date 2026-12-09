@@ -452,7 +452,7 @@ func TestOAuthCallbackSuccess(t *testing.T) {
 		}
 
 		want := []string{
-			cookieLine("token", token, 900, false),
+			cookieLine("token", token, refreshTokenMaxAge, false),
 			// "sets refresh_token (30 days) only when the IdP returns one"
 			cookieLine("refresh_token", refresh, 2592000, false),
 			"oauth_state=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
@@ -482,16 +482,13 @@ func TestOAuthCallbackSuccess(t *testing.T) {
 		}
 	})
 
-	t.Run("does not set refresh_token when the IdP returns none", func(t *testing.T) {
+	t.Run("rejects an incomplete token pair before installing a session", func(t *testing.T) {
 		a := newApp(t)
 		s := startSignIn(t, a, subUser, "/")
 		a.idp.tokenOverride = func(w http.ResponseWriter, _ url.Values) {
 			_, _ = w.Write([]byte(`{"access_token":"` + a.idp.sessionToken(subUser) + `","token_type":"Bearer","expires_in":3600}`))
 		}
-		lines := setCookieHeaders(t, s.callback())
-		if _, set := lines["refresh_token"]; set || lines["token"] == "" {
-			t.Fatalf("cookies = %v", lines)
-		}
+		expectRedirectWithoutSession(t, s.callback(), "/login?error=Authentication+failed")
 	})
 
 	t.Run("new-user name fallback", func(t *testing.T) {

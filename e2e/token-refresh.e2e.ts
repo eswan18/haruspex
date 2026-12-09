@@ -25,7 +25,12 @@ test("a token in its last minute is refreshed at the IdP, once, and the reader s
   page,
   context,
   request,
+  apiErrors,
 }) => {
+  apiErrors.allow({ method: "GET", path: /^\/api\/v1\//, status: 428 });
+  const renewal = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/v1/session/renew" && response.status() === 204
+  );
   // Sign in through the real flow as the reader, with a token that lasts 30
   // seconds: inside the server's one-minute refresh window from the start.
   await context.addCookies(
@@ -39,6 +44,7 @@ test("a token in its last minute is refreshed at the IdP, once, and the reader s
   await page.getByRole("button", { name: /Continue/ }).click();
   await expect(page.getByText(seed.user.email)).toBeVisible();
 
+  await renewal;
   // The account page's burst of API requests all carried the expiring token.
   // One of them refreshed it; the rest shared the result.
   await expect
@@ -50,8 +56,8 @@ test("a token in its last minute is refreshed at the IdP, once, and the reader s
   const token = (await context.cookies()).find(
     (cookie) => cookie.name === "token" && cookie.domain === APP_HOST,
   );
-  // The refreshed token's cookie lives as long as the new token: an hour.
-  expect(token?.expires ?? 0).toBeGreaterThan(Date.now() / 1000 + 3000);
+  // Keep the signed JWT as a companion throughout the refresh cookie lifetime.
+  expect(token?.expires ?? 0).toBeGreaterThan(Date.now() / 1000 + 29 * 24 * 3600);
 
   // Still signed in, on the refreshed session, after a reload.
   await page.reload();

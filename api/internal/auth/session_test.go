@@ -118,19 +118,17 @@ func TestSessionCookie(t *testing.T) {
 		wantUser(t, a.echo(withCookie("token", token)), u.ID)
 	})
 
-	// Quirk 13, kept: an unreachable identity looks like "signed out" to a
-	// cookie session. It is now at least logged.
-	t.Run("identity's keys unreachable: anonymous, and logged as an outage", func(t *testing.T) {
+	t.Run("identity's keys unreachable: service unavailable, and logged as an outage", func(t *testing.T) {
 		logs := captureLogs(t)
 		a := newApp(t)
 		a.addUser(subUser)
 		token := a.idp.sessionToken(subUser)
 		a.idp.jwksOverride = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }
 		rec := a.do("GET", "/api/v1/echo", withCookie("token", token))
-		if rec.Code != 200 {
+		if rec.Code != 503 {
 			t.Fatalf("status = %d", rec.Code)
 		}
-		wantAnonymous(t, decodeBody(t, rec))
+
 		if !strings.Contains(logs.String(), "identity's keys are unreachable") {
 			t.Fatalf("log = %s", logs.String())
 		}

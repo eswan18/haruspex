@@ -80,6 +80,7 @@ export function sessionHandlers(options: SessionOptions = {}): HttpHandler[] {
       return HttpResponse.json({ enabled: flags[String(params.name)] ?? false });
     }),
     http.get(apiPath("/competitions"), () => HttpResponse.json(visible)),
+    http.post(apiPath("/session/renew"), () => noContent()),
     http.post(apiPath("/logout"), () => noContent()),
     http.post(apiPath("/impersonation"), () => noContent()),
     http.delete(apiPath("/impersonation"), () => noContent()),

@@ -176,6 +176,10 @@ func (s *Service) handleCallback(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
+	if tokens.RefreshToken == "" || tokens.ExpiresIn <= 0 {
+		fail(errors.New("identity returned an incomplete browser session"))
+		return
+	}
 	// The returned token is held to the same standard as one arriving in a
 	// cookie later. The ID token is never used.
 	claims, err := s.validator.ValidateSession(ctx, tokens.AccessToken)
@@ -249,10 +253,8 @@ func (s *Service) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.setCookie(w, cookieToken, tokens.AccessToken, tokens.ExpiresIn)
-	if tokens.RefreshToken != "" {
-		s.setCookie(w, cookieRefreshToken, tokens.RefreshToken, refreshTokenMaxAge)
-	}
+	s.setCookie(w, cookieToken, tokens.AccessToken, refreshTokenMaxAge)
+	s.setCookie(w, cookieRefreshToken, tokens.RefreshToken, refreshTokenMaxAge)
 	s.clearCookie(w, cookieState)
 	s.clearCookie(w, cookieVerifier)
 	s.clearCookie(w, cookieReturnURL)

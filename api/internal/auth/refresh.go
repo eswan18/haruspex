@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -53,13 +54,11 @@ const (
 // result.
 //
 // identity's refresh tokens are single-use and reuse revokes the whole
-// sign-in, so two parallel requests each refreshing would sign the reader
-// out. This covers one process. Two replicas can still race; that needs
-// either a shared store or identity tolerating a short reuse window, and is
-// not solved here.
+// sign-in. Production also claims the grant across replicas before the exchange.
 type refresher struct {
-	call func(ctx context.Context, refreshToken string) (tokenResponse, error)
-	now  func() time.Time
+	call   func(ctx context.Context, refreshToken string) (tokenResponse, error)
+	now    func() time.Time
+	shared *sharedRefresh
 
 	mu      sync.Mutex
 	flights map[[sha256.Size]byte]*refreshFlight
@@ -90,9 +89,12 @@ func (r *refresher) refresh(ctx context.Context, refreshToken string) (result re
 // new tokens from the memory; they start their own call, and identity
 // answers a spent token as it always has.
 func (r *refresher) refreshFor(ctx context.Context, refreshToken, accessToken string) (result refreshResult, ok bool) {
+	if accessToken == "" && r.shared != nil {
+		accessToken = rand.Text()
+	}
 	// The map is keyed by a digest so that it never holds either token. The
 	// length prefix keeps two different pairs from running together.
-	key := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%s", len(refreshToken), refreshToken, accessToken)))
+	key := refreshPairHash(refreshToken, accessToken)
 
 	r.mu.Lock()
 	now := r.now()
@@ -108,7 +110,7 @@ func (r *refresher) refreshFor(ctx context.Context, refreshToken, accessToken st
 		// The call runs on its own, not on the first request's context:
 		// that request being cancelled must not fail the others waiting,
 		// and must not abandon a refresh identity may already have honoured.
-		go r.run(flight, refreshToken)
+		go r.run(flight, refreshToken, accessToken)
 	}
 	r.mu.Unlock()
 
@@ -120,7 +122,11 @@ func (r *refresher) refreshFor(ctx context.Context, refreshToken, accessToken st
 	}
 }
 
-func (r *refresher) run(flight *refreshFlight, refreshToken string) {
+func refreshPairHash(grant, proof string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(fmt.Sprintf("haruspex/browser-refresh/v1:%d:%s%s", len(grant), grant, proof)))
+}
+
+func (r *refresher) run(flight *refreshFlight, refreshToken, proof string) {
 	result := refreshResult{outcome: refreshFailed, err: errors.New("refresh did not complete")}
 	defer func() {
 		// A panic in the call must not take the process down from this
@@ -139,7 +145,13 @@ func (r *refresher) run(flight *refreshFlight, refreshToken string) {
 		close(flight.done)
 	}()
 
-	tokens, err := r.call(context.Background(), refreshToken)
+	var tokens tokenResponse
+	var err error
+	if r.shared != nil {
+		tokens, err = r.shared.run(context.Background(), refreshToken, proof)
+	} else {
+		tokens, err = r.call(context.Background(), refreshToken)
+	}
 	switch {
 	case err == nil:
 		result = refreshResult{outcome: refreshSucceeded, tokens: tokens}

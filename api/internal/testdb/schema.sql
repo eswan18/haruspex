@@ -303,6 +303,17 @@ CREATE SEQUENCE public.benchmarks_id_seq
 ALTER SEQUENCE public.benchmarks_id_seq OWNED BY public.benchmarks.id;
 
 --
+-- Name: browser_refresh_claims; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.browser_refresh_claims (
+    grant_hash bytea NOT NULL,
+    owner uuid NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    result bytea
+);
+
+--
 -- Name: categories; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -980,6 +991,10 @@ ALTER TABLE ONLY public.users ALTER COLUMN id SET DEFAULT nextval('public.users_
 --
 
 --
+-- Data for Name: browser_refresh_claims; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+--
 -- Data for Name: categories; Type: TABLE DATA; Schema: public; Owner: -
 --
 
@@ -1068,6 +1083,7 @@ INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1795095727135_r
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1795721754183_add-voided-resolutions', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796188995308_pin-security-definer-search-path', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796601600000_competition-benchmarks', '2000-01-01T00:00:00.000Z');
+INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796774400000_browser-refresh-claims', '2000-01-01T00:00:00.000Z');
 
 --
 -- Data for Name: kysely_migration_lock; Type: TABLE DATA; Schema: public; Owner: -
@@ -1209,6 +1225,13 @@ ALTER TABLE ONLY public.benchmarks
 
 ALTER TABLE ONLY public.benchmarks
     ADD CONSTRAINT benchmarks_pkey PRIMARY KEY (id);
+
+--
+-- Name: browser_refresh_claims browser_refresh_claims_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.browser_refresh_claims
+    ADD CONSTRAINT browser_refresh_claims_pkey PRIMARY KEY (grant_hash);
 
 --
 -- Name: categories categories_name_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -1412,6 +1435,12 @@ ALTER TABLE ONLY public.users
 
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+--
+-- Name: browser_refresh_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX browser_refresh_expiry ON public.browser_refresh_claims USING btree (expires_at);
 
 --
 -- Name: forecast_options_prop_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -2109,6 +2138,12 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.benchmarks TO app_user;
 --
 
 GRANT SELECT,USAGE ON SEQUENCE public.benchmarks_id_seq TO app_user;
+
+--
+-- Name: TABLE browser_refresh_claims; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.browser_refresh_claims TO app_user;
 
 --
 -- Name: TABLE categories; Type: ACL; Schema: public; Owner: -
