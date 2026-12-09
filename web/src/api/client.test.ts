@@ -32,7 +32,9 @@ const html = (status: number) =>
 describe("api client: success", () => {
   it("returns the bare JSON result", async () => {
     server.use(
-      http.get(apiPath("/thing"), () => HttpResponse.json({ id: 7, name: "x" })),
+      http.get(apiPath("/thing"), () =>
+        HttpResponse.json({ id: 7, name: "x" }),
+      ),
     );
     await expect(api.get("/thing")).resolves.toEqual({ id: 7, name: "x" });
   });
@@ -60,9 +62,10 @@ describe("api client: success", () => {
         ]),
       ),
     );
-    const [row] = await api.get<
-      { name: string; created_at: Date; end_date: Date | null }[]
-    >("/competitions");
+    const [row] =
+      await api.get<
+        { name: string; created_at: Date; end_date: Date | null }[]
+      >("/competitions");
     expect(row.created_at).toBeInstanceOf(Date);
     expect(row.created_at.toISOString()).toBe("2026-11-27T12:34:56.789Z");
     expect(row.end_date).toBeNull();
@@ -228,11 +231,13 @@ describe("api client: the three fixed messages", () => {
 
   it("says so too when the 401 is not JSON", async () => {
     server.use(
-      http.delete(apiPath("/competitions/1"), () =>
-        new HttpResponse(SIGNED_OUT_MESSAGE, {
-          status: 401,
-          headers: { "Content-Type": "text/plain" },
-        }),
+      http.delete(
+        apiPath("/competitions/1"),
+        () =>
+          new HttpResponse(SIGNED_OUT_MESSAGE, {
+            status: 401,
+            headers: { "Content-Type": "text/plain" },
+          }),
       ),
     );
     const err = await failure(() => api.delete("/competitions/1"));
@@ -278,10 +283,12 @@ describe("api client: the three fixed messages", () => {
       http.get(apiPath("/odd"), () =>
         HttpResponse.json({ detail: "not our envelope" }, { status: 500 }),
       ),
-      http.get(apiPath("/cut-short"), () =>
-        new HttpResponse('{"id":', {
-          headers: { "Content-Type": "application/json" },
-        }),
+      http.get(
+        apiPath("/cut-short"),
+        () =>
+          new HttpResponse('{"id":', {
+            headers: { "Content-Type": "application/json" },
+          }),
       ),
     );
     expect(await failure(() => api.post("/forecasts", {}))).toMatchObject({
@@ -306,5 +313,84 @@ describe("api client: the three fixed messages", () => {
     await expect(
       api.get("/me", { signal: controller.signal }),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe("browser session renewal", () => {
+  it("finishes a shared rotation when one caller is cancelled and only resumes the live caller", async () => {
+    const seen = vi.spyOn(globalThis, "fetch");
+    const started = gate();
+    const release = gate();
+    let rotations = 0;
+    let writes = 0;
+    let ready = false;
+    let challenges = 0;
+    const bothChallenged = gate();
+    server.use(
+      http.post(apiPath("/thing"), () => {
+        if (!ready) {
+          if (++challenges === 2) bothChallenged.resolve();
+          return new HttpResponse(null, {
+            status: 428,
+            headers: { "Haruspex-Session": "renew" },
+          });
+        }
+        ++writes;
+        return noContent();
+      }),
+      http.post(apiPath("/session/renew"), async () => {
+        ++rotations;
+        started.resolve();
+        await release.promise;
+        ready = true;
+        return noContent();
+      }),
+    );
+    const controller = new AbortController();
+    const cancelled = api.post("/thing", undefined, {
+      signal: controller.signal,
+    });
+    const live = api.post("/thing");
+    await Promise.all([started.promise, bothChallenged.promise]);
+    controller.abort();
+    const rejected = expect(cancelled).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    release.resolve();
+    await Promise.all([rejected, live]);
+    const call = seen.mock.calls.find(([input]) =>
+      String(input).endsWith("/session/renew"),
+    );
+    expect(call?.[1]?.keepalive).toBe(true);
+    expect(call?.[1]?.signal).toBeUndefined();
+    expect(rotations).toBe(1);
+    expect(writes).toBe(1);
+  });
+
+  it("carries the real and effective account from /me on a write", async () => {
+    let expected: string | null = null;
+    server.use(
+      http.get(apiPath("/me"), () =>
+        HttpResponse.json(
+          { user: { id: 12 }, impersonating: true },
+          { headers: { "Haruspex-Account": "3/12" } },
+        ),
+      ),
+      http.post(apiPath("/thing"), ({ request }) => {
+        expected = request.headers.get("Haruspex-Account");
+        return noContent();
+      }),
+    );
+    await api.get("/me");
+    await api.post("/thing");
+    expect(expected).toBe("3/12");
   });
 });

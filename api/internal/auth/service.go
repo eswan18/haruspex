@@ -2,15 +2,8 @@
 // resolving them to a caller, keeping a session alive by refreshing it,
 // impersonation, the OAuth routes, and the session endpoints of the API.
 //
-// There are no passwords and no server-side session store. A browser session
-// IS identity's access token, verbatim, in the httpOnly "token" cookie, with
-// the refresh token beside it in "refresh_token". Anything a replica needs to
-// serve a request is in the request.
-//
-// The behaviour is that of the Next.js app (docs/rewrite/inventory/
-// platform.md sections 2 to 5), reproduced on purpose, quirks included.
-// docs/rewrite/notes/auth.md lists the quirks kept and the few places this
-// package is stricter.
+// Browser credentials live in HttpOnly cookies. Replicas coordinate only when
+// rotating a single-use Identity refresh token.
 //
 // Nothing here logs a token, a cookie value or a secret, or puts one in an
 // error.
@@ -111,7 +104,9 @@ func New(o Options) *Service {
 // NewFromPool builds the Service the server runs: Postgres-backed, with the
 // defaults.
 func NewFromPool(cfg config.Config, pool *db.Pool) *Service {
-	return New(Options{Config: cfg, Users: NewPGUserStore(pool)})
+	s := New(Options{Config: cfg, Users: NewPGUserStore(pool)})
+	s.refresher.shared = &sharedRefresh{db: pool, call: s.idp.refresh}
+	return s
 }
 
 // Validator returns the token validator, for a caller that needs to check a
@@ -130,6 +125,7 @@ const logoutPattern = "POST /api/v1/logout"
 //	GET    /api/v1/me              E51
 //	POST   /api/v1/impersonation   E52
 //	DELETE /api/v1/impersonation   E53
+//	POST   /api/v1/session/renew   browser renewal
 //	POST   /api/v1/logout          E54
 //	GET    /api/v1/config          E55
 //
@@ -141,6 +137,11 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/impersonation", s.handleStartImpersonation)
 	mux.HandleFunc("DELETE /api/v1/impersonation", s.handleStopImpersonation)
 	mux.HandleFunc(logoutPattern, s.handleLogout)
+	mux.HandleFunc("POST /api/v1/session/renew", func(w http.ResponseWriter, r *http.Request) {
+		if !refuseBearer(w, r) {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
 	mux.HandleFunc("GET /api/v1/config", s.handleConfig)
 }
 

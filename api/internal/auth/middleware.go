@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +27,8 @@ type sessionState struct {
 	// lookupFailed is set when the token was valid but the database could
 	// not be asked whose it is. The request is then answered with an error.
 	lookupFailed error
+	unavailable  bool
+	needsRenewal bool
 }
 
 // Impersonating reports the "impersonating" flag of GET /me for this
@@ -43,11 +46,8 @@ func Impersonating(ctx context.Context) bool {
 // httpx.WithCaller. Apply it around everything under /api/v1/, inside the
 // cross-site check.
 //
-// A cookie request is never refused here. No cookie, a token that does not
-// validate and cannot be refreshed, an unknown user, a deactivated user:
-// each leaves the request anonymous, and the endpoint decides what an
-// anonymous caller gets. The token is validated in full on every request
-// (signature, issuer, audience, expiry); the old gate only read exp.
+// An unusable grant is anonymous. When Identity is unavailable and the
+// credentials cannot be checked, return a retryable service error.
 //
 // A request with an Authorization header is a bearer request: its cookies
 // are ignored entirely (so it can never impersonate), and a missing, bad or
@@ -73,12 +73,34 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		}
 
 		caller, state := s.cookieCaller(w, r)
+		if state.needsRenewal {
+			w.Header().Set("Haruspex-Session", "renew")
+			writeEnvelope(w, http.StatusPreconditionRequired, ops.CodeUnauthorized, "Session renewal required")
+			return
+		}
+		if state.unavailable {
+			w.Header().Set("Retry-After", "30")
+			writeEnvelope(w, http.StatusServiceUnavailable, ops.CodeUnknown, "Sign-in is temporarily unavailable. Try again shortly.")
+			return
+		}
 		if state.lookupFailed != nil {
 			// The token was good and the database could not say whose it
 			// is. Carrying on as nobody would show a signed-in reader the
 			// signed-out view of whatever they asked for (a private
 			// competition "not found"), so this request fails instead.
 			httpx.WriteError(w, r, ops.Unknown("Something went wrong").WithCause(state.lookupFailed))
+			return
+		}
+		account := "anonymous"
+		if real, ok := caller.RealUser(); ok {
+			account = strconv.FormatInt(real.ID, 10) + "/" + strconv.FormatInt(caller.User.ID, 10)
+		}
+		w.Header().Set("Haruspex-Account", account)
+		// An expired session must still be able to discard its local cookies.
+		checkAccount := !isLogout(r) || !caller.Anonymous()
+		if expected := r.Header.Get("Haruspex-Account"); checkAccount && expected != "" && expected != account {
+			w.Header().Set("Haruspex-Session", "changed")
+			writeEnvelope(w, http.StatusConflict, ops.CodeUnauthorized, "The signed-in account changed")
 			return
 		}
 		ctx := context.WithValue(r.Context(), sessionKey{}, state)
@@ -137,73 +159,57 @@ func writeEnvelope(w http.ResponseWriter, status int, code ops.Code, message str
 // access token first when it is about to expire. It may set or clear cookies
 // on w. A nil caller is anonymous.
 //
-// The refresh rules are the old proxy's (platform.md sections 2.5 and 3.3),
-// minus its redirects: this layer never answers for the endpoint.
-//
-//  1. No "token" cookie: anonymous. A lone refresh_token is not used; the
-//     old proxy did not use it either.
-//  2. Token not within 60 s of exp: validate it as it is.
-//  3. Within 60 s of exp, already expired, or not readable as a JWT at all,
-//     and a refresh_token cookie is present:
-//     a. refresh_backoff cookie present: do not call identity; go on with
-//     the token as it is (still good if not actually expired).
-//     b. refresh succeeds: set token (Max-Age = expires_in) and, if identity
-//     rotated it, refresh_token (30 days); go on with the new token.
-//     c. refresh fails without a verdict (timeout, network, 5xx, 429,
-//     invalid_client, unreadable body): set refresh_backoff=1 for 30 s,
-//     leave the session cookies alone, go on with the token as it is.
-//     d. identity rejects the grant: clear token, refresh_token and
-//     refresh_backoff; anonymous.
-//  4. Sign-out (POST /api/v1/logout) never refreshes. It is about to expire
-//     every session cookie, so a refresh would only spend the refresh token
-//     and start a result that a concurrent request from the same browser
-//     could pick up and set again after the sign-out had cleared it.
+// The web client defers rotation to a keepalive request that survives a
+// cancelled navigation. Older clients can still rotate inline. A fresh
+// access JWT never needs to consult Identity or the shared refresh cache.
 func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Caller, sessionState) {
 	ctx := r.Context()
 	token := cookieValue(r, cookieToken)
-	if token == "" {
+	refreshToken := cookieValue(r, cookieRefreshToken)
+	if token == "" && refreshToken == "" {
 		return nil, sessionState{}
 	}
 
-	if !isLogout(r) && tokenNearExpiry(token, s.now(), refreshBuffer) {
-		refreshToken := cookieValue(r, cookieRefreshToken)
-		if refreshToken != "" && !hasCookie(r, cookieBackoff) {
-			result, ok := s.refresher.refreshFor(ctx, refreshToken, token)
-			switch {
-			case !ok:
-				// The request went away while waiting. Change nothing.
-			case result.outcome == refreshSucceeded:
-				s.setCookie(w, cookieToken, result.tokens.AccessToken, result.tokens.ExpiresIn)
-				if result.tokens.RefreshToken != "" {
-					s.setCookie(w, cookieRefreshToken, result.tokens.RefreshToken, refreshTokenMaxAge)
-				}
-				token = result.tokens.AccessToken
-			case result.outcome == refreshRejected:
-				slog.InfoContext(ctx, "Refresh token rejected by the IdP, clearing session",
-					"operation", "auth.refresh", "error", result.err)
-				s.clearCookie(w, cookieToken)
-				s.clearCookie(w, cookieRefreshToken)
-				s.clearCookie(w, cookieBackoff)
-				return nil, sessionState{}
-			default:
-				slog.WarnContext(ctx, "Token refresh failed; keeping the session",
-					"operation", "auth.refresh", "error", result.err)
-				s.setCookie(w, cookieBackoff, "1", backoffMaxAge)
+	backoff := hasCookie(r, cookieBackoff)
+	if !backoff && !isLogout(r) && refreshToken != "" && tokenNearExpiry(token, s.now(), refreshBuffer) {
+		if r.Header.Get("Haruspex-Session") == "defer-renewal" && !(r.Method == "POST" && r.URL.Path == "/api/v1/session/renew") {
+			return nil, sessionState{needsRenewal: true}
+		}
+		result, ok := s.refresher.refreshFor(ctx, refreshToken, token)
+		switch {
+		case !ok:
+			return nil, sessionState{unavailable: true}
+		case result.outcome == refreshSucceeded:
+			// Keep the expired JWT as proof of the old pair for a late
+			// renewal. ValidateSession still enforces its signed expiry.
+			s.setCookie(w, cookieToken, result.tokens.AccessToken, refreshTokenMaxAge)
+			if result.tokens.RefreshToken != "" {
+				s.setCookie(w, cookieRefreshToken, result.tokens.RefreshToken, refreshTokenMaxAge)
 			}
+			token = result.tokens.AccessToken
+		case result.outcome == refreshRejected:
+			slog.InfoContext(ctx, "Refresh token rejected by the IdP, clearing session",
+				"operation", "auth.refresh", "error", result.err)
+			s.clearCookie(w, cookieToken)
+			s.clearCookie(w, cookieRefreshToken)
+			s.clearCookie(w, cookieBackoff)
+			return nil, sessionState{}
+		default:
+			slog.WarnContext(ctx, "Token refresh failed; keeping the session",
+				"operation", "auth.refresh", "error", result.err)
+			backoff = true
+			s.setCookie(w, cookieBackoff, "1", backoffMaxAge)
 		}
 	}
 
 	claims, err := s.validator.ValidateSession(ctx, token)
 	if err != nil {
-		// The old code swallowed every failure here without a word, so an
-		// unreachable identity looked exactly like "signed out". It still
-		// answers the same way, but an outage is now visible in the log.
 		if errors.Is(err, ErrKeysUnreachable) {
 			slog.ErrorContext(ctx, "Could not validate a session: identity's keys are unreachable", "error", err)
 		} else {
 			slog.DebugContext(ctx, "Session token refused", "reason", err.Error())
 		}
-		return nil, sessionState{}
+		return nil, sessionState{unavailable: !isLogout(r) && (errors.Is(err, ErrKeysUnreachable) || (backoff && refreshToken != ""))}
 	}
 	resolved, err := s.ResolveSession(ctx, claims.Subject, cookieValue(r, cookieImpersonate))
 	if err != nil {

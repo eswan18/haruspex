@@ -403,20 +403,26 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
 - **Cookies**: `token` (identity's access token), `refresh_token`,
   `impersonate`, and short-lived `oauth_*` cookies during sign-in. All are
   HttpOnly, SameSite=Lax, Path=/, and Secure when `NODE_ENV=production`.
-  There is no server-side session store, so any replica serves any request.
+  Any replica can validate these cookies. The access cookie stays in the
+  browser alongside the refresh cookie so it can identify the old pair after
+  idle time. The signed JWT expiry still controls access.
 - **Every `/api/v1` request validates the token**: ES256, issuer
   `IDP_PUBLIC_URL`, an expiry and a subject, and an `aud` containing
   `IDP_AUDIENCE`. identity signs every app's tokens with one key, so without
   the audience check any other app's token would work as a haruspex session.
   Change the haruspex client's default resource in identity and you must
   change `IDP_AUDIENCE` with it, or everyone is signed out.
-- A bad, expired or unknown session is **anonymous**, never an error. The
-  server never redirects to the login page: it answers 401 and the frontend
-  redirects. Near expiry the middleware refreshes the token (never on the
-  sign-out request itself); concurrent
-  refreshes in one process are collapsed and the result kept for 10 seconds,
-  because identity's refresh tokens are single-use and spending one twice
-  revokes the sign-in.
+- Near expiry, the web client receives a 428 before the operation runs.
+  It sends a separate keepalive POST to `/api/v1/session/renew`, then
+  resubmits the operation after a 204. Navigation can cancel the operation
+  independently. Web Locks order renewal and logout across tabs where supported.
+- Each renewal claims its single-use grant in `browser_refresh_claims` before
+  calling Identity. Replicas share the encrypted result for ten seconds with
+  requests presenting the same pair. A failed exchange backs off for 30 seconds.
+  A valid access JWT continues to work during backoff. An expired JWT during
+  an outage gets a 503 so the browser can try again with its existing cookies.
+- The browser pins requests to the real and effective account from `/me`.
+  A mismatched account receives a 409 before the endpoint can change data.
 - **Impersonation**: a site admin starts it with `POST /api/v1/impersonation`
   and stops it with `DELETE`. The `impersonate` cookie is HMAC-signed with
   `JWT_SECRET` and lasts an hour. While it is valid the admin *is* the target

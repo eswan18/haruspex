@@ -124,13 +124,52 @@ function isAbort(err: unknown, signal: AbortSignal | undefined): boolean {
   );
 }
 
+let pageAccount: string | null = null;
+let sessionGeneration = 0;
+let refreshingAccount = false;
+let renewal: Promise<Response> | undefined;
+let lockTail = Promise.resolve();
+
+function sessionLock<T>(operation: () => Promise<T>): Promise<T> {
+  if (navigator.locks)
+    return navigator.locks.request("haruspex-session", operation);
+  const result = lockTail.then(operation);
+  lockTail = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
+
+function renewSession(): Promise<Response> {
+  renewal ??= sessionLock(() =>
+    fetch(buildUrl("/session/renew"), {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+    }),
+  ).finally(() => {
+    renewal = undefined;
+  });
+  return renewal;
+}
+
 export async function request<T>(
   method: Method,
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
   const write = method !== "GET";
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "Haruspex-Session": "defer-renewal",
+  };
+  const generation = sessionGeneration;
+  const loadingNewAccount = path === "/me" && refreshingAccount;
+  if (!loadingNewAccount && pageAccount !== null)
+    headers["Haruspex-Account"] = pageAccount;
   // API.md §1.4: every non-GET must say application/json, even with no body.
   // The same-origin half of that rule (Origin / Sec-Fetch-Site) is the
   // browser's doing.
@@ -138,14 +177,28 @@ export async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(buildUrl(path, options.query), {
-      method,
-      headers,
-      credentials: "same-origin",
-      cache: "no-store",
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: options.signal,
-    });
+    const send = () =>
+      fetch(buildUrl(path, options.query), {
+        method,
+        headers,
+        credentials: "same-origin",
+        cache: "no-store",
+        body:
+          options.body === undefined ? undefined : JSON.stringify(options.body),
+        signal: options.signal,
+      });
+    response = path === "/logout" ? await sessionLock(send) : await send();
+    if (
+      response.status === 428 &&
+      response.headers.get("Haruspex-Session") === "renew"
+    ) {
+      const renewed = await renewSession();
+      options.signal?.throwIfAborted();
+      // Only this pre-handler challenge allows a write to be sent again.
+      if (renewed.ok && renewed.status !== 204)
+        throw new Error("Unexpected renewal response");
+      response = renewed.status === 204 ? await send() : renewed.clone();
+    }
   } catch (err) {
     // The caller cancelled (TanStack Query does on unmount): not a failure.
     if (isAbort(err, options.signal)) throw err;
@@ -157,7 +210,19 @@ export async function request<T>(
     });
   }
 
-  if (response.status === 204) return undefined as T;
+  if (
+    response.status === 409 &&
+    response.headers.get("Haruspex-Session") === "changed"
+  ) {
+    window.location.reload();
+  }
+  if (response.status === 204) {
+    if (write && (path === "/logout" || path === "/impersonation")) {
+      ++sessionGeneration;
+      refreshingAccount = true;
+    }
+    return undefined as T;
+  }
 
   if (!isJson(response)) throw unreadable(response.status, write);
 
@@ -169,7 +234,17 @@ export async function request<T>(
     throw unreadable(response.status, write);
   }
 
-  if (response.ok) return reviveDates(parsed) as T;
+  if (response.ok) {
+    if (
+      path === "/me" &&
+      method === "GET" &&
+      generation === sessionGeneration
+    ) {
+      pageAccount = response.headers.get("Haruspex-Account");
+      refreshingAccount = false;
+    }
+    return reviveDates(parsed) as T;
+  }
 
   const body =
     typeof parsed === "object" && parsed !== null && "error" in parsed

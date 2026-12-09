@@ -12,10 +12,8 @@ import (
 )
 
 const (
-	// refreshTimeout is how long a refresh waits on identity (the old
-	// REFRESH_TIMEOUT_MS). Short on purpose: it is on the path of a page
-	// load.
-	refreshTimeout = 3 * time.Second
+	// Allow a slow Identity response to deliver the rotated pair.
+	refreshTimeout = 15 * time.Second
 	// signInCallTimeout bounds the code exchange and the userinfo call. The
 	// old code had no timeout on either; a Go client without one can hold a
 	// request open for as long as identity does.
@@ -28,16 +26,6 @@ const (
 // (the old RefreshTokenRejectedError). It is the only refresh failure that
 // ends a session.
 var errRefreshRejected = errors.New("refresh token rejected by identity")
-
-// retryableOAuthErrors are the token-endpoint error codes that do NOT mean
-// "this grant is finished". invalid_client is here because it means our own
-// client id or secret is wrong: ending everyone's session would not fix
-// that, and they could not sign back in anyway.
-var retryableOAuthErrors = map[string]bool{
-	"server_error":            true,
-	"temporarily_unavailable": true,
-	"invalid_client":          true,
-}
 
 // tokenResponse is the part of identity's token response that is used. The
 // ID token, token_type and scope are ignored, as before.
@@ -134,11 +122,6 @@ func (c *idpClient) exchangeCode(ctx context.Context, code, verifier, redirectUR
 // grant; every other failure (a timeout, a network error, 5xx, 429, a body
 // that cannot be read as an OAuth error, a 2xx without a usable token) is a
 // different error, because the caller must not end a session over an outage.
-//
-// The test is "a string error code that is not one of the retryable three",
-// not "is it invalid_grant": identity also answers invalid_scope and
-// invalid_request for grants that will never work, and treating those as
-// retryable would pin the reader in a loop.
 func (c *idpClient) refresh(ctx context.Context, refreshToken string) (tokenResponse, error) {
 	wait := refreshTimeout
 	if c.refreshWait > 0 {
@@ -156,7 +139,7 @@ func (c *idpClient) refresh(ctx context.Context, refreshToken string) (tokenResp
 		return tokenResponse{}, err
 	}
 	if status < 200 || status > 299 {
-		if code, ok := oauthErrorCode(body); ok && !retryableOAuthErrors[code] {
+		if code, ok := oauthErrorCode(body); ok && status == http.StatusBadRequest && (code == "invalid_grant" || code == "invalid_scope" || code == "invalid_request") {
 			return tokenResponse{}, fmt.Errorf("%w: %s", errRefreshRejected, safeCode(code))
 		}
 		return tokenResponse{}, fmt.Errorf("refreshing the token: identity answered %d%s", status, oauthErrorSuffix(body))

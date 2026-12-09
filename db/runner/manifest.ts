@@ -61,4 +61,5 @@ export const MIGRATION_MANIFEST: readonly string[] = [
   "1795721754183_add-voided-resolutions",
   "1796188995308_pin-security-definer-search-path",
   "1796601600000_competition-benchmarks",
+  "1796774400000_browser-refresh-claims",
 ];

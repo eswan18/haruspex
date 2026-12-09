@@ -247,6 +247,11 @@
       "source": "internal/api/resolutions.go"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/session/renew",
+      "source": "internal/auth/service.go"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/stats",
       "source": "internal/api/users.go"

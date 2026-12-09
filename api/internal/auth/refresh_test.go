@@ -164,12 +164,12 @@ func TestRefresh(t *testing.T) {
 		}
 	})
 
-	t.Run("a refresh_token cookie with no token cookie is not used", func(t *testing.T) {
+	t.Run("a refresh_token cookie recovers a returning browser after its token cookie expired", func(t *testing.T) {
 		w := newRefreshWorld(t, -time.Minute)
 		rec := w.do("GET", "/api/v1/echo", withCookie("refresh_token", w.refreshToken))
-		wantAnonymous(t, decodeBody(t, rec))
-		if w.idp.refreshCount() != 0 {
-			t.Fatal("identity was called")
+		wantUser(t, decodeBody(t, rec), w.userID)
+		if w.idp.refreshCount() != 1 {
+			t.Fatal("expected one renewal")
 		}
 	})
 
@@ -190,7 +190,7 @@ func TestRefresh(t *testing.T) {
 				t.Fatal("the cookies were not replaced")
 			}
 			lines := setCookieHeaders(t, rec)
-			if want := cookieLine("token", newToken, 3600, false); lines["token"] != want {
+			if want := cookieLine("token", newToken, refreshTokenMaxAge, false); lines["token"] != want {
 				t.Fatalf("token cookie = %q\nwant           %q", lines["token"], want)
 			}
 			// "updates both cookies when refresh response rotates the
@@ -219,7 +219,7 @@ func TestRefresh(t *testing.T) {
 		w.idp.accessTTL = 900
 		rec := w.request()
 		lines := setCookieHeaders(t, rec)
-		if len(lines) != 1 || !strings.Contains(lines["token"], "; Max-Age=900;") {
+		if len(lines) != 1 || !strings.Contains(lines["token"], "; Max-Age=2592000;") {
 			t.Fatalf("cookies = %v", lines)
 		}
 	})
@@ -293,10 +293,7 @@ func TestRefreshClassification(t *testing.T) {
 		{"user deactivated in the IdP", 400, oauth("invalid_grant")},
 		{"legacy token carrying admin scopes", 400, oauth("invalid_scope")},
 		{"refresh_token field missing", 400, oauth("invalid_request")},
-		{"any other string code", 400, oauth("unauthorized_client")},
-		{"a code identity has not invented yet", 403, oauth("something_new")},
 		{"an error code with no description", 400, `{"error":"invalid_grant"}`},
-		{"an empty error code", 400, `{"error":""}`},
 	}
 	for _, tc := range ends {
 		t.Run("ends the session for "+tc.name, func(t *testing.T) {
@@ -319,6 +316,10 @@ func TestRefreshClassification(t *testing.T) {
 		name  string
 		serve func(http.ResponseWriter, url.Values)
 	}{
+		{"an unknown client error", respond(400, oauth("unauthorized_client"))},
+		{"an unknown code", respond(403, oauth("something_new"))},
+		{"an empty code", respond(400, oauth(""))},
+		{"a gateway returning a grant code", respond(502, oauth("invalid_grant"))},
 		{"a DB error inside the IdP", respond(400, oauth("server_error"))},
 		{"server_error with a 500", respond(500, oauth("server_error"))},
 		{"temporarily_unavailable", respond(503, oauth("temporarily_unavailable"))},
@@ -355,7 +356,9 @@ func TestRefreshClassification(t *testing.T) {
 			w.svc.idp.refreshWait = 100 * time.Millisecond
 			w.idp.tokenOverride = tc.serve
 			rec = w.request()
-			wantAnonymous(t, decodeBody(t, rec))
+			if rec.Code != 503 {
+				t.Fatalf("expired during outage: %d", rec.Code)
+			}
 			wantOnlyBackoff(t, rec)
 		})
 	}
@@ -412,10 +415,12 @@ func TestRefreshBackoff(t *testing.T) {
 		}
 	})
 
-	t.Run("during the backoff an expired token is anonymous, cookies untouched", func(t *testing.T) {
+	t.Run("during backoff an expired token gets a service error, cookies untouched", func(t *testing.T) {
 		w := newRefreshWorld(t, -time.Minute)
 		rec := w.request(withCookie("refresh_backoff", "1"))
-		wantAnonymous(t, decodeBody(t, rec))
+		if rec.Code != 503 {
+			t.Fatalf("status %d", rec.Code)
+		}
 		if w.idp.refreshCount() != 0 || len(rec.Header().Values("Set-Cookie")) != 0 {
 			t.Fatal("identity was called or cookies changed")
 		}
@@ -655,4 +660,22 @@ func TestRefresherDirectly(t *testing.T) {
 			t.Fatalf("flights remembered = %d, want 1", size)
 		}
 	})
+}
+
+func TestDeferredRotationAndPinnedIdentity(t *testing.T) {
+	w := newRefreshWorld(t, -time.Minute)
+	opts := []reqOpt{sameOrigin(), withCookie("token", w.oldToken), withCookie("refresh_token", w.refreshToken), withHeader("Haruspex-Session", "defer-renewal")}
+	challenge := w.do("POST", "/api/v1/impersonation", opts...)
+	if challenge.Code != 428 || challenge.Header().Get("Haruspex-Session") != "renew" || w.idp.refreshCount() != 0 {
+		t.Fatalf("challenge %d, calls %d", challenge.Code, w.idp.refreshCount())
+	}
+	renewed := w.do("POST", "/api/v1/session/renew", opts...)
+	if renewed.Code != 204 || w.idp.refreshCount() != 1 {
+		t.Fatalf("renewal %d", renewed.Code)
+	}
+	token := responseCookie(t, renewed, "token")
+	stale := w.do("POST", "/api/v1/logout", sameOrigin(), withCookie("token", token), withHeader("Haruspex-Account", "another-account"))
+	if stale.Code != 409 || stale.Header().Get("Haruspex-Session") != "changed" || len(stale.Result().Cookies()) != 0 {
+		t.Fatalf("stale logout %d, cookies %d", stale.Code, len(stale.Result().Cookies()))
+	}
 }
