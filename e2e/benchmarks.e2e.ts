@@ -120,8 +120,29 @@ test("admin parses and saves a benchmark; a participant sees only its setup whil
     "Updated forecast rationale.",
   );
 
+  await page.getByRole("link", { name: "← Benchmarks" }).click();
+  const chart = page.getByRole("region", { name: "Forecast ranges" });
+  const includeOpen = chart.getByRole("checkbox", {
+    name: "Include unreleased estimates",
+  });
+  await expect(chart.getByText("62%")).toHaveCount(0);
+  await includeOpen.check();
+  await expect(
+    chart.getByRole("heading", { name: seed.binaryForecastProp.text }),
+  ).toBeVisible();
+  await expect(chart.getByText("62%", { exact: true })).toBeVisible();
+  await includeOpen.uncheck();
+  await expect(chart.getByText("62%", { exact: true })).toHaveCount(0);
   const participant = await pageAs("user");
   await participant.goto(path);
+  await expect(
+    participant.getByRole("checkbox", { name: "Include unreleased estimates" }),
+  ).toHaveCount(0);
+  await expect(
+    participant
+      .getByRole("region", { name: "Forecast ranges" })
+      .getByText("62%"),
+  ).toHaveCount(0);
   await participant.getByText(updatedName, { exact: true }).click();
   await expect(participant.getByText("Updated prompt.")).toBeVisible();
   await expect(participant.locator("blockquote p")).toHaveCount(2);
