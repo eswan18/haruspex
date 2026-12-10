@@ -11,6 +11,9 @@ test("admin parses and saves a benchmark; a participant sees only its setup whil
   const path = `/competitions/${seed.forecastCompetition.id}/standings`;
   const name = "E2E explicit baseline";
   await page.goto(path);
+  await expect(page.getByRole("region", { name: "Forecast ranges" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Benchmarks", exact: true }).click();
+  await expect(page).toHaveURL(/\/benchmarks$/);
   await page.getByRole("link", { name: "New benchmark" }).click();
   await expect(page).toHaveURL(/\/benchmarks\/new$/);
   await page.getByLabel("Benchmark name").fill(name);
@@ -134,7 +137,9 @@ test("admin parses and saves a benchmark; a participant sees only its setup whil
   await includeOpen.uncheck();
   await expect(chart.getByText("62%", { exact: true })).toHaveCount(0);
   const participant = await pageAs("user");
-  await participant.goto(path);
+  await participant.goto(`/competitions/${seed.forecastCompetition.id}`);
+  await participant.getByRole("link", { name: "Benchmarks", exact: true }).click();
+  await expect(participant).toHaveURL(/\/benchmarks$/);
   await expect(
     participant.getByRole("checkbox", { name: "Include unreleased estimates" }),
   ).toHaveCount(0);

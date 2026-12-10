@@ -2,6 +2,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
+import { benchmarksHandlers, sampleBenchmark } from "@/mocks/benchmarks";
 import { categoryList } from "@/mocks/builders";
 import { users } from "@/mocks/fixtures";
 import { categoriesHandlers } from "@/mocks/categories";
@@ -58,6 +59,48 @@ describe("/competitions/[competitionId]/standings", () => {
     await user.click(screen.getByRole("link", { name: "Hide partial" }));
     await screen.findByRole("link", { name: "Show 1 partial forecaster" });
     expect(router.state.location.search).toBe("");
+  });
+
+  it("inserts benchmarks by score without awarding ranks, including a pending benchmark last", async () => {
+    renderApp("/competitions/1/standings", {
+      handlers: [
+        ...sessionHandlers({ user: users.member }),
+        ...benchmarksHandlers([
+          { ...sampleBenchmark, id: 3, name: "Pending", score: null, scored: 0 },
+          sampleBenchmark,
+          { ...sampleBenchmark, id: 2, name: "Perfect", score: 0 },
+        ]),
+      ],
+    });
+
+    await screen.findByText("Pending");
+    const rows = Array.from(document.querySelectorAll(".hxs .row"));
+    expect(rows.map((row) => row.querySelector(".name")?.firstChild?.textContent))
+      .toEqual(["Perfect", "Mel Member", "E2E baseline", "Pending"]);
+    expect(rows.map((row) => row.querySelector(".pos")?.textContent)).toEqual(["—", "01", "—", "—"]);
+    expect(rows[0].querySelector(".sc")).toHaveTextContent("0.000");
+    expect(rows[2]).toHaveTextContent("2 scored props");
+    expect(rows[3].querySelector(".sc")).toHaveTextContent("—");
+    expect(rows[3].querySelector(".dot")).toBeNull();
+    expect(screen.getByRole("heading", { name: /Full standings · 1 ranked/ })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Benchmarks" })).toHaveAttribute("href", "/competitions/1/benchmarks");
+    expect(screen.queryByRole("heading", { name: "Forecast ranges" })).toBeNull();
+  });
+
+  it("keeps the benchmark and partial filters independent across navigation", async () => {
+    const { router } = renderApp("/competitions/1/standings", {
+      handlers: [...sessionHandlers({ user: users.member }), ...benchmarksHandlers([sampleBenchmark])],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Hide benchmarks" }));
+    expect(screen.queryByText(sampleBenchmark.name)).toBeNull();
+    await user.click(screen.getByRole("link", { name: "Show 1 partial forecaster" }));
+    expect(await screen.findByText("Ada Admin")).toBeVisible();
+    expect(screen.queryByText(sampleBenchmark.name)).toBeNull();
+    await user.click(screen.getByRole("link", { name: "Show benchmarks" }));
+    expect(await screen.findByText(sampleBenchmark.name)).toBeVisible();
+    expect(router.state.location.search).toBe("?showIncomplete=1");
+    expect(screen.getByText("Ada Admin")).toBeVisible();
   });
 
   it("expands a forecaster's category scores", async () => {

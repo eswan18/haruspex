@@ -1,4 +1,4 @@
-import { BenchmarkSection } from "@/components/benchmarks/section";
+import { useBenchmarks } from "@/api/hooks/benchmarks";
 import { useCategories } from "@/api/hooks/categories";
 import { useCompetitionScores } from "@/api/hooks/scores";
 import { ApiErrorPage } from "@/components/pages/api-error-page";
@@ -26,15 +26,24 @@ function StandingsBody({ access }: { access: GrantedAccess }) {
   const categories = useCategories();
   const searchParams = useSearchParams();
 
+  const showIncomplete = searchParams.get("showIncomplete") === "1";
+  const hideBenchmarks = searchParams.get("hideBenchmarks") === "1";
+  const benchmarks = useBenchmarks(competition.id, false, {
+    enabled: !hideBenchmarks,
+  });
+
   if (scores.error) return <ApiErrorPage error={scores.error} notFoundAsError />;
   if (categories.error) {
     return <ApiErrorPage error={categories.error} notFoundAsError />;
   }
   if (scores.isPending || categories.isPending) return loading.competition;
 
-  // A filter over the page's own content, not navigation, so this one stays a
-  // query param. Exactly "1" turns it on.
-  const showIncomplete = searchParams.get("showIncomplete") === "1";
+  const toggleHref = (param: string, active: boolean) => {
+    const next = new URLSearchParams(searchParams);
+    if (active) next.delete(param);
+    else next.set(param, "1");
+    return `/competitions/${competition.id}/standings${next.size ? `?${next}` : ""}`;
+  };
 
   return (
     <Standings
@@ -44,13 +53,11 @@ function StandingsBody({ access }: { access: GrantedAccess }) {
       competitionName={competition.name}
       currentUserId={user.id}
       showIncomplete={showIncomplete}
-      toggleHref={
-        showIncomplete
-          ? `/competitions/${competition.id}/standings`
-          : `/competitions/${competition.id}/standings?showIncomplete=1`
-      }
-    >
-      <BenchmarkSection key={competition.id} cid={competition.id} canManage={access.isAdmin} />
-    </Standings>
+      partialHref={toggleHref("showIncomplete", showIncomplete)}
+      benchmarks={benchmarks.data ?? []}
+      hideBenchmarks={hideBenchmarks}
+      benchmarkHref={toggleHref("hideBenchmarks", hideBenchmarks)}
+      benchmarkError={!hideBenchmarks && benchmarks.isError}
+    />
   );
 }
