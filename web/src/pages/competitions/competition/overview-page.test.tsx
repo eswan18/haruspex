@@ -20,20 +20,19 @@ describe("/competitions/[competitionId]", () => {
   it("renders the overview from the default mock API", async () => {
     renderApp("/competitions/1", { handlers: sessionHandlers({ user: users.member }) });
     expect(await screen.findByRole("heading", { level: 1, name: "2026 Public Season" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Standings" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "All props" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Your standing" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Competition details" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Forecast stats" })).toHaveAttribute(
       "href",
       "/competitions/1/forecast-stats",
     );
-    expect(screen.getByRole("link", { name: /All 3 open/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open questions 3" })).toHaveAttribute(
       "href",
       "/competitions/1/props/open",
     );
     // A public competition has no roster to link to.
     expect(hasLink("Members")).toBe(false);
-    // The reader is on the board with the fixture score.
-    expect(screen.getAllByText("Mel Member").length).toBeGreaterThan(0);
+    expect(screen.getByText("0.120")).toBeVisible();
   });
 
   it("links the roster of a private competition and counts its members", async () => {
@@ -44,14 +43,13 @@ describe("/competitions/[competitionId]", () => {
       ],
     });
     await screen.findByRole("heading", { level: 1, name: "Office Pool" });
-    expect(screen.getByRole("link", { name: "Members" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Members 7" })).toHaveAttribute(
       "href",
       "/competitions/2/members",
     );
-    expect(screen.getByText(/7 forecasters/)).toBeInTheDocument();
   });
 
-  it("falls back to the scored field when the member count fails", async () => {
+  it("keeps the roster link when the optional member count fails", async () => {
     renderApp("/competitions/2", {
       handlers: [
         failEndpoint("get", "/competitions/2/member-count", 500, "DATABASE_ERROR", "Failed to count"),
@@ -60,14 +58,14 @@ describe("/competitions/[competitionId]", () => {
       ],
     });
     await screen.findByRole("heading", { level: 1, name: "Office Pool" });
-    expect(screen.getByText(/2 forecasters/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Members" })).toHaveAttribute("href", "/competitions/2/members");
   });
 
   describe("the way in to a new prop", () => {
     it("is offered to a site admin on a public competition", async () => {
       renderApp("/competitions/1", { handlers: sessionHandlers({ user: users.admin }) });
       await screen.findByRole("heading", { level: 1, name: "2026 Public Season" });
-      expect(screen.getByRole("link", { name: "Write a prop →" })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: "Write a prop" })).toHaveAttribute(
         "href",
         "/competitions/1/props/new",
       );
@@ -76,7 +74,7 @@ describe("/competitions/[competitionId]", () => {
     it("is not offered to an ordinary reader of a public competition", async () => {
       renderApp("/competitions/1", { handlers: sessionHandlers({ user: users.member }) });
       await screen.findByRole("heading", { level: 1, name: "2026 Public Season" });
-      expect(hasLink("Write a prop →")).toBe(false);
+      expect(hasLink("Write a prop")).toBe(false);
     });
 
     it("is offered to the admin of a private competition", async () => {
@@ -87,7 +85,7 @@ describe("/competitions/[competitionId]", () => {
         ],
       });
       await screen.findByRole("heading", { level: 1, name: "Office Pool" });
-      expect(screen.getByRole("link", { name: "Write a prop →" })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: "Write a prop" })).toHaveAttribute(
         "href",
         "/competitions/2/props/new",
       );
@@ -101,7 +99,7 @@ describe("/competitions/[competitionId]", () => {
         ],
       });
       await screen.findByRole("heading", { level: 1, name: "Office Pool" });
-      expect(hasLink("Write a prop →")).toBe(false);
+      expect(hasLink("Write a prop")).toBe(false);
     });
 
     it("is not offered to a site admin of a private competition they are only a member of", async () => {
@@ -112,7 +110,7 @@ describe("/competitions/[competitionId]", () => {
         ],
       });
       await screen.findByRole("heading", { level: 1, name: "Office Pool" });
-      expect(hasLink("Write a prop →")).toBe(false);
+      expect(hasLink("Write a prop")).toBe(false);
     });
 
     it("is left out, not fatal, when the role lookup fails on a public competition", async () => {
@@ -123,7 +121,7 @@ describe("/competitions/[competitionId]", () => {
         ],
       });
       await screen.findByRole("heading", { level: 1, name: "2026 Public Season" });
-      expect(hasLink("Write a prop →")).toBe(false);
+      expect(hasLink("Write a prop")).toBe(false);
     });
   });
 
@@ -138,8 +136,8 @@ describe("/competitions/[competitionId]", () => {
       ],
     });
     await screen.findByRole("heading", { level: 1, name: "2026 Public Season" });
-    expect(screen.getByText(/Nothing has been scored yet/)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /All \d+ open/ })).not.toBeInTheDocument();
+    expect(screen.getByText("You don’t have a score yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Open questions/ })).not.toBeInTheDocument();
   });
 
   describe("when the API refuses the page's own reads", () => {

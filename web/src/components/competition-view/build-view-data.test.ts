@@ -48,7 +48,6 @@ const build = (args: Partial<Parameters<typeof buildViewData>[0]> = {}) =>
     competition: competition(),
     props: [],
     scores: scores(),
-    fieldSize: 0,
     currentUserId: 9,
     now: NOW,
     ...args,
@@ -132,7 +131,7 @@ describe("buildViewData", () => {
   });
 
   describe("what the viewer owes", () => {
-    it("lists only open props the viewer has not forecasted", () => {
+    it("counts only open props the viewer has not forecasted", () => {
       const data = build({
         props: [
           prop({ prop_text: "owed" }),
@@ -143,13 +142,16 @@ describe("buildViewData", () => {
           }),
         ],
       });
-      expect(data.owed.map((p) => p.propText)).toEqual(["owed"]);
       expect(data.counts.toForecast).toBe(1);
     });
 
-    it("sorts by soonest deadline and puts undated props last", () => {
+    it("selects the soonest outstanding deadline, skipping undated and forecasted props", () => {
       const data = build({
         props: [
+          prop({
+            user_forecast_id: 7,
+            competition_forecasts_close_date: day(1),
+          }),
           prop({
             prop_text: "later",
             competition_forecasts_close_date: day(20),
@@ -164,11 +166,20 @@ describe("buildViewData", () => {
           }),
         ],
       });
-      expect(data.owed.map((p) => p.propText)).toEqual([
-        "sooner",
-        "later",
-        "undated",
-      ]);
+      expect(data.nextDeadline).toEqual(day(2));
+    });
+
+    it("uses the soonest owed prop's own deadline in a private competition", () => {
+      const data = build({
+        competition: competition({ is_private: true }),
+        props: [
+          prop({ prop_forecasts_due_date: day(1), user_forecast_id: 42 }),
+          prop({ prop_forecasts_due_date: null }),
+          prop({ prop_forecasts_due_date: day(3) }),
+        ],
+      });
+      expect(data.counts.toForecast).toBe(2);
+      expect(data.nextDeadline).toEqual(day(3));
     });
   });
 
@@ -179,13 +190,10 @@ describe("buildViewData", () => {
       { user_id: 2, user_name: "Worst", score: 0.5 },
     ];
 
-    it("orders by ascending Brier score, since lower is better", () => {
+    it("ranks the viewer with the same best-first order as the standings page", () => {
       const data = build({ scores: scores({ overall_scores }) });
-      expect(data.standings.map((s) => s.userName)).toEqual([
-        "Best",
-        "Viewer",
-        "Worst",
-      ]);
+      expect(data.you).toEqual({ rank: 2, score: 0.3 });
+      expect(data.rankedCount).toBe(3);
     });
 
     it("ranks the viewer among complete forecasters only", () => {
@@ -194,7 +202,17 @@ describe("buildViewData", () => {
       const data = build({
         scores: scores({ overall_scores, incomplete_user_ids: [1] }),
       });
-      expect(data.you).toEqual({ rank: 1, score: 0.3, incomplete: false });
+      expect(data.you).toEqual({ rank: 1, score: 0.3 });
+      expect(data.rankedCount).toBe(2);
+    });
+
+    it("uses the leaderboard’s stable order when two complete readers have equal scores", () => {
+      const tied = [
+        { user_id: 1, user_name: "First", score: 0.1 },
+        { user_id: 9, user_name: "Viewer", score: 0.1 },
+      ];
+      const data = build({ scores: scores({ overall_scores: tied }) });
+      expect(data.you).toEqual({ rank: 2, score: 0.1 });
     });
 
     it("reports no standing for a viewer who isn't scored", () => {
@@ -205,15 +223,15 @@ describe("buildViewData", () => {
       expect(data.you).toBeNull();
     });
 
-    it("flags incomplete forecasters so the board can mark them", () => {
+    it("retains an incomplete reader’s score and leaves their rank empty", () => {
       const data = build({
-        scores: scores({ overall_scores, incomplete_user_ids: [2] }),
+        scores: scores({ overall_scores, incomplete_user_ids: [9] }),
       });
-      expect(data.standings.find((s) => s.userId === 2)?.incomplete).toBe(true);
+      expect(data.you).toEqual({ rank: null, score: 0.3 });
     });
   });
 
-  describe("phase", () => {
+  describe("season state", () => {
     it("is scoring, not final, once forecasting shuts but results are pending", () => {
       const data = build({
         competition: competition({
@@ -221,7 +239,7 @@ describe("buildViewData", () => {
           end_date: day(30),
         }),
       });
-      expect(data.phase).toBe("scoring");
+      expect(data.state).toBe("scoring");
     });
 
     it("is final past the end date", () => {
@@ -231,7 +249,7 @@ describe("buildViewData", () => {
           end_date: day(-1),
         }),
       });
-      expect(data.phase).toBe("final");
+      expect(data.state).toBe("final");
     });
 
     it("treats a private competition's null dates as live", () => {
@@ -243,7 +261,7 @@ describe("buildViewData", () => {
           end_date: null,
         }),
       });
-      expect(data.phase).toBe("live");
+      expect(data.state).toBe("open");
     });
   });
 });

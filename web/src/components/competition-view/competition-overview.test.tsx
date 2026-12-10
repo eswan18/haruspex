@@ -1,74 +1,61 @@
-import { describe, it, expect } from "vitest";
-import { renderToStaticMarkup } from "react-dom/server";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import { CompetitionOverview } from "./competition-overview";
-import {
-  CURRENT_USER_ID,
-  NOW,
-  emptyPrivateSeason,
-  privateSeason,
-} from "./fixtures";
+import { emptyPrivateSeason, privateSeason } from "./fixtures";
+import { shortDate } from "@/lib/owed-forecasts";
 
-const shared = { currentUserId: CURRENT_USER_ID, now: NOW };
-
-function render(props: Parameters<typeof CompetitionOverview>[0]) {
-  return renderToStaticMarkup(<CompetitionOverview {...props} />);
-}
-
-/**
- * The way in to the new-prop form.
- *
- * It lives here because every other link to that form sits behind a non-empty
- * prop list: the open-props page carries it, and the overview only links to
- * that page when something is open. So an empty competition offered its own
- * admin no way to write its first prop, which is the case the last test pins.
- */
-describe("CompetitionOverview's new-prop link", () => {
-  it("offers the form to a reader who may write one", () => {
-    const html = render({
-      data: privateSeason,
-      ...shared,
-      newPropHref: "/competitions/12/props/new",
-    });
-
-    expect(html).toContain('href="/competitions/12/props/new"');
-    expect(html).toContain("Write a prop");
+describe("CompetitionOverview", () => {
+  it("shows forecast progress, the next deadline and the ranked reader's score", () => {
+    render(<CompetitionOverview data={privateSeason} />);
+    const progress = screen.getByRole("progressbar", { name: "Open questions forecast" });
+    expect(progress).toHaveAttribute("max", "5");
+    expect(progress).toHaveAttribute("value", "3");
+    expect(screen.getByRole("link", { name: "Forecast 2 remaining" })).toHaveAttribute(
+      "href", "/competitions/12/forecast",
+    );
+    expect(screen.getByText(shortDate(privateSeason.nextDeadline!))).toHaveAttribute(
+      "datetime", privateSeason.nextDeadline!.toISOString(),
+    );
+    expect(screen.getByText("2nd")).toBeVisible();
+    expect(screen.getByText("0.240")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Standings" })).toHaveAttribute(
+      "href", "/competitions/12/standings",
+    );
   });
 
-  it("offers nothing to a reader who may not", () => {
-    const html = render({ data: privateSeason, ...shared });
-
-    expect(html).not.toContain("Write a prop");
-    expect(html).not.toContain("props/new");
+  it("shows a full progress bar and leaves out the action when the reader is caught up", () => {
+    render(<CompetitionOverview data={{
+      ...privateSeason, counts: { ...privateSeason.counts, toForecast: 0 }, nextDeadline: null,
+    }} />);
+    expect(screen.getByRole("progressbar")).toHaveAttribute("value", "5");
+    expect(screen.queryByRole("link", { name: /Forecast .* remaining/ })).toBeNull();
+    expect(screen.queryByText("Next deadline")).toBeNull();
   });
 
-  it("offers it in an empty competition, where no other link can", () => {
-    const html = render({
-      data: emptyPrivateSeason,
-      ...shared,
-      newPropHref: "/competitions/13/props/new",
-    });
-
-    // Nothing is open, so the open-props link — the form's only other home —
-    // is absent. This is exactly the state that had no way forward.
-    expect(html).not.toContain("props/open");
-    expect(html).toContain('href="/competitions/13/props/new"');
+  it("shows the partial score without assigning a rank", () => {
+    render(<CompetitionOverview data={{ ...privateSeason, you: { rank: null, score: 0.12 } }} />);
+    expect(screen.getByText("Unranked")).toBeVisible();
+    expect(screen.getByText("0.120")).toBeVisible();
+    expect(screen.getByText(/haven’t forecast every prop/)).toBeVisible();
   });
-});
 
-describe("CompetitionOverview before anyone is scored", () => {
-  it("does not say nothing has resolved when only voids are settled", () => {
-    // A void counts as resolved but scores nobody, so the board stays empty.
-    const html = render({
-      data: {
-        ...emptyPrivateSeason,
-        counts: { ...emptyPrivateSeason.counts, resolved: 1, total: 3 },
-      },
-      ...shared,
-    });
+  it("links a voided result even when nobody received a score", () => {
+    render(<CompetitionOverview data={{
+      ...emptyPrivateSeason, counts: { ...emptyPrivateSeason.counts, resolved: 1 },
+    }} />);
+    expect(screen.getByRole("link", { name: /Resolved questions 1/ })).toHaveAttribute(
+      "href", "/competitions/13/props/resolved",
+    );
+    expect(screen.getByText("You don’t have a score yet.")).toBeVisible();
+  });
 
-    expect(html).toContain("1 of 3 resolved");
-    expect(html).not.toContain("Nothing has resolved yet");
-    expect(html).toContain("Nothing has been scored yet");
+  it("offers an authorized author the new-prop form even in an empty competition", () => {
+    render(<CompetitionOverview data={emptyPrivateSeason} newPropHref="/competitions/13/props/new" />);
+    expect(screen.queryByRole("link", { name: /Open questions/ })).toBeNull();
+    expect(screen.getByText("No open questions.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Write a prop" })).toHaveAttribute(
+      "href", "/competitions/13/props/new",
+    );
   });
 });

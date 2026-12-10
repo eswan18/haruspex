@@ -71,6 +71,16 @@ export default function NavBar() {
         return status !== "upcoming";
       });
 
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const desktop = window.matchMedia("(min-width: 48rem)");
+    const closeOnDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) setIsMobileMenuOpen(false);
+    };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [isMobileMenuOpen]);
+
   const toggleGroup = (groupLabel: string) => {
     const newExpanded = new Set(expandedGroups);
     if (newExpanded.has(groupLabel)) {
@@ -168,65 +178,9 @@ export default function NavBar() {
 
   return (
     <nav className="riso-nav">
-      <div className="flex h-16 items-center justify-between px-4 w-full">
+      <div className="flex h-14 w-full items-center justify-between px-4 md:h-16">
         {/* Desktop Navigation */}
         <div className="flex items-center justify-start">
-          {/* Mobile menu button */}
-          {user && (
-            <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
-              <SheetTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="riso-icon-btn md:hidden mr-3"
-                >
-                  <Menu className="h-6 w-6" />
-                  <span className="sr-only">Toggle menu</span>
-                </Button>
-              </SheetTrigger>
-              <SheetContent
-                side="left"
-                className="riso-surface w-[300px] border-r-[3px] sm:w-[400px]"
-              >
-                <SheetHeader>
-                  <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
-                  <SheetClose asChild>
-                    <Link
-                      href="/"
-                      aria-label="Haruspex home"
-                      className="flex w-full items-center px-2 py-2"
-                    >
-                      <Wordmark />
-                    </Link>
-                  </SheetClose>
-                </SheetHeader>
-                <div className="mt-6 space-y-2">
-                  {links.map((link) =>
-                    isLink(link) ? (
-                      <SheetClose asChild key={link.href}>
-                        <Link href={link.href}>
-                          <Button
-                            variant="ghost"
-                            className="riso-kicker h-12 w-full justify-start"
-                          >
-                            {link.label}
-                          </Button>
-                        </Link>
-                      </SheetClose>
-                    ) : (
-                      <MobileDropdownItem
-                        key={link.label}
-                        group={link}
-                        isExpanded={expandedGroups.has(link.label)}
-                        onToggle={() => toggleGroup(link.label)}
-                      />
-                    ),
-                  )}
-                </div>
-              </SheetContent>
-            </Sheet>
-          )}
-
           <Link
             href="/"
             aria-label="Haruspex home"
@@ -258,8 +212,64 @@ export default function NavBar() {
           )}
         </div>
 
+        {user && (
+          <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
+            <SheetTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="riso-icon-btn riso-mobile-menu"
+              >
+                <Menu aria-hidden="true" />
+                Menu
+              </Button>
+            </SheetTrigger>
+            <SheetContent
+              side="left"
+              aria-describedby={undefined}
+              className="riso-surface w-[min(20rem,100%)] overflow-y-auto border-r-[3px]"
+            >
+              <SheetHeader>
+                <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
+                <SheetClose asChild>
+                  <Link
+                    href="/"
+                    aria-label="Haruspex home"
+                    className="flex w-full items-center px-2 py-2"
+                  >
+                    <Wordmark />
+                  </Link>
+                </SheetClose>
+              </SheetHeader>
+              <div className="mt-6 space-y-2">
+                {links.map((link) =>
+                  isLink(link) ? (
+                    <SheetClose asChild key={link.href}>
+                      <Button asChild variant="ghost" className="riso-kicker h-12 w-full justify-start">
+                        <Link href={link.href}>{link.label}</Link>
+                      </Button>
+                    </SheetClose>
+                  ) : (
+                    <MobileDropdownItem
+                      key={link.label}
+                      group={link}
+                      isExpanded={expandedGroups.has(link.label)}
+                      onToggle={() => toggleGroup(link.label)}
+                    />
+                  ),
+                )}
+              </div>
+              <div className="riso-drawer-tools">
+                <UserStatus label="Account" onNavigate={() => setIsMobileMenuOpen(false)} />
+                <ThemeToggle />
+                <BugReportButton user={user} />
+              </div>
+            </SheetContent>
+          </Sheet>
+        )}
+
         {/* Right side actions */}
-        <div className="flex items-center gap-3">
+        <div className={user ? "hidden items-center gap-3 md:flex" : "flex items-center gap-3"}>
           <UserStatus />
           {user && <BugReportButton user={user} />}
           <ThemeToggle />

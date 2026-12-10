@@ -55,7 +55,7 @@ export function BugReportButton({
         title="Report a problem"
       >
         <Bug className="h-4 w-4" />
-        <span className="sr-only">Report a problem</span>
+        <span className="riso-tool-label">Report a problem</span>
       </Button>
       <BugReportDialog open={open} onOpenChange={setOpen} send={send} />
     </>

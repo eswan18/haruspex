@@ -19,7 +19,10 @@ import Link from "@/components/link";
 import { Button } from "../ui/button";
 import { useLogout } from "@/hooks/useLogout";
 
-export function UserStatus() {
+export function UserStatus({
+  label = "User menu",
+  onNavigate,
+}: { label?: string; onNavigate?: () => void }) {
   const { user, isLoading, error } = useCurrentUser();
   const loggedIn = user && !isLoading && !error;
   const logout = useLogout("/login");
@@ -30,7 +33,7 @@ export function UserStatus() {
         // Was next/image, which proxied the avatar through /_next/image.
         <img
           src={user.picture_url}
-          alt={user.name}
+          alt=""
           width={36}
           height={36}
           className="h-full w-full object-cover"
@@ -55,7 +58,7 @@ export function UserStatus() {
               className={`riso-icon-btn p-0 ${user.picture_url ? "is-avatar" : ""}`}
             >
               {renderUserIcon()}
-              <span className="sr-only">User menu</span>
+              <span className="riso-tool-label">{label}</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="riso-surface w-56">
@@ -67,18 +70,18 @@ export function UserStatus() {
                 </p>
               </div>
             </DropdownMenuLabel>
-            <Link href="/account">
-              <DropdownMenuItem>
+            <DropdownMenuItem asChild onSelect={onNavigate}>
+              <Link href="/account">
                 <Settings className="mr-2 h-4 w-4" />
-                <span>Account Settings</span>
-              </DropdownMenuItem>
-            </Link>
-            <Link href="/help">
-              <DropdownMenuItem>
+                Account Settings
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild onSelect={onNavigate}>
+              <Link href="/help">
                 <CircleHelp className="mr-2 h-4 w-4" />
-                <span>Help</span>
-              </DropdownMenuItem>
-            </Link>
+                Help
+              </Link>
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={logout}>
               <LogOut className="mr-2 h-4 w-4" />
               <span>Log out</span>

@@ -35,28 +35,19 @@ function OverviewBody({ access }: { access: GrantedAccess }) {
   // site-admin power in the other, so ask for the role itself.
   const role = useCurrentUserRole(competitionId);
 
-  // Scores or props failing is a refusal; the count and the role fall back.
+  // Scores or props failing is a refusal; the optional member count can arrive later.
   if (scores.error) return <ApiErrorPage error={scores.error} notFoundAsError />;
   if (props.error) return <ApiErrorPage error={props.error} notFoundAsError />;
-  const countPending = competition.is_private && memberCount.isPending;
-  if (scores.isPending || props.isPending || countPending || role.isPending) {
+  if (scores.isPending || props.isPending || role.isPending) {
     return loading.competition;
   }
 
-  const fieldSize = memberCount.data
-    ? memberCount.data.count
-    : scores.data.overall_scores.length;
-
-  // One `now` for the whole render, so the markup and the deadline arithmetic
-  // agree.
-  const now = new Date();
   const data = buildViewData({
     competition,
     props: props.data,
     scores: scores.data,
-    fieldSize,
     currentUserId: user.id,
-    now,
+    now: new Date(),
   });
 
   // The same rule the new-prop route enforces, asked here so the overview can
@@ -71,9 +62,7 @@ function OverviewBody({ access }: { access: GrantedAccess }) {
   return (
     <CompetitionOverview
       data={data}
-      currentUserId={user.id}
-      now={now}
-      showMembers={competition.is_private}
+      memberCount={memberCount.data?.count}
       newPropHref={
         canWriteProps
           ? `/competitions/${competitionId}/props/new`
