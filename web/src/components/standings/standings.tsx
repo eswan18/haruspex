@@ -294,7 +294,14 @@ body:has(.hxs) { background: var(--riso-paper); }
   transform: translate(-50%, -50%);
 }
 .hxs .row.benchmark { cursor: default; }
-.hxs .row.benchmark .flag { color: var(--ink-muted); white-space: nowrap; }
+.hxs .row.benchmark .name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.hxs .row.benchmark .flag { color: var(--ink-muted); margin-left: 0; }
 .hxs .plot .dot.benchmark {
   background: var(--paper);
   border: 1.5px solid var(--ink);
@@ -366,7 +373,7 @@ body:has(.hxs) { background: var(--riso-paper); }
 @media (max-width: 46rem) {
   .hxs .legend { gap: 0.5rem 1rem; }
   .hxs .filters { margin-left: 0; }
-  .hxs .row.benchmark .flag { display: block; margin-left: 0; white-space: normal; }
+  .hxs .row.benchmark .name { justify-content: center; }
   .hxs .cols { grid-template-columns: 2.25rem minmax(0, 1fr) 3.5rem; gap: 0.25rem 0.75rem; }
   .hxs .plot { grid-column: 1 / -1; grid-row: 2; }
   .hxs .head .lbl.r { grid-column: 3; grid-row: 1; }
