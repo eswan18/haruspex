@@ -28,7 +28,7 @@ export default function ThemeToggle() {
     >
       <Sun className="h-4 w-4 dark:hidden" aria-hidden="true" />
       <Moon className="hidden h-4 w-4 dark:block" aria-hidden="true" />
-      <span className="sr-only">Toggle theme</span>
+      <span className="riso-tool-label">Toggle theme</span>
     </Button>
   );
 }

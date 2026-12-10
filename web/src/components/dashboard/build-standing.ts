@@ -32,8 +32,8 @@ export function seasonPhase(competition: Competition, now: Date): SeasonPhase {
  * One season's line on the dashboard. Pure, so the ranking is testable without
  * transitively importing `lib/database.ts`.
  *
- * Partial forecasters are never ranked — same rule the competition page runs
- * on (`rankStandings` in components/competition-view/sheet.tsx). A Brier score
+ * Partial forecasters are never ranked — the competition overview and standings
+ * page both use rankForecasters with the same rule. A Brier score
  * averaged over some of the props isn't comparable to one averaged over all of
  * them, so letting a partial set into the leaders, or count ahead of you in the
  * order, reports a placing that means nothing. That cuts both ways: a viewer

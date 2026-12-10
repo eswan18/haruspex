@@ -121,7 +121,7 @@ describe("navbar: signed out", () => {
     expect(screen.getByRole("link", { name: "Haruspex home" })).toHaveAttribute("href", "/");
     expect(screen.getByRole("button", { name: "Toggle theme" })).toBeInTheDocument();
     expect(linkBar()).toBeNull();
-    expect(screen.queryByRole("button", { name: "Toggle menu" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Menu" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Report a problem" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "User menu" })).not.toBeInTheDocument();
   });

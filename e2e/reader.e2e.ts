@@ -49,7 +49,7 @@ test.describe("reader", () => {
     ).toBeVisible();
     // The counts beside these links are deliberately not checked here.
     await expect(
-      page.getByRole("link", { name: /Open props/ }),
+      page.getByRole("link", { name: /Open questions/ }),
     ).toHaveAttribute("href", `${competitionUrl}/props/open`);
     await expect(page.getByRole("link", { name: /Resolved/ })).toHaveAttribute(
       "href",

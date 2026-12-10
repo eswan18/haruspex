@@ -15,15 +15,12 @@ interface MobileDropdownItemProps {
 function MobileLinkItem({ href, label, icon }: NavLink) {
   return (
     <SheetClose asChild key={href}>
-      <Link href={href}>
-        <Button
-          variant="ghost"
-          className="riso-menu-item w-full justify-start h-10 text-sm pl-6"
-        >
+      <Button asChild variant="ghost" className="riso-menu-item w-full justify-start h-10 text-sm pl-6">
+        <Link href={href}>
           <span className="mr-3">{icon}</span>
           {label}
-        </Button>
-      </Link>
+        </Link>
+      </Button>
     </SheetClose>
   );
 }
@@ -38,6 +35,7 @@ export function MobileDropdownItem({
       <Button
         variant="ghost"
         className="riso-kicker w-full justify-between h-12"
+        aria-expanded={isExpanded}
         onClick={onToggle}
       >
         {label}
