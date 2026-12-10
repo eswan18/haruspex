@@ -79,7 +79,7 @@ describe("/competitions/[competitionId]/standings", () => {
       .toEqual(["Perfect", "Mel Member", "E2E baseline", "Pending"]);
     expect(rows.map((row) => row.querySelector(".pos")?.textContent)).toEqual(["—", "01", "—", "—"]);
     expect(rows[0].querySelector(".sc")).toHaveTextContent("0.000");
-    expect(rows[2]).toHaveTextContent("2 scored props");
+    expect(rows[2].querySelector(".flag")).toHaveTextContent(/^Benchmark$/);
     expect(rows[3].querySelector(".sc")).toHaveTextContent("—");
     expect(rows[3].querySelector(".dot")).toBeNull();
     expect(screen.getByRole("heading", { name: /Full standings · 1 ranked/ })).toBeVisible();

@@ -29,7 +29,7 @@ Filter forecast headers and option values before returning participant data or c
 
 ## Standings and scoring
 
-Include unranked benchmark rows in the full standings by default. Sort them among forecasters by mean Brier score and show the number of scored props so readers can interpret partial coverage. List benchmarks awaiting a score last with a dash. Readers can hide benchmarks independently of partial forecasters. The **Benchmarks** link opens the competition’s benchmark page with forecast ranges, setup descriptions, and a per-prop breakdown of released forecasts, notes, and scores.
+Include unranked benchmark rows in the full standings by default. Sort them among forecasters by mean Brier score and label them “Benchmark.” List benchmarks awaiting a score last with a dash. Readers can hide benchmarks independently of partial forecasters. The **Benchmarks** link opens the competition’s benchmark page with scored prop counts, forecast ranges, setup descriptions, and a per-prop breakdown of released forecasts, notes, and scores.
 
 Average the scored props equally, as for human entrants. Unresolved, voided, and missing forecasts contribute neither a score nor a denominator. Corrections take effect the next time standings are read. Human rankings, field size, and awards are computed exclusively from participant rows.
 

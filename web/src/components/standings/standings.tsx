@@ -427,9 +427,7 @@ function BenchmarkRow({ benchmark }: { benchmark: Benchmark }) {
       <span className="pos">—</span>
       <span className="name">
         {benchmark.name}
-        <span className="flag">
-          Benchmark · {benchmark.scored} scored {benchmark.scored === 1 ? "prop" : "props"}
-        </span>
+        <span className="flag">Benchmark</span>
       </span>
       <Axis>
         {benchmark.score !== null && (
