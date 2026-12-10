@@ -11,6 +11,7 @@ import { renderApp } from "@/test/render";
 
 import {
   allProps,
+  anyOfProp,
   doneBinary,
   oneOfProp,
   recorder,
@@ -45,7 +46,7 @@ describe("/competitions/[competitionId]/forecast", () => {
     expect(claim()).toHaveTextContent(todoBinary.prop_text);
     expect(screen.getByText("1 recorded · 3 to go")).toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "Props forecast" })).toHaveAttribute("aria-valuenow", "1");
-    expect(screen.getByRole("link", { name: "Save & exit ×" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Exit ×" })).toHaveAttribute("href", "/");
 
     // Nothing is set until the reader touches it.
     expect(record(/^Record & next/)).toBeDisabled();
@@ -92,8 +93,9 @@ describe("/competitions/[competitionId]/forecast", () => {
     });
     await screen.findByRole("heading", { level: 2, name: oneOfProp.prop_text });
 
-    // The first touch starts the others at 0.
+    // Each option needs an explicit value.
     fireEvent.change(screen.getByLabelText("Red, percent"), { target: { value: "50" } });
+    expect(screen.getByText("2 options left")).toBeInTheDocument();
     expect(screen.getByText("Total · 50 left to place")).toBeInTheDocument();
     expect(record(/^Record & finish/)).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Green, percent"), { target: { value: "30" } });
@@ -119,6 +121,67 @@ describe("/competitions/[competitionId]/forecast", () => {
     expect(screen.getByRole("button", { name: /Which colour wins the logo vote\s*50 \/ 30 \/ 20/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to the dashboard" })).toHaveAttribute("href", "/");
     expect(screen.queryByText("Forecast saved!")).not.toBeInTheDocument();
+  });
+
+  it("keeps a valid draft on a failed exit, then saves it once on retry", async () => {
+    let refuse = true;
+    const create = recorder("post", "/forecasts", () => refuse
+      ? apiError(400, "VALIDATION_ERROR", "Try again")
+      : Response.json({ id: 301 }));
+    const { router } = renderApp("/competitions/1/forecast", { handlers: [create.handler, ...world()] });
+    const user = userEvent.setup();
+    const field = await screen.findByRole("textbox", { name: "Type your forecast, percent" });
+    await user.type(field, "72");
+    await user.click(record(/Save & exit/));
+    expect(await screen.findByText("Try again")).toBeInTheDocument();
+    expect(field).toHaveValue("72");
+    refuse = false;
+    await user.click(record(/Save & exit/));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(create.calls.map((call) => call.body)).toEqual([
+      { prop_id: todoBinary.prop_id, forecast: 0.72 },
+      { prop_id: todoBinary.prop_id, forecast: 0.72 },
+    ]);
+  });
+
+  it("updates a previously recorded forecast and protects a skipped draft on exit", async () => {
+    const update = recorder("patch", `/forecasts/${doneBinary.user_forecast_id}`);
+    const { router } = renderApp("/competitions/1/forecast", { handlers: [update.handler, ...world()] });
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: todoBinary.prop_text });
+    await user.click(record("25%"));
+    await user.click(record("All 4 props"));
+    await user.click(within(screen.getByRole("group", { name: "Show" })).getByRole("button", { name: "Done" }));
+    await user.click(record(new RegExp(doneBinary.prop_text)));
+    await user.click(record("75%"));
+    await user.click(record(/Save & exit/));
+    expect(await screen.findByRole("alertdialog")).toBeVisible();
+    expect(update.calls).toMatchObject([{ body: { forecast: 0.75 } }]);
+    await user.click(record("Keep editing"));
+    await user.click(record(/Previous/));
+    expect(screen.getByRole("textbox", { name: "Type your forecast, percent" })).toHaveValue("25");
+    expect(router.state.location.pathname).toBe("/competitions/1/forecast");
+  });
+
+  it("submits untouched choices only when the reader explicitly fills the remaining zeros", async () => {
+    const save = recorder("put", `/props/${anyOfProp.prop_id}/choice-forecast`, { id: 301 });
+    const { router } = renderApp("/competitions/1/forecast", { handlers: [save.handler, ...world([anyOfProp])] });
+    const user = userEvent.setup();
+    fireEvent.change(await screen.findByLabelText("Red, percent"), { target: { value: "65" } });
+    expect(screen.getByLabelText("Green, percent")).toHaveAttribute("aria-valuetext", "Not set");
+    expect(screen.getByText("2 options left")).toBeInTheDocument();
+    expect(record(/Record & finish/)).toBeDisabled();
+    await user.click(record("Exit ×"));
+    await user.click(record("Keep editing"));
+    expect(save.calls).toHaveLength(0);
+    await user.click(record("Set remaining to 0%"));
+    await user.click(record(/Save & exit/));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(save.calls).toMatchObject([{ body: { probabilities: [
+      { option_id: 101, probability: 0.65 },
+      { option_id: 102, probability: 0 },
+      { option_id: 103, probability: 0 },
+    ] } }]);
   });
 
   it("lists every prop, filters the list by category, and jumps to the one tapped", async () => {

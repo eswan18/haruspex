@@ -1,18 +1,6 @@
+import { forecastDeadline } from "@/lib/prop-status";
 import type { PropWithUserForecast } from "@/api/types.gen";
 import type { PropKind, PropView } from "./types";
-
-/**
- * A prop's effective deadline. Private competitions carry no competition-level
- * dates and run off per-prop ones instead.
- */
-function closeDateOf(
-  prop: PropWithUserForecast,
-  isPrivate: boolean,
-): Date | null {
-  return isPrivate
-    ? prop.prop_forecasts_due_date
-    : prop.competition_forecasts_close_date;
-}
 
 /** Flatten the route's props into the one shape every layout takes. */
 export function buildPropViews({
@@ -41,7 +29,7 @@ export function buildPropViews({
     // choice prop has a null `resolution`, with the outcomes on its options.
     resolved: p.resolution_id !== null,
     voided: p.resolution_voided === true,
-    closedAt: closeDateOf(p, isPrivate),
+    closedAt: forecastDeadline(p, isPrivate),
   }));
 }
 
@@ -52,7 +40,7 @@ export function awaitingResult(
   now: Date,
 ): PropWithUserForecast[] {
   return props.filter((p) => {
-    const d = closeDateOf(p, isPrivate);
+    const d = forecastDeadline(p, isPrivate);
     return d !== null && new Date(d) <= now && p.resolution_id === null;
   });
 }

@@ -33,8 +33,8 @@ describe("CompetitionOverview", () => {
     expect(screen.queryByText("Next deadline")).toBeNull();
   });
 
-  it("shows the partial score without assigning a rank", () => {
-    render(<CompetitionOverview data={{ ...privateSeason, you: { rank: null, score: 0.12 } }} />);
+  it.each([0, 1])("shows the reader’s partial score with %i ranked forecasters", (rankedCount) => {
+    render(<CompetitionOverview data={{ ...privateSeason, rankedCount, you: { rank: null, score: 0.12 } }} />);
     expect(screen.getByText("Unranked")).toBeVisible();
     expect(screen.getByText("0.120")).toBeVisible();
     expect(screen.getByText(/haven’t forecast every prop/)).toBeVisible();

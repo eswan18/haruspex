@@ -3,7 +3,7 @@ import { seasonStateOf } from "@/components/competition-stamp/competition-stamp"
 import { getCompetitionStatusFromObject } from "@/lib/competition-status";
 import { rankForecasters, toForecasterScores } from "@/lib/leaderboard";
 import { isOwed } from "@/lib/owed-forecasts";
-import { isOpenInCompetition } from "@/lib/prop-status";
+import { forecastDeadline, isOpenInCompetition } from "@/lib/prop-status";
 import type { CompetitionViewData } from "./types";
 
 export function buildViewData({
@@ -25,9 +25,7 @@ export function buildViewData({
   const resolved = props.filter((p) => p.resolution_id !== null).length;
   let nextDeadline: Date | null = null;
   for (const prop of owed) {
-    const deadline = isPrivate
-      ? prop.prop_forecasts_due_date
-      : prop.competition_forecasts_close_date;
+    const deadline = forecastDeadline(prop, isPrivate);
     if (deadline !== null && (nextDeadline === null || deadline < nextDeadline)) {
       nextDeadline = deadline;
     }

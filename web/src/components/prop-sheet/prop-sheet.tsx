@@ -20,7 +20,7 @@ import {
   updateForecastInvalidates,
 } from "@/api/hooks/forecasts";
 import { isChoiceKind } from "@/lib/prop-kind";
-import { getPropStatusFromProp, type PropStatus } from "@/lib/prop-status";
+import { forecastDeadline, getPropStatusFromProp, type PropStatus } from "@/lib/prop-status";
 import type { PropWithUserForecast } from "@/api/types.gen";
 
 import { closedNote, summariseField, type FieldEntry } from "./build";
@@ -48,7 +48,7 @@ const ownCss = `
   color: var(--ink-muted);
 }
 .hxp .dateline .spacer { flex: 1 1 auto; }
-.hxp .dateline .left { color: var(--red-text); }
+.hxp .dateline .left { display: inline-block; white-space: nowrap; color: var(--red-text); }
 
 /* Actions are text on a rule, like every other control on the sheet. Nothing
    here is a filled button; the sheet has no fills. */
@@ -306,9 +306,7 @@ export function PropSheet({
 
   const dirty = isChoice ? choice.hasChanges : changed;
   const busy = isChoice ? choice.isSaving : saving;
-  const due = prop.prop_forecasts_due_date
-    ? new Date(prop.prop_forecasts_due_date)
-    : null;
+  const due = forecastDeadline(prop);
   const left = status === "open" ? timeLeft(due) : null;
 
   return (
@@ -352,7 +350,7 @@ export function PropSheet({
 
         <div className="dateline mono num">
           <span>
-            Forecasts due {due ? <LocalDate date={due} /> : "—"}
+            {due ? <>Forecasts due <LocalDate date={due} includeTime /></> : "No forecast deadline"}
             {left && (
               <span className="left" suppressHydrationWarning>
                 {" "}

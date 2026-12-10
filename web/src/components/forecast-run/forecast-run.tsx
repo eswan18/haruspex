@@ -8,11 +8,25 @@ import {
 } from "@/api/hooks/forecasts";
 import type { Competition, PropWithUserForecast } from "@/api/types.gen";
 import {
+  entriesEqual,
   entryTotalPercent,
+  isEntryComplete,
   valuesFromOptions,
   type ChoiceEntryValues,
 } from "@/components/forecast-card/choice-entry";
 import { useChoiceForecastEntry } from "@/components/forecast-card/use-choice-forecast-entry";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { LocalDate } from "@/components/local-date";
+import { useRouter } from "@/lib/navigation";
+import { forecastDeadline } from "@/lib/prop-status";
 import Link from "@/components/link";
 import {
   Select,
@@ -41,6 +55,7 @@ import { runCss } from "./sheet";
 
 const PRESETS = [1, 10, 25, 50, 75, 90, 99];
 const HOME = "/";
+const ENTRY_FORM = "forecast-run-entry";
 
 /**
  * What this visit has recorded for a prop. The save invalidates the props
@@ -75,7 +90,8 @@ interface CardNav {
   last: { n: string; text: string } | null;
   /** Take focus on arrival (true once the reader has moved through the run). */
   focusOnMount: boolean;
-  onRecorded: (recorded: Recorded) => void;
+  saving: boolean;
+  record: (save: () => Promise<Recorded | undefined>, exit: boolean) => Promise<void>;
 }
 
 function CardFrame({
@@ -83,16 +99,16 @@ function CardFrame({
   nav,
   entry,
   canRecord,
-  busy,
   onRecord,
 }: {
   prop: PropWithUserForecast;
   nav: CardNav;
   entry: ReactNode;
   canRecord: boolean;
-  busy: boolean;
-  onRecord: () => void;
+  onRecord: (exit: boolean) => void;
 }) {
+  const busy = nav.saving;
+  const due = forecastDeadline(prop);
   const heading = useRef<HTMLHeadingElement>(null);
   // A new card replaces the one the reader just recorded or left, and the
   // button they pressed goes with it. Focus the new claim instead, which also
@@ -120,7 +136,19 @@ function CardFrame({
         </div>
       )}
 
-      <div className="entry">{entry}</div>
+      {due && <p className="deadline">Forecasts due <LocalDate date={due} includeTime /></p>}
+
+      <form
+        id={ENTRY_FORM}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canRecord || busy) return;
+          const submitter = (event.nativeEvent as SubmitEvent).submitter;
+          onRecord(submitter?.getAttribute("value") === "exit");
+        }}
+      >
+        <fieldset className="entry" disabled={busy}>{entry}</fieldset>
+      </form>
 
       <div className="spacer" />
 
@@ -148,10 +176,10 @@ function CardFrame({
           Skip for now
         </button>
         <button
-          type="button"
+          type="submit"
+          form={ENTRY_FORM}
           className="plate"
           disabled={!canRecord || busy}
-          onClick={onRecord}
         >
           <span>{busy ? "Saving…" : nav.recordLabel}</span>
           <span aria-hidden="true">→</span>
@@ -186,7 +214,7 @@ function BinaryCard({
   prop: PropWithUserForecast;
   /** Whole percent, or null while unset. */
   pct: number | null;
-  onPct: (pct: number) => void;
+  onPct: (pct: number | null) => void;
   /** The reader's forecast on this prop, if any: Record then updates it. */
   forecastId: number | null;
   nav: CardNav;
@@ -201,12 +229,11 @@ function BinaryCard({
     invalidates: updateForecastInvalidates,
     showSuccessToast: false,
   });
-  const busy = create.isLoading || update.isLoading;
   // What is in the figure's field while it has focus; null when it does not.
   const [typed, setTyped] = useState<string | null>(null);
   const set = (v: number) => onPct(Math.max(0, Math.min(100, Math.round(v))));
 
-  const record = async () => {
+  const save = async (): Promise<Recorded | undefined> => {
     if (pct === null) return;
     const forecast = pct / 100;
     const label = `${pct}%`;
@@ -216,12 +243,12 @@ function BinaryCard({
         update: { forecast },
       });
       if (result.success) {
-        nav.onRecorded({ label, forecastId, binary: forecast });
+        return { label, forecastId, binary: forecast };
       }
     } else {
       const result = await create.execute({ prop_id: prop.prop_id, forecast });
       if (result.success) {
-        nav.onRecorded({ label, forecastId: result.data.id, binary: forecast });
+        return { label, forecastId: result.data.id, binary: forecast };
       }
     }
   };
@@ -256,12 +283,15 @@ function BinaryCard({
               const next =
                 digits === "" ? "" : String(Math.min(100, Number(digits)));
               setTyped(next);
-              if (next !== "") set(Number(next));
+              onPct(next === "" ? null : Number(next));
             }}
             onBlur={() => setTyped(null)}
             onKeyDown={(e) => {
               if (e.key === "Escape") e.currentTarget.blur();
-              if (e.key === "Enter" && pct !== null && !busy) void record();
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (pct !== null) void nav.record(save, false);
+              }
             }}
           />
           <span className="pc">%</span>
@@ -311,8 +341,7 @@ function BinaryCard({
       nav={nav}
       entry={entry}
       canRecord={pct !== null}
-      busy={busy}
-      onRecord={() => void record()}
+      onRecord={(exit) => void nav.record(save, exit)}
     />
   );
 }
@@ -340,29 +369,28 @@ function ChoiceCard({
   const [held] = useState(() => withChoiceValues(prop, seed));
   const choice = useChoiceForecastEntry(held, {
     showSuccessToast: false,
-    onSaved: () =>
-      nav.onRecorded({
-        label: choiceLabel(choice.values, choice.optionIds),
-        choice: choice.values,
-      }),
   });
   const sum = entryTotalPercent(choice.values);
+  const remaining = choice.optionIds.filter((id) => choice.values[id] == null);
 
   const set = (optionId: number, pct: number) => {
-    const next: ChoiceEntryValues = { ...choice.values };
-    // The first touch starts every unset option at 0, so a total can be
-    // reached without dragging each one.
-    for (const id of choice.optionIds) {
-      if (next[id] === null || next[id] === undefined) next[id] = 0;
-    }
-    next[optionId] = pct / 100;
-    for (const id of choice.optionIds) {
-      const value = next[id];
-      if (value !== null && value !== undefined && value !== choice.values[id]) {
-        choice.setValue(id, value);
-      }
+    choice.setValue(optionId, pct / 100);
+    onDraft({ ...choice.values, [optionId]: pct / 100 });
+  };
+
+  const fillZeros = () => {
+    const next = { ...choice.values };
+    for (const id of remaining) {
+      next[id] = 0;
+      choice.setValue(id, 0);
     }
     onDraft(next);
+  };
+
+  const save = async (): Promise<Recorded | undefined> => {
+    if (await choice.save()) {
+      return { label: choiceLabel(choice.values, choice.optionIds), choice: choice.values };
+    }
   };
 
   const entry = (
@@ -374,7 +402,7 @@ function ChoiceCard({
             <div className="head">
               <span className="name">{option.text}</span>
               <span className={v === null ? "v unset" : "v"}>
-                {v === null ? "–" : toPercent(v)}%
+                {v === null ? "Not set" : `${toPercent(v)}%`}
               </span>
             </div>
             <input
@@ -385,10 +413,27 @@ function ChoiceCard({
               value={v === null ? 0 : toPercent(v)}
               onChange={(e) => set(option.option_id, Number(e.target.value))}
               aria-label={`${option.text}, percent`}
+              className={v === null ? "unset" : undefined}
+              aria-valuetext={v === null ? "Not set" : `${toPercent(v)}%`}
+              onPointerUp={(event) => {
+                if (v === null) set(option.option_id, Number(event.currentTarget.value));
+              }}
+              onKeyDown={(event) => {
+                if (v === null && event.key === "Home") {
+                  event.preventDefault();
+                  set(option.option_id, 0);
+                }
+              }}
             />
           </div>
         );
       })}
+      {remaining.length > 0 && (
+        <div className="remaining">
+          <span role="status">{remaining.length} {remaining.length === 1 ? "option" : "options"} left</span>
+          <button type="button" onClick={fillZeros}>Set remaining to 0%</button>
+        </div>
+      )}
       {choice.kind === "one_of" && (
         <div className={sum === 100 ? "total mono" : "total mono off"}>
           <span>{totalText(sum)}</span>
@@ -404,8 +449,7 @@ function ChoiceCard({
       nav={nav}
       entry={entry}
       canRecord={choice.canSave}
-      busy={choice.isSaving}
-      onRecord={() => void choice.save()}
+      onRecord={(exit) => void nav.record(save, exit)}
     />
   );
 }
@@ -431,6 +475,10 @@ export function ForecastRun({
   competition: Competition;
   props: PropWithUserForecast[];
 }) {
+  const router = useRouter();
+  const [confirmExit, setConfirmExit] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const saveInFlight = useRef(false);
   const isPrivate = competition.is_private;
 
   const [initial] = useState(() => {
@@ -449,7 +497,7 @@ export function ForecastRun({
 
   const [recorded, setRecorded] = useState<Record<number, Recorded>>({});
   // Entries started and not recorded, kept while the reader moves about.
-  const [binaryDrafts, setBinaryDrafts] = useState<Record<number, number>>({});
+  const [binaryDrafts, setBinaryDrafts] = useState<Record<number, number | null>>({});
   const [choiceDrafts, setChoiceDrafts] = useState<
     Record<number, ChoiceEntryValues>
   >({});
@@ -477,22 +525,10 @@ export function ForecastRun({
     recorded[p.prop_id]?.label ?? serverLabel(p);
   const savedCount = list.filter(isSaved).length;
 
-  const head = (
-    <header className="runhead">
-      <span className="who">
-        <h1>{competition.name}</h1>
-        <span className="kick">Forecasting</span>
-      </span>
-      <Link className="exit mono" href={HOME}>
-        Save &amp; exit ×
-      </Link>
-    </header>
-  );
-
   if (n === 0) {
     return (
       <Sheet>
-        {head}
+        <RunHeader name={competition.name} />
         <main className="column">
           <p className="empty">
             Nothing open to forecast in this competition.
@@ -505,6 +541,35 @@ export function ForecastRun({
     );
   }
 
+  const cur = list[Math.min(i, n - 1)];
+  const curId = cur.prop_id;
+  const mine = recorded[curId];
+  const savedPct = mine?.binary ?? cur.user_forecast;
+  const initialPct = savedPct == null ? null : toPercent(savedPct);
+  const initialChoices = mine?.choice ?? valuesFromOptions(cur.options);
+  const choiceDraft = choiceDrafts[curId];
+  const draftIds = [...Object.keys(binaryDrafts), ...Object.keys(choiceDrafts)];
+  const optionIds = cur.options.map((option) => option.option_id);
+  const canSaveOnExit = !listOpen && !done && (
+    binaryDrafts[curId] != null ||
+    (choiceDraft && isChoiceKind(cur.prop_kind) &&
+      isEntryComplete(cur.prop_kind, optionIds, choiceDraft))
+  );
+
+  const head = (
+    <RunHeader name={competition.name}>
+      {canSaveOnExit ? (
+        <button className="exit mono" type="submit" form={ENTRY_FORM} value="exit" disabled={saving}>
+          Save &amp; exit ×
+        </button>
+      ) : draftIds.length > 0 || saving ? (
+        <button className="exit mono" type="button" disabled={saving} onClick={() => setConfirmExit(true)}>
+          Exit ×
+        </button>
+      ) : undefined}
+    </RunHeader>
+  );
+
   const go = (k: number) => {
     setI(k);
     setDone(false);
@@ -515,8 +580,6 @@ export function ForecastRun({
     setMoved(true);
   };
 
-  const cur = list[Math.min(i, n - 1)];
-  const curId = cur.prop_id;
   const upcoming = nextTodo(i, n, (k) => isSaved(list[k]));
   const curSaved = isSaved(cur);
 
@@ -540,13 +603,29 @@ export function ForecastRun({
           : "Record & next",
     last,
     focusOnMount: moved,
-    // Called only once the save has succeeded; on a failure the reader stays
-    // on the prop, with the toast saying why.
-    onRecorded: (rec) => {
+    saving,
+    record: async (save, exit) => {
+      if (saveInFlight.current) return;
+      saveInFlight.current = true;
+      setSaving(true);
+      let rec: Recorded | undefined;
+      try {
+        rec = await save();
+      } finally {
+        saveInFlight.current = false;
+        setSaving(false);
+      }
+      if (!rec) return;
       setRecorded((r) => ({ ...r, [curId]: rec }));
       setBinaryDrafts((d) => without(d, curId));
       setChoiceDrafts((d) => without(d, curId));
       setLast({ n: pad(i + 1), text: rec.label });
+      if (exit) {
+        const otherDrafts = draftIds.some((id) => Number(id) !== curId);
+        if (otherDrafts) setConfirmExit(true);
+        else router.push(HOME);
+        return;
+      }
       const j = nextTodo(i, n, (k) => k === i || isSaved(list[k]));
       if (j < 0) setDone(true);
       else setI(j);
@@ -554,28 +633,26 @@ export function ForecastRun({
     },
   };
 
-  const mine = recorded[curId];
   const card = isChoiceKind(cur.prop_kind) ? (
     <ChoiceCard
       key={curId}
       prop={cur}
-      seed={choiceDrafts[curId] ?? mine?.choice ?? valuesFromOptions(cur.options)}
-      onDraft={(values) => setChoiceDrafts((d) => ({ ...d, [curId]: values }))}
+      seed={choiceDraft ?? initialChoices}
+      onDraft={(values) => setChoiceDrafts((d) =>
+        entriesEqual(values, initialChoices, optionIds)
+          ? without(d, curId)
+          : { ...d, [curId]: values },
+      )}
       nav={nav}
     />
   ) : (
     <BinaryCard
       key={curId}
       prop={cur}
-      pct={
-        binaryDrafts[curId] ??
-        (mine?.binary !== undefined
-          ? toPercent(mine.binary)
-          : cur.user_forecast !== null
-            ? toPercent(cur.user_forecast)
-            : null)
-      }
-      onPct={(pct) => setBinaryDrafts((d) => ({ ...d, [curId]: pct }))}
+      pct={binaryDrafts[curId] === undefined ? initialPct : binaryDrafts[curId]}
+      onPct={(pct) => setBinaryDrafts((d) =>
+        pct === initialPct ? without(d, curId) : { ...d, [curId]: pct },
+      )}
       forecastId={cur.user_forecast_id ?? mine?.forecastId ?? null}
       nav={nav}
     />
@@ -724,6 +801,7 @@ export function ForecastRun({
           </span>
           <button
             type="button"
+            disabled={saving}
             className="textbtn"
             aria-pressed={listOpen}
             onClick={() => {
@@ -754,7 +832,29 @@ export function ForecastRun({
         </p>
       </div>
       {listOpen ? listView : done ? doneView : card}
+      <AlertDialog open={confirmExit} onOpenChange={setConfirmExit}>
+        <AlertDialogContent>
+          <AlertDialogTitle>Discard unfinished forecasts?</AlertDialogTitle>
+          <AlertDialogDescription>Your recorded forecasts are saved. Leaving will discard your remaining edits.</AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => router.push(HOME)}>Discard &amp; exit</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Sheet>
+  );
+}
+
+function RunHeader({ name, children }: { name: string; children?: ReactNode }) {
+  return (
+    <header className="runhead">
+      <span className="who">
+        <h1>{name}</h1>
+        <span className="kick">Forecasting</span>
+      </span>
+      {children ?? <Link className="exit mono" href={HOME}>Exit ×</Link>}
+    </header>
   );
 }
 
