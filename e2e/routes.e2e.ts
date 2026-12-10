@@ -226,6 +226,7 @@ const COVERED: Record<Route, string> = {
   "/admin": "admin.e2e.ts",
   "/admin/users": "admin.e2e.ts",
   "/competitions/:competitionId": "reader.e2e.ts",
+  "/competitions/:competitionId/benchmarks": "benchmarks.e2e.ts",
   "/competitions/:competitionId/benchmarks/new": "benchmarks.e2e.ts",
   "/competitions/:competitionId/benchmarks/:benchmarkId/edit": "benchmarks.e2e.ts",
   "/competitions/:competitionId/standings": "reader.e2e.ts",

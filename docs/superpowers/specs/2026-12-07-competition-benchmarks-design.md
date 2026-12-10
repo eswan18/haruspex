@@ -4,7 +4,7 @@ A competition admin can record a set of predictions under a name and compare its
 
 ## Admin workflow
 
-Open **Benchmarks** from the competition’s management controls. **Add benchmark** takes a name and a free-text setup description. Each benchmark belongs to this competition. Its description can capture the model version, prompt, information sources, or how a baseline was constructed.
+Open **Benchmarks** from the competition overview or the full standings. **Add benchmark** takes a name and a free-text setup description. Each benchmark belongs to this competition. Its description can capture the model version, prompt, information sources, or how a baseline was constructed.
 
 Selecting a benchmark opens a list of the competition’s props. Each row has the prop text, its usual probability inputs, and one optional plain-text notes field. For example, an admin could enter 65% and write “The response gave a range of 60–70%. I entered the midpoint.” A choice prop has one probability per option and one note for the whole forecast. The editor accepts corrections before or after closing, resolution, or competition end.
 
@@ -29,7 +29,7 @@ Filter forecast headers and option values before returning participant data or c
 
 ## Standings and scoring
 
-Place an unranked **Benchmarks** table beside the standings on the same page. Show the name, mean Brier score, and number of scored props so readers can interpret partial coverage. Display a dash until there is a score. Selecting a benchmark shows its setup and a per-prop breakdown of released forecasts, notes, and scores.
+Include unranked benchmark rows in the full standings by default. Sort them among forecasters by mean Brier score and label them “Benchmark.” List benchmarks awaiting a score last with a dash. Readers can hide benchmarks independently of partial forecasters. The **Benchmarks** link opens the competition’s benchmark page with scored prop counts, forecast ranges, setup descriptions, and a per-prop breakdown of released forecasts, notes, and scores.
 
 Average the scored props equally, as for human entrants. Unresolved, voided, and missing forecasts contribute neither a score nor a denominator. Corrections take effect the next time standings are read. Human rankings, field size, and awards are computed exclusively from participant rows.
 

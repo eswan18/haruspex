@@ -12,9 +12,9 @@ import { routes } from "./route-table";
 describe("the route table", () => {
   it("registers every page once", () => {
     expect(routes.map((route) => route.page).sort((a, b) => a - b)).toEqual(
-      Array.from({ length: 34 }, (_, index) => index + 1),
+      Array.from({ length: 35 }, (_, index) => index + 1),
     );
-    expect(new Set(routes.map((route) => route.path)).size).toBe(34);
+    expect(new Set(routes.map((route) => route.path)).size).toBe(35);
   });
 
   it("guards each page as the old app did", () => {
@@ -29,6 +29,7 @@ describe("the route table", () => {
       "/account": "signed-in",
       "/competitions": "signed-in",
       "/competitions/:competitionId": "signed-in",
+      "/competitions/:competitionId/benchmarks": "signed-in",
       "/competitions/:competitionId/benchmarks/new": "signed-in",
       "/competitions/:competitionId/benchmarks/:benchmarkId/edit": "signed-in",
       "/competitions/:competitionId/standings": "signed-in",
@@ -94,6 +95,7 @@ const PORTED: Record<string, { heading: string } | { text: string }> = {
   "/account": { heading: "Account" },
   "/competitions": { heading: "Competitions" },
   "/competitions/:competitionId": { heading: "2026 Public Season" },
+  "/competitions/:competitionId/benchmarks": { heading: "2026 Public Season" },
   "/competitions/:competitionId/benchmarks/new": { heading: "New benchmark" },
   "/competitions/:competitionId/benchmarks/:benchmarkId/edit": { heading: sampleBenchmark.name },
   "/competitions/:competitionId/standings": { heading: "2026 Public Season" },

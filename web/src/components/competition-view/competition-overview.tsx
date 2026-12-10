@@ -25,7 +25,7 @@ export function CompetitionOverview({
   ].filter(({ count }) => count > 0);
   details.push(
     { label: "Forecast stats", href: `${base}/forecast-stats` },
-    { label: "Benchmarks", href: `${base}/standings#benchmarks` },
+    { label: "Benchmarks", href: `${base}/benchmarks` },
   );
   if (data.isPrivate) {
     details.push({ label: "Members", href: `${base}/members`, count: memberCount });

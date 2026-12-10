@@ -8,8 +8,7 @@ import {
   toForecasterScores,
   type RankedForecaster,
 } from "@/lib/leaderboard";
-import type { Category } from "@/api/types.gen";
-import type { CompetitionScore, UserCategoryScore } from "@/api/types.gen";
+import type { Benchmark, Category, CompetitionScore, UserCategoryScore } from "@/api/types.gen";
 
 // Module-level constant, no interpolation: this is a stylesheet, not content.
 const css = `
@@ -165,17 +164,20 @@ body:has(.hxs) { background: var(--riso-paper); }
 .hxs .legend .key { display: inline-flex; align-items: center; gap: 0.5rem; }
 .hxs .legend i { display: inline-block; flex: none; }
 .hxs .legend i.k-cat { width: 9px; height: 9px; background: var(--ink-faint); }
-/* the one control that changes the board belongs beside the board, not under it */
-.hxs .legend .toggle {
+.hxs .filters {
   margin-left: auto;
-  font: inherit;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+.hxs .toggle {
   color: var(--ink-muted);
   text-decoration: none;
   border-bottom: 1px solid color-mix(in oklab, var(--ink) 40%, transparent);
   padding-bottom: 0.25rem;
   white-space: nowrap;
 }
-.hxs .legend .toggle:hover {
+.hxs .toggle:hover {
   color: var(--red-text);
   border-bottom-color: var(--red-text);
 }
@@ -226,7 +228,7 @@ body:has(.hxs) { background: var(--riso-paper); }
 }
 /* an open row and its detail are one object, so no rule runs between them */
 .hxs .row[aria-expanded="true"] { border-bottom: 0; }
-.hxs .row:hover .name { color: var(--red-text); }
+.hxs button.row:hover .name { color: var(--red-text); }
 .hxs .row .pos {
   font-family: var(--font-roboto-mono), ui-monospace, monospace;
   font-size: 0.8125rem;
@@ -291,6 +293,19 @@ body:has(.hxs) { background: var(--riso-paper); }
   background: var(--ink);
   transform: translate(-50%, -50%);
 }
+.hxs .row.benchmark { cursor: default; }
+.hxs .row.benchmark .name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.hxs .row.benchmark .flag { color: var(--ink-muted); margin-left: 0; }
+.hxs .plot .dot.benchmark {
+  background: var(--paper);
+  border: 1.5px solid var(--ink);
+}
 .hxs .plot .dot.partial { background: var(--ink-faint); }
 /* after .partial on purpose: if the viewer is themselves partial, the mark
    that says "this is you" wins. */
@@ -341,7 +356,7 @@ body:has(.hxs) { background: var(--riso-paper); }
   font-size: 0.875rem;
 }
 
-.hxs .foot { padding-top: 1.25rem; }
+.hxs .foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 1rem; padding-top: 1.25rem; }
 .hxs .foot .note { color: var(--ink-muted); font-size: 0.875rem; max-width: 36rem; }
 .hxs .empty { color: var(--ink-muted); padding: 2rem 0; }
 
@@ -355,6 +370,9 @@ body:has(.hxs) { background: var(--riso-paper); }
    costs the height a phone can least afford. Spacing separates them instead:
    a quarter-rem inside a forecaster, five times that between. */
 @media (max-width: 46rem) {
+  .hxs .legend { gap: 0.5rem 1rem; }
+  .hxs .filters { margin-left: 0; }
+  .hxs .row.benchmark .name { justify-content: center; }
   .hxs .cols { grid-template-columns: 2.25rem minmax(0, 1fr) 3.5rem; gap: 0.25rem 0.75rem; }
   .hxs .plot { grid-column: 1 / -1; grid-row: 2; }
   .hxs .head .lbl.r { grid-column: 3; grid-row: 1; }
@@ -393,6 +411,40 @@ const at = (score: number) =>
     Math.max(0, ((score - AXIS_FROM) / (AXIS_TO - AXIS_FROM)) * 100),
   );
 
+function Axis({ children }: { children?: React.ReactNode }) {
+  return (
+    <span className="plot">
+      <span className="axisline" />
+      {GRID_STOPS.map((v) => (
+        <span
+          key={v}
+          className={Math.abs(v - COIN_FLIP) < 1e-9 ? "grid coin" : "grid"}
+          style={{ left: `${at(v)}%` }}
+        />
+      ))}
+      {children}
+    </span>
+  );
+}
+
+function BenchmarkRow({ benchmark }: { benchmark: Benchmark }) {
+  return (
+    <div className="cols row benchmark">
+      <span className="pos">—</span>
+      <span className="name">
+        {benchmark.name}
+        <span className="flag">Benchmark</span>
+      </span>
+      <Axis>
+        {benchmark.score !== null && (
+          <span className="dot benchmark" style={{ left: `${at(benchmark.score)}%` }} />
+        )}
+      </Axis>
+      <span className="sc">{benchmark.score?.toFixed(3) ?? "—"}</span>
+    </div>
+  );
+}
+
 interface Row extends Omit<RankedForecaster, "rank"> {
   /** Null for a partial forecaster: an average over a different set of props
    *  can be placed on the axis but cannot be given a place in the order. */
@@ -401,7 +453,10 @@ interface Row extends Omit<RankedForecaster, "rank"> {
 }
 
 export interface StandingsProps {
-  children?: React.ReactNode;
+  benchmarks: Benchmark[];
+  hideBenchmarks: boolean;
+  benchmarkHref: string;
+  benchmarkError: boolean;
   scores: CompetitionScore;
   categories: Category[];
   competitionId: number;
@@ -409,8 +464,7 @@ export interface StandingsProps {
   currentUserId: number | null;
   /** When false (the default), forecasters with a partial set are hidden. */
   showIncomplete?: boolean;
-  /** Where the filter control goes. Omit to render the board without one. */
-  toggleHref?: string;
+  partialHref: string;
 }
 
 /**
@@ -428,14 +482,17 @@ export interface StandingsProps {
  * move anyone else's rank.
  */
 export function Standings({
-  children,
+  benchmarks,
+  hideBenchmarks,
+  benchmarkHref,
+  benchmarkError,
   scores,
   categories,
   competitionId,
   competitionName,
   currentUserId,
   showIncomplete = false,
-  toggleHref,
+  partialHref,
 }: StandingsProps) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
@@ -463,11 +520,12 @@ export function Standings({
       categoryScores: categoriesFor(u.userId),
     }));
 
-  // Partials sit where their score puts them: that placement is the reason to
-  // show them at all.
-  const rows: Row[] = showIncomplete
-    ? [...ranked, ...partials].sort((a, b) => a.score - b.score)
-    : ranked;
+  // Only people receive ranks. Insert reference rows by score, with unscored benchmarks last.
+  const rows = [
+    ...ranked,
+    ...(showIncomplete ? partials : []),
+    ...(hideBenchmarks ? [] : benchmarks),
+  ].sort((a, b) => (a.score ?? Infinity) - (b.score ?? Infinity));
 
   const meAnywhere =
     [...ranked, ...partials].find((u) => u.isCurrentUser) ?? null;
@@ -484,22 +542,8 @@ export function Standings({
       return next;
     });
 
-  const Axis = ({ children }: { children?: React.ReactNode }) => (
-    <span className="plot">
-      <span className="axisline" />
-      {GRID_STOPS.map((v) => (
-        <span
-          key={v}
-          className={Math.abs(v - COIN_FLIP) < 1e-9 ? "grid coin" : "grid"}
-          style={{ left: `${at(v)}%` }}
-        />
-      ))}
-      {children}
-    </span>
-  );
-
-  const toggle = toggleHref && partials.length > 0 && (
-    <Link className="toggle" href={toggleHref}>
+  const toggle = partials.length > 0 && (
+    <Link className="toggle" href={partialHref} scroll={false}>
       {showIncomplete
         ? "Hide partial"
         : `Show ${partials.length} partial forecaster${partials.length === 1 ? "" : "s"}`}
@@ -526,157 +570,165 @@ export function Standings({
           </Link>
         </h2>
 
-        {ranked.length === 0 && partials.length === 0 ? (
+        {meAnywhere && (
+          <>
+            <div className="lede">
+              {!iAmPartial && meAnywhere.rank !== null && (
+                <BigRank n={meAnywhere.rank} />
+              )}
+              <span className="of">
+                {iAmPartial ? "Unranked · " : `of ${ranked.length} · `}
+                <span className="val">{meAnywhere.score.toFixed(3)}</span>
+                {!iAmPartial &&
+                  leader &&
+                  meAnywhere.userId !== leader.userId && (
+                    <>
+                      {" · "}
+                      {(meAnywhere.score - leader.score).toFixed(3)} behind
+                      {" #1 "}
+                      {leader.userName}
+                    </>
+                  )}
+              </span>
+            </div>
+            {iAmPartial && (
+              <p className="note">
+                You&apos;ve scored {meAnywhere.score.toFixed(3)}, but
+                haven&apos;t forecasted every prop — an average over a
+                partial set isn&apos;t comparable, so you aren&apos;t ranked
+                yet.
+              </p>
+            )}
+          </>
+        )}
+
+        <div className="legend">
+          {expanded.size > 0 && (
+            <span className="key">
+              <i className="k-cat" /> Category
+            </span>
+          )}
+          <span>Brier · lower is better</span>
+          <div className="filters">
+            {toggle}
+            {(hideBenchmarks || benchmarks.length > 0) && (
+              <Link className="toggle" href={benchmarkHref} scroll={false}>
+                {hideBenchmarks ? "Show benchmarks" : "Hide benchmarks"}
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {benchmarkError && (
+          <p className="note" role="status">Couldn’t load benchmarks.</p>
+        )}
+
+        <div className="cols head">
+          <span className="lbl">#</span>
+          <span className="lbl who">Forecaster</span>
+          <div className="ticks">
+            <span>{AXIS_FROM.toFixed(1)}</span>
+            <span className="mid" style={{ left: `${at(COIN_FLIP)}%` }}>
+              0.25
+            </span>
+            <span className="hi" style={{ left: "100%" }}>
+              {AXIS_TO.toFixed(1)}
+            </span>
+          </div>
+          <span className="lbl r">Score</span>
+        </div>
+
+        {rows.length === 0 ? (
           <p className="empty">
-            Nothing is scored yet. The standings appear once the first prop
-            resolves.
+            {partials.length > 0
+              ? "Nobody has forecasted every prop yet, so nobody is ranked."
+              : "No forecaster scores yet. Scores appear once props resolve."}
           </p>
         ) : (
-          <>
-            {meAnywhere && (
-              <>
-                <div className="lede">
-                  {!iAmPartial && meAnywhere.rank !== null && (
-                    <BigRank n={meAnywhere.rank} />
+          rows.map((row) => "forecasts" in row ? (
+            <BenchmarkRow key={`benchmark-${row.id}`} benchmark={row} />
+          ) : (
+            <div key={row.userId}>
+              <button
+                type="button"
+                className={[
+                  "cols row",
+                  row.isCurrentUser ? "mine" : "",
+                  row.isIncomplete ? "partial" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                aria-expanded={expanded.has(row.userId)}
+                onClick={() => toggleRow(row.userId)}
+              >
+                <span className="pos">
+                  {row.rank === null
+                    ? "—"
+                    : String(row.rank).padStart(2, "0")}
+                </span>
+                <span className="name">
+                  {row.userName}
+                  {row.isIncomplete && (
+                    <span className="flag">partial</span>
                   )}
-                  <span className="of">
-                    {iAmPartial ? "Unranked · " : `of ${ranked.length} · `}
-                    <span className="val">{meAnywhere.score.toFixed(3)}</span>
-                    {!iAmPartial &&
-                      leader &&
-                      meAnywhere.userId !== leader.userId && (
-                        <>
-                          {" · "}
-                          {(meAnywhere.score - leader.score).toFixed(3)} behind
-                          {" #1 "}
-                          {leader.userName}
-                        </>
-                      )}
-                  </span>
-                </div>
-                {iAmPartial && (
-                  <p className="note">
-                    You&apos;ve scored {meAnywhere.score.toFixed(3)}, but
-                    haven&apos;t forecasted every prop — an average over a
-                    partial set isn&apos;t comparable, so you aren&apos;t ranked
-                    yet.
-                  </p>
-                )}
-              </>
-            )}
-
-            <div className="legend">
-              {expanded.size > 0 && (
-                <span className="key">
-                  <i className="k-cat" /> Category
                 </span>
-              )}
-              <span>Brier · lower is better</span>
-              {toggle}
-            </div>
-
-            <div className="cols head">
-              <span className="lbl">#</span>
-              <span className="lbl who">Forecaster</span>
-              <div className="ticks">
-                <span>{AXIS_FROM.toFixed(1)}</span>
-                <span className="mid" style={{ left: `${at(COIN_FLIP)}%` }}>
-                  0.25
-                </span>
-                <span className="hi" style={{ left: "100%" }}>
-                  {AXIS_TO.toFixed(1)}
-                </span>
-              </div>
-              <span className="lbl r">Score</span>
-            </div>
-
-            {rows.length === 0 ? (
-              <p className="empty">
-                Nobody has forecasted every prop yet, so nobody is ranked.
-              </p>
-            ) : (
-              rows.map((row) => (
-                <div key={row.userId}>
-                  <button
-                    type="button"
+                <Axis>
+                  <span
                     className={[
-                      "cols row",
-                      row.isCurrentUser ? "mine" : "",
+                      "dot",
                       row.isIncomplete ? "partial" : "",
+                      row.isCurrentUser ? "mine" : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
-                    aria-expanded={expanded.has(row.userId)}
-                    onClick={() => toggleRow(row.userId)}
-                  >
-                    <span className="pos">
-                      {row.rank === null
-                        ? "—"
-                        : String(row.rank).padStart(2, "0")}
-                    </span>
-                    <span className="name">
-                      {row.userName}
-                      {row.isIncomplete && (
-                        <span className="flag">partial</span>
-                      )}
-                    </span>
-                    <Axis>
-                      <span
-                        className={[
-                          "dot",
-                          row.isIncomplete ? "partial" : "",
-                          row.isCurrentUser ? "mine" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        style={{ left: `${at(row.score)}%` }}
-                      />
-                    </Axis>
-                    <span className="sc">{row.score.toFixed(3)}</span>
-                  </button>
+                    style={{ left: `${at(row.score)}%` }}
+                  />
+                </Axis>
+                <span className="sc">{row.score.toFixed(3)}</span>
+              </button>
 
-                  {expanded.has(row.userId) && (
-                    <div className="detail">
-                      {row.categoryScores.length === 0 ? (
-                        <p className="none">No category scores yet.</p>
-                      ) : (
-                        row.categoryScores.map((cs) => (
-                          <div className="cols cat" key={cs.category_id}>
-                            <span />
-                            <span className="name">
-                              {categoryName.get(cs.category_id) ??
-                                "Uncategorised"}
-                            </span>
-                            <Axis>
-                              <span
-                                className="tick"
-                                style={{ left: `${at(cs.score)}%` }}
-                              />
-                            </Axis>
-                            <span className="sc">{cs.score.toFixed(3)}</span>
-                          </div>
-                        ))
-                      )}
-                      <Link
-                        className="more"
-                        href={`/competitions/${competitionId}/scores/user/${row.userId}`}
-                      >
-                        Every forecast →
-                      </Link>
-                    </div>
+              {expanded.has(row.userId) && (
+                <div className="detail">
+                  {row.categoryScores.length === 0 ? (
+                    <p className="none">No category scores yet.</p>
+                  ) : (
+                    row.categoryScores.map((cs) => (
+                      <div className="cols cat" key={cs.category_id}>
+                        <span />
+                        <span className="name">
+                          {categoryName.get(cs.category_id) ??
+                            "Uncategorised"}
+                        </span>
+                        <Axis>
+                          <span
+                            className="tick"
+                            style={{ left: `${at(cs.score)}%` }}
+                          />
+                        </Axis>
+                        <span className="sc">{cs.score.toFixed(3)}</span>
+                      </div>
+                    ))
                   )}
+                  <Link
+                    className="more"
+                    href={`/competitions/${competitionId}/scores/user/${row.userId}`}
+                  >
+                    Every forecast →
+                  </Link>
                 </div>
-              ))
-            )}
-
-            <div className="foot">
-              <p className="note">
-                A Brier score runs from 0 (perfect) to 1 (as wrong as possible).
-              </p>
+              )}
             </div>
-          </>
+          ))
         )}
-        {children}
+
+        <div className="foot">
+          <p className="note">
+            A Brier score runs from 0 (perfect) to 1 (as wrong as possible).
+          </p>
+          <Link href={`${backHref}/benchmarks`} className="mono toggle" id="benchmarks">
+            Benchmarks
+          </Link>
+        </div>
       </div>
     </div>
   );

@@ -52,7 +52,7 @@ function EditorPage({
       title={benchmark?.name ?? "New benchmark"}
       kicker={competition.name}
       back={{
-        href: `/competitions/${competition.id}/standings#benchmarks`,
+        href: `/competitions/${competition.id}/benchmarks`,
         label: "Benchmarks",
       }}
     >

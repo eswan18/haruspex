@@ -28,6 +28,10 @@ export function BenchmarkSection({
           </Link>
         )}
       </h2>
+      <p className="lede">
+        Benchmarks are reference forecasts for this competition. Their mean Brier
+        scores show how each approach performed on the props it forecast.
+      </p>
       {list.error && <p role="alert">{list.error.message}</p>}
       {list.isPending && <p>Loading benchmarks…</p>}
       {list.data?.length === 0 && <p>No benchmarks entered.</p>}
