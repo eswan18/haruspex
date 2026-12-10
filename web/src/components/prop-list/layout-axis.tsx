@@ -1,7 +1,5 @@
-import { BucketPicker, type Bucket } from "./bucket-picker";
-import { Penalty, sheetCss } from "./sheet";
 import Link from "@/components/link";
-import { KIND_LABEL, linesOf, penaltyOf, pct, type PropView } from "./types";
+import { KIND_LABEL, linesOf, pct, type PropView } from "./types";
 
 /**
  * The axis grammar: the plot, its marks, and the columns around it. Exported
@@ -220,249 +218,75 @@ export const axisCss = `
 }
 `;
 
-/** A claim, linked to its prop when the page knows where that lives. */
-function ClaimLink({
-  href,
-  children,
-}: {
-  href: string | null;
-  children: React.ReactNode;
-}) {
-  if (href === null) return <>{children}</>;
-  return <Link href={href}>{children}</Link>;
-}
-
-/**
- * Layout 3 — "The common axis". Non-obvious.
- *
- * Every claim on the page is plotted against one shared 0–100% scale, so the
- * marks form a readable column: you can see where your convictions cluster
- * without reading a single prop. On resolved props a tail runs from your mark
- * to where the truth landed, so the page shows the shape of your errors.
- *
- * The tail is linear in the error while the cost is squared, so the tail alone
- * would understate a confident miss — every row therefore still prints its
- * penalty beside it.
- */
-export function LayoutAxis({
+/** Forecasts and field averages for questions that have closed and await an outcome. */
+export function AwaitingResultsAxis({
   props,
-  resolved,
-  competitionName,
-  backHref,
-  buckets,
   competitionId,
 }: {
   props: PropView[];
-  resolved: boolean;
-  /** The sheet is the whole page, so it prints its own masthead and its own
-   *  way back rather than relying on chrome around it. */
-  competitionName?: string;
-  backHref?: string;
-  /**
-   * Turns the section head into the chooser between the two settled lists.
-   * Omitted where there is no competition to cross within.
-   */
-  buckets?: { current: Bucket; counts: Record<Bucket, number> };
-  /** Where a claim goes when clicked. Omit and the claims are plain text. */
-  competitionId?: number;
+  competitionId: number;
 }) {
-  // A claim is the prop, so it opens the prop's own sheet — through this
-  // competition, which is the one the reader came in by.
-  const propHref = (propId: number) =>
-    competitionId === undefined
-      ? null
-      : `/competitions/${competitionId}/props/${propId}`;
   return (
-    <div className="hxp">
-      <style dangerouslySetInnerHTML={{ __html: sheetCss + axisCss }} />
-      <div className="col">
-        {competitionName && (
-          <header className="masthead">
-            <h1>
-              {backHref ? (
-                <Link href={backHref}>{competitionName}</Link>
-              ) : (
-                competitionName
-              )}
-            </h1>
-          </header>
-        )}
-
-        <h2 className="kicker">
-          <span>
-            {buckets && competitionId !== undefined ? (
-              <BucketPicker
-                competitionId={competitionId}
-                current={buckets.current}
-                counts={buckets.counts}
-              />
-            ) : resolved ? (
-              "Resolved"
-            ) : (
-              "Awaiting result"
-            )}{" "}
-            <span className="aside num">· {props.length} props</span>
-          </span>
-          {backHref && (
-            <Link className="aside" href={backHref}>
-              ← Overview
-            </Link>
-          )}
-        </h2>
-
-        <div className="legend">
-          <span className="key">
-            <i className="k-you" /> Your forecast
-          </span>
-          <span className="key">
-            <i className="k-them" /> Field average
-          </span>
-          {resolved && (
-            <span className="key">
-              <i className="k-truth" /> What happened
-            </span>
-          )}
+    <>
+      <style dangerouslySetInnerHTML={{ __html: axisCss }} />
+      <div className="legend">
+        <span className="key"><i className="k-you" /> Your forecast</span>
+        <span className="key"><i className="k-them" /> Field average</span>
+      </div>
+      <div className="cols open axis-head">
+        <span className="lbl">Claim</span>
+        <div className="ticks">
+          <span>0%</span>
+          <span className="mid" style={{ left: "50%" }}>50%</span>
+          <span className="hi" style={{ left: "100%" }}>100%</span>
         </div>
-
-        <div className={resolved ? "cols axis-head" : "cols open axis-head"}>
-          <span className="lbl">Claim</span>
-          <div className="ticks">
-            <span>0%</span>
-            <span className="mid" style={{ left: "50%" }}>
-              50%
-            </span>
-            <span className="hi" style={{ left: "100%" }}>
-              100%
-            </span>
-          </div>
-          {resolved && <span className="lbl r">Penalty</span>}
-        </div>
-
-        {props.map((prop) => {
-          const lines = linesOf(prop);
-          const isChoice = prop.kind !== "binary";
-          return (
-            <div key={prop.propId}>
-              {isChoice && (
-                <div className="grouprow">
+      </div>
+      {props.map((prop) => {
+        const href = `/competitions/${competitionId}/props/${prop.propId}`;
+        const isChoice = prop.kind !== "binary";
+        return (
+          <div key={prop.propId}>
+            {isChoice && (
+              <div className="grouprow">
+                <span className="claim"><Link href={href}>{prop.text}</Link></span>
+                <span className="mono muted">{KIND_LABEL[prop.kind]}</span>
+              </div>
+            )}
+            {linesOf(prop).map((line) => {
+              const you = line.yourForecast;
+              const them = line.communityAverage;
+              return (
+                <div className={isChoice ? "cols open plotrow opt" : "cols open plotrow"} key={line.key}>
                   <span className="claim">
-                    <ClaimLink href={propHref(prop.propId)}>
-                      {prop.text}
-                    </ClaimLink>
+                    {isChoice ? line.label : <Link href={href}>{line.label}</Link>}
+                    {you === null && <span className="nofc">no forecast</span>}
                   </span>
-                  <span className="mono muted">{KIND_LABEL[prop.kind]}</span>
-                </div>
-              )}
-              {lines.map((line) => {
-                const you = line.yourForecast;
-                const them = line.communityAverage;
-                const truth =
-                  line.outcome === null ? null : line.outcome ? 1 : 0;
-                const showTail = resolved && you !== null && truth !== null;
-                const lo = showTail ? Math.min(you!, truth!) : 0;
-                const hi = showTail ? Math.max(you!, truth!) : 0;
-                return (
-                  <div
-                    className={[
-                      "cols",
-                      resolved ? "" : "open",
-                      "plotrow",
-                      isChoice ? "opt" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                    key={line.key}
-                  >
-                    <span className="claim">
-                      {isChoice ? (
-                        line.label
-                      ) : (
-                        <ClaimLink href={propHref(prop.propId)}>
-                          {line.label}
-                        </ClaimLink>
-                      )}
-                      {you === null && (
-                        <span className="nofc">no forecast</span>
-                      )}
-                    </span>
-                    <div className="plot">
-                      <span className="axisline" />
-                      <span className="grid" style={{ left: "0%" }} />
-                      <span className="grid" style={{ left: "25%" }} />
-                      <span className="grid mid" style={{ left: "50%" }} />
-                      <span className="grid" style={{ left: "75%" }} />
-                      <span className="grid" style={{ left: "100%" }} />
-                      {showTail && (
+                  <div className="plot">
+                    <span className="axisline" />
+                    <span className="grid" style={{ left: "0%" }} />
+                    <span className="grid" style={{ left: "25%" }} />
+                    <span className="grid mid" style={{ left: "50%" }} />
+                    <span className="grid" style={{ left: "75%" }} />
+                    <span className="grid" style={{ left: "100%" }} />
+                    {them !== null && <span className="them" style={{ left: `${them * 100}%` }} />}
+                    {you !== null && (
+                      <>
+                        <span className="you" style={{ left: `${you * 100}%` }} />
                         <span
-                          className="tail"
-                          style={{
-                            left: `${lo * 100}%`,
-                            width: `${(hi - lo) * 100}%`,
-                          }}
-                        />
-                      )}
-                      {them !== null && (
-                        <span
-                          className="them"
-                          style={{ left: `${them * 100}%` }}
-                        />
-                      )}
-                      {truth !== null && (
-                        <span
-                          className="truth"
-                          style={{ left: `${truth * 100}%` }}
-                        />
-                      )}
-                      {you !== null && (
-                        <>
-                          <span
-                            className="you"
-                            style={{ left: `${you * 100}%` }}
-                          />
-                          <span
-                            className={
-                              you <= 0.06
-                                ? "val at-start"
-                                : you >= 0.94
-                                  ? "val at-end"
-                                  : "val"
-                            }
-                            style={{ left: `${you * 100}%` }}
-                          >
-                            {pct(you)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    {/* One prop, one penalty: a choice prop's cost is scored
-                        over all its options together, so it prints once on the
-                        summary row rather than per option. */}
-                    {resolved && (
-                      <span className="cell-r">
-                        {isChoice ? null : (
-                          <Penalty
-                            value={penaltyOf(prop)}
-                            voided={prop.voided}
-                          />
-                        )}
-                      </span>
+                          className={you <= 0.06 ? "val at-start" : you >= 0.94 ? "val at-end" : "val"}
+                          style={{ left: `${you * 100}%` }}
+                        >
+                          {pct(you)}
+                        </span>
+                      </>
                     )}
                   </div>
-                );
-              })}
-              {isChoice && resolved && (
-                <div className="cols plotrow opt">
-                  <span className="claim mono muted">Prop penalty</span>
-                  <span />
-                  <span className="cell-r">
-                    <Penalty value={penaltyOf(prop)} voided={prop.voided} />
-                  </span>
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </>
   );
 }

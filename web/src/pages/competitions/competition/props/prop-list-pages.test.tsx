@@ -23,7 +23,7 @@ describe("/competitions/[competitionId]/props/awaiting", () => {
   it("lists the props past their deadline with no result", async () => {
     renderApp("/competitions/1/props/awaiting", { handlers: world() });
     expect(await screen.findByRole("heading", { level: 1, name: "2026 Public Season" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /^Awaiting result/ })).toHaveTextContent("1 props");
+    expect(screen.getByRole("heading", { name: /^Awaiting result/ })).toHaveTextContent("1 prop");
     expect(screen.getByRole("link", { name: awaitingProp.prop_text })).toHaveAttribute(
       "href",
       "/competitions/1/props/16",
@@ -64,6 +64,8 @@ describe("/competitions/[competitionId]/props/resolved", () => {
   it("says so when nothing has resolved", async () => {
     renderApp("/competitions/1/props/resolved", { handlers: world([awaitingProp]) });
     await screen.findByRole("heading", { level: 1, name: "2026 Public Season" });
+    expect(screen.getByText("No resolved questions yet.")).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: "Show scoring details" })).toBeNull();
     expect(screen.getByRole("heading", { name: /^Resolved/ })).toHaveTextContent("0 props");
   });
 

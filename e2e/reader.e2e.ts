@@ -69,14 +69,22 @@ test.describe("reader", () => {
     await expect(page.getByText(seed.resolvedProp.text)).toHaveCount(0);
   });
 
-  test("resolved props lists the resolved prop and not the open one", async ({
+  test("resolved questions show the reader’s forecast and outcome before opening scoring details", async ({
     page,
   }) => {
     await page.goto(`${competitionUrl}/props/resolved`);
-    await expect(page.getByText(seed.resolvedProp.text)).toBeVisible();
-    // The list loads after the page: the open prop's absence only means something once
-    // the resolved prop, which is on the same page, has rendered.
-    await expect(page.getByText(seed.openProp.text)).toHaveCount(0);
+    const table = page.getByRole("table", { name: "Resolved questions" });
+    const row = table.getByRole("row").filter({ has: page.getByRole("link", { name: seed.resolvedProp.text }) });
+    await expect(table.getByRole("columnheader", { name: "Your forecast" })).toBeVisible();
+    await expect(row.getByRole("cell", { name: "80%", exact: true })).toBeVisible();
+    await expect(row.getByRole("cell", { name: "Yes", exact: true })).toBeVisible();
+    await expect(table.getByText(seed.openProp.text)).toHaveCount(0);
+    await expect(table.getByText("Brier penalty")).toHaveCount(0);
+
+    await page.getByRole("checkbox", { name: "Show scoring details" }).check();
+    await expect(table.getByText("0.040", { exact: true })).toBeVisible();
+    await row.getByRole("link").click();
+    await expect(page).toHaveURL(`${competitionUrl}/props/${seed.resolvedProp.id}`);
   });
 
   test("forecasting an open prop at 70% survives a reload", async ({
