@@ -421,50 +421,35 @@ export function Board({
   // Everyone the cut hides, including the viewer if they are one of them.
   const hidden = ranked.length - shown.length - (mineIsCut ? 1 : 0);
 
-  // The viewer is scored but not ranked — a partial forecast set. Without this
-  // they got a table they do not appear in and no explanation.
-  const viewerUnranked = standings.find(
-    (s) => s.userId === currentUserId && s.incomplete,
-  );
-
   if (ranked.length === 0) {
-    return <p className="empty">Nothing scored yet.</p>;
+    return <p className="note">No forecaster has a complete set of forecasts yet.</p>;
   }
 
   return (
-    <>
-      <table className="board">
-        <tbody>
+    <table className="board">
+      <tbody>
+        <tr>
+          <td className="legend" colSpan={3}>
+            Brier · lower is better
+          </td>
+        </tr>
+        {shown.map((s) => (
+          <Row key={s.userId} s={s} isMine={s.userId === currentUserId} />
+        ))}
+        {hidden > 0 && (
           <tr>
-            <td className="legend" colSpan={3}>
-              Brier · lower is better
+            <td className="rest" colSpan={3}>
+              {moreHref ? (
+                <Link href={moreHref}>⋯ {hidden} more</Link>
+              ) : (
+                <>⋯ {hidden} more</>
+              )}
             </td>
           </tr>
-          {shown.map((s) => (
-            <Row key={s.userId} s={s} isMine={s.userId === currentUserId} />
-          ))}
-          {hidden > 0 && (
-            <tr>
-              <td className="rest" colSpan={3}>
-                {moreHref ? (
-                  <Link href={moreHref}>⋯ {hidden} more</Link>
-                ) : (
-                  <>⋯ {hidden} more</>
-                )}
-              </td>
-            </tr>
-          )}
-          {mineIsCut && <Row s={mine} isMine />}
-        </tbody>
-      </table>
-      {viewerUnranked && (
-        <p className="note">
-          You&apos;ve scored {viewerUnranked.score.toFixed(3)}, but haven&apos;t
-          forecasted every prop — a partial set isn&apos;t comparable, so
-          you&apos;re not ranked yet.
-        </p>
-      )}
-    </>
+        )}
+        {mineIsCut && <Row s={mine} isMine />}
+      </tbody>
+    </table>
   );
 }
 

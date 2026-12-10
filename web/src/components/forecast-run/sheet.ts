@@ -100,12 +100,19 @@ body:has(.hxr) { background: var(--riso-paper); }
   color: var(--red-text);
 }
 .hxr .runhead .exit {
+  border: 0;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
   flex: none;
   display: inline-flex;
   align-items: center;
   min-height: 2.75rem;
   text-decoration: none;
 }
+
+.hxr .runhead .exit:hover { color: var(--red-text); }
+.hxr .runhead .exit:disabled { cursor: wait; }
 
 /* ---- where the reader is ---- */
 .hxr .column {
@@ -210,7 +217,8 @@ body:has(.hxr) { background: var(--riso-paper); }
   /* a pasted link is one unbreakable word, and would run off the sheet */
   overflow-wrap: anywhere;
 }
-.hxr .entry { margin-top: 2.5rem; }
+.hxr .deadline { margin-top: 0.625rem; font-size: 0.8125rem; color: var(--ink-muted); }
+.hxr .entry { margin-top: 2.5rem; min-width: 0; padding: 0; border: 0; }
 
 .hxr input[type="range"] {
   display: block;
@@ -317,8 +325,25 @@ body:has(.hxr) { background: var(--riso-paper); }
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.hxr .opt .v.unset { color: var(--ink-faint); }
+.hxr .opt .v.unset { color: var(--ink-muted); font-size: 0.875rem; font-weight: 400; }
+.hxr .opt input.unset { accent-color: var(--ink-muted); }
 .hxr .opt input[type="range"] { height: 2.5rem; margin: 0; }
+.hxr .remaining {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}
+.hxr .remaining button {
+  min-height: 2.75rem;
+  color: var(--ink);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
 .hxr .total {
   display: flex;
   align-items: baseline;

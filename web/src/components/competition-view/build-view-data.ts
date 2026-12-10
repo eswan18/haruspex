@@ -5,7 +5,7 @@ import {
 } from "@/lib/competition-status";
 import { toForecasterScores } from "@/lib/leaderboard";
 import { isOwed } from "@/lib/owed-forecasts";
-import { isOpenInCompetition } from "@/lib/prop-status";
+import { forecastDeadline, isOpenInCompetition } from "@/lib/prop-status";
 import type { CompetitionScore } from "@/api/types.gen";
 import type { Competition, PropWithUserForecast } from "@/api/types.gen";
 import type { CompetitionViewData, SeasonPhase, Standing } from "./types";
@@ -24,19 +24,6 @@ const PHASE_OF: Record<CompetitionStatus, SeasonPhase> = {
   // yet, so it leads with its (empty) prop list rather than a scoreboard.
   upcoming: "live",
 };
-
-/**
- * A prop's effective deadline. Private competitions carry no competition-level
- * dates and run off per-prop ones instead.
- */
-function closeDateOf(
-  prop: PropWithUserForecast,
-  isPrivate: boolean,
-): Date | null {
-  return isPrivate
-    ? prop.prop_forecasts_due_date
-    : prop.competition_forecasts_close_date;
-}
 
 /**
  * Flatten the route's server-action results into the one shape every layout
@@ -79,7 +66,7 @@ export function buildViewData({
     .map((p) => ({
       propId: p.prop_id,
       propText: p.prop_text,
-      deadline: closeDateOf(p, isPrivate),
+      deadline: forecastDeadline(p, isPrivate),
       hasUserForecast: false,
     }))
     .sort((a, b) => {

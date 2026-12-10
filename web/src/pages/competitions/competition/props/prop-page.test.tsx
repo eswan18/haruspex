@@ -17,6 +17,9 @@ import { apiError, failEndpoint, sessionHandlers } from "@/mocks/handlers";
 import { propsHandlers } from "@/mocks/props";
 import { renderApp } from "@/test/render";
 
+import { formatDateTime } from "@/lib/time-utils";
+import { getBrowserTimezone } from "@/hooks/getBrowserTimezone";
+
 import { recorder } from "../test-support";
 
 const sheet = () => ({
@@ -109,6 +112,7 @@ describe("/competitions/[competitionId]/props/[propId]", () => {
         "href",
         "/competitions/1",
       );
+      expect(screen.getByText(formatDateTime(binary.competition_forecasts_close_date!, getBrowserTimezone()))).toBeVisible();
       // Mine (70%) and Olu's (20%), average 45%.
       expect(screen.getByRole("button", { name: "70%" })).toBeInTheDocument();
       expect(screen.getByText(/2 forecasters/)).toBeInTheDocument();

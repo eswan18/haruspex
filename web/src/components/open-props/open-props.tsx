@@ -1,5 +1,6 @@
 "use client";
 
+import { LocalDate } from "@/components/local-date";
 import Link from "@/components/link";
 import { useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -43,7 +44,7 @@ import {
   type Choice,
   type Tabs,
 } from "./tabs";
-import { getPropStatusFromProp } from "@/lib/prop-status";
+import { forecastDeadline, getPropStatusFromProp } from "@/lib/prop-status";
 import type { PropWithUserForecast } from "@/api/types.gen";
 
 const ownCss = `
@@ -95,6 +96,7 @@ const ownCss = `
   text-transform: uppercase;
   color: var(--ink-faint);
 }
+.hxp .entryrow .forecast-due { margin: 0.375rem 0 0; color: var(--ink-muted); font-size: 0.8125rem; }
 .hxp .entryrow .tags .todo { color: var(--red-text); }
 
 .hxp .rule {
@@ -194,6 +196,7 @@ function EntryRow({
   // A row is only settable while its own deadline holds. The list is filtered
   // to open props on a competition page, but a personal list holds every prop
   // a reader has ever written, and a deadline can pass while the page is open.
+  const due = forecastDeadline(prop);
   const status = getPropStatusFromProp(prop);
   const open = status === "open";
 
@@ -252,6 +255,10 @@ function EntryRow({
           )}
         </span>
       </div>
+
+      {open && due && (
+        <p className="forecast-due">Forecasts due <LocalDate date={due} includeTime /></p>
+      )}
 
       {isChoice ? (
         <>

@@ -19,8 +19,6 @@ import {
 } from "./choice-entry";
 
 interface UseChoiceForecastEntryOptions {
-  /** Called after a successful save. The save already invalidates the queries that hold the prop. */
-  onSaved?: () => void;
   /** `false` drops the "Forecast saved!" toast; a failure is still toasted. Default `true`. */
   showSuccessToast?: boolean;
 }
@@ -33,7 +31,7 @@ interface ChoiceForecastEntry {
   hasChanges: boolean;
   canSave: boolean;
   isSaving: boolean;
-  save: () => Promise<void>;
+  save: () => Promise<boolean>;
   cancel: () => void;
 }
 
@@ -54,7 +52,7 @@ interface ChoiceForecastEntry {
  */
 export function useChoiceForecastEntry(
   prop: PropWithUserForecast,
-  { onSaved, showSuccessToast = true }: UseChoiceForecastEntryOptions = {},
+  { showSuccessToast = true }: UseChoiceForecastEntryOptions = {},
 ): ChoiceForecastEntry {
   // `one_of` is the safe fallback for a non-choice prop: an empty entry never
   // totals 100%, so `canSave` stays false.
@@ -82,7 +80,6 @@ export function useChoiceForecastEntry(
   const saveAction = useServerAction(saveChoiceForecast, {
     successMessage: "Forecast saved!",
     invalidates: saveChoiceForecastInvalidates,
-    onSuccess: onSaved,
     showSuccessToast,
   });
 
@@ -97,8 +94,8 @@ export function useChoiceForecastEntry(
   const save = useCallback(async () => {
     // Guard as well as disabling the button: `toProbabilities` throws on an
     // incomplete entry.
-    if (!canSave) return;
-    await execute({
+    if (!canSave) return false;
+    const result = await execute({
       prop_id: prop.prop_id,
       save: {
         probabilities: toProbabilities(values, optionIds).map((p) => ({
@@ -107,6 +104,7 @@ export function useChoiceForecastEntry(
         })),
       },
     });
+    return result.success;
   }, [canSave, execute, optionIds, prop.prop_id, values]);
 
   const cancel = useCallback(() => setValues(saved), [saved]);

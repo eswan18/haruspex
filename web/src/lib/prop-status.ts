@@ -81,34 +81,30 @@ export function getPropStatus(
   return "open";
 }
 
-/**
- * Helper to get prop status from a VProp-like object
- * Automatically determines the correct close date based on competition type
- */
+interface ForecastDates {
+  prop_forecasts_due_date?: Date | null;
+  competition_forecasts_close_date?: Date | null;
+  competition_is_private?: boolean | null;
+}
+
+/** The public season's effective close, or the private/personal prop's own deadline. */
+export function forecastDeadline(
+  prop: ForecastDates,
+  isPrivate = prop.competition_is_private,
+): Date | null {
+  if (isPrivate) return prop.prop_forecasts_due_date ?? null;
+  return prop.competition_forecasts_close_date ?? prop.prop_forecasts_due_date ?? null;
+}
+
 export function getPropStatusFromProp(
-  prop: {
-    prop_forecasts_due_date?: Date | null;
-    competition_forecasts_close_date?: Date | null;
-    competition_is_private?: boolean | null;
+  prop: ForecastDates & {
     resolution: boolean | null;
     resolution_id?: number | null;
     resolution_voided?: boolean | null;
   },
   options?: PropStatusOptions,
 ): PropStatus {
-  // For private competitions, use prop-level deadline.
-  // For public competitions, use competition-level deadline — falling back to
-  // the prop's own when there is no competition-level one, which is the case
-  // for a personal prop: it belongs to no competition, so every competition_*
-  // field is null and its own deadline is the only one there is. Without the
-  // fallback a personal prop reads "open" forever, however long past its date.
-  const closeDate = prop.competition_is_private
-    ? (prop.prop_forecasts_due_date ?? null)
-    : (prop.competition_forecasts_close_date ??
-      prop.prop_forecasts_due_date ??
-      null);
-
-  return getPropStatus(closeDate, prop.resolution, {
+  return getPropStatus(forecastDeadline(prop), prop.resolution, {
     ...options,
     isResolved: prop.resolution_id != null,
     isVoided: prop.resolution_voided === true,
@@ -131,9 +127,7 @@ export function isOpenInCompetition(
   now: Date,
 ): boolean {
   if (prop.resolution_id !== null) return false;
-  const due = isPrivate
-    ? prop.prop_forecasts_due_date
-    : prop.competition_forecasts_close_date;
+  const due = forecastDeadline(prop, isPrivate);
   return due === null || new Date(due) > now;
 }
 
