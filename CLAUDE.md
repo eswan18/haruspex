@@ -643,10 +643,9 @@ counts.
   reader who owes forecasts gets a dialog for one competition, the one whose
   forecasts close soonest (`pickNudge`). It opens once: putting it away, or
   following it, is remembered per competition in `localStorage`
-  (`nudge-cadence.ts`, the one place that decides this). From then on a band
-  across the top of the dashboard says the same thing, and cannot be
-  dismissed, until the reader owes nothing there or forecasting closes. Each
-  season's row also carries "N to forecast".
+  (`nudge-cadence.ts`). Each season that still needs forecasts has a
+  “Forecast N remaining” link in its row, with the season's closing date
+  when available.
 - **The run** (`/competitions/:id/forecast`, `components/forecast-run/`).
   One open prop at a time. The order is fixed when the page first has the
   props: a refetch after a save updates each prop but never reorders the run
@@ -724,8 +723,8 @@ vocabulary.
   `.riso-nav`, `.riso-dialog*`, `.riso-menu*`, `.riso-stamp` (a season's
   state), `.riso-cal` / `.riso-clock` (the date pickers), `.riso-banner`,
   `.riso-toast`, `.riso-pick`, `.riso-md-link`, `.riso-seg` (a segmented
-  filter bar), `.riso-nudge*` and `.riso-forecast-band` (the forecasts-open
-  dialog and band), and the whole `.hxf` form vocabulary (`.field`,
+  filter bar), `.riso-nudge*` (the forecasts-open dialog), and the whole
+  `.hxf` form vocabulary (`.field`,
   `.choose`, `.picker`, `.submit`, `.quit`).
 
 **Rules**

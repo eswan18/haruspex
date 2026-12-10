@@ -43,10 +43,7 @@ export function closesPhrase(closesAt: Date, now: Date): string {
 /**
  * The notice a signed-in reader gets on landing when a competition is taking
  * forecasts they have not made. One competition at a time: the caller picks
- * it (`pickNudge`). It is a dialog the first time; once put away it never
- * opens again for that competition (`nudge-cadence.ts`) and a band across the
- * top of the dashboard says the same thing instead, for as long as the reader
- * still owes forecasts there.
+ * it (`pickNudge`). After dismissal the season row carries the forecast link.
  *
  * A centred dialog at every width. Its styles are `.riso-nudge` in
  * globals.css, because Radix portals the dialog out of the dashboard's sheet.
@@ -59,37 +56,17 @@ export function ForecastNudge({ owed, now }: { owed: Owed | null; now: Date }) {
   if (owed === null) return null;
 
   const id = owed.competitionId;
-  const open = putAwayId !== id && !isNudgeDismissed(id);
+  if (putAwayId === id || isNudgeDismissed(id)) return null;
+
   const putAway = () => {
     dismissNudge(id);
     setPutAwayId(id);
   };
   const n = owed.toForecast;
 
-  if (!open) {
-    return (
-      <aside className="riso-forecast-band" aria-label="Forecasts open">
-        <div className="in">
-          <span className="tag">Forecasts open</span>
-          <span className="msg">
-            <b>{owed.name}</b>: <b>{n}</b>{" "}
-            {n === 1 ? "prop needs" : "props need"} your forecast
-            {owed.closesAt !== null && (
-              <span className="when">{closesPhrase(owed.closesAt, now)}</span>
-            )}
-          </span>
-          <Link className="go" href={forecastRunHref(id)}>
-            <span>Start forecasting</span>
-            <span aria-hidden="true">→</span>
-          </Link>
-        </div>
-      </aside>
-    );
-  }
-
   return (
     <Dialog
-      open={open}
+      open
       onOpenChange={(next) => {
         if (!next) putAway();
       }}

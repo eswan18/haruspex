@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { PropWithUserForecast } from "@/api/types.gen";
+import { shortDate } from "@/lib/owed-forecasts";
 import { competitions, users } from "@/mocks/fixtures";
 import { apiError, apiPath, sessionHandlers } from "@/mocks/handlers";
 import {
@@ -47,37 +48,27 @@ describe("the dashboard's forecasts-open notice", () => {
     ).toHaveAttribute("href", "/competitions/1/forecast");
   });
 
-  it("goes away on Not now for good, and leaves a band in its place", async () => {
+  it("leaves one forecast link and the deadline in the season row after dismissal", async () => {
     const user = userEvent.setup();
     const first = renderApp("/", { handlers: world() });
     const dialog = await screen.findByRole("dialog", { name: "Forecasts open" });
-    // While the dialog is up it is the notice; the band is not there as well.
-    expect(document.querySelector(".riso-forecast-band")).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Not now" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
 
-    // The band says the same thing and leads to the run.
-    const band = within(
-      screen.getByRole("complementary", { name: "Forecasts open" }),
-    );
-    expect(band.getByText("2026 Public Season")).toBeInTheDocument();
-    expect(band.getByText(/props need your forecast/)).toBeInTheDocument();
-    expect(band.getByRole("link", { name: "Start forecasting" })).toHaveAttribute(
+    const rowLink = { name: "Forecast 2 remaining" };
+    expect(await screen.findByRole("link", rowLink)).toHaveAttribute(
       "href",
       "/competitions/1/forecast",
     );
-    // So does the season's own line.
-    expect(screen.getByText("2 to forecast")).toBeInTheDocument();
+    expect(
+      screen.getByText(`Closes ${shortDate(competitions.open.forecasts_close_date!)}`),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Start forecasting" })).toBeNull();
 
-    // A later load does not raise the dialog again: the band is there instead.
     first.unmount();
     renderApp("/", { handlers: world() });
-    expect(
-      await screen.findByRole("complementary", { name: "Forecasts open" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("link", rowLink)).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Forecasts open" })).toBeNull();
   });
 
   it("speaks for the season that closes soonest", async () => {
@@ -108,6 +99,12 @@ describe("the dashboard's forecasts-open notice", () => {
     expect(
       within(dialog).getByText("prop still needs your forecast"),
     ).toBeInTheDocument();
+    await userEvent.setup().click(within(dialog).getByRole("button", { name: "Not now" }));
+    const actions = await screen.findAllByRole("link", { name: "Forecast 1 remaining" });
+    expect(actions.map((action) => action.getAttribute("href")).sort()).toEqual([
+      "/competitions/1/forecast",
+      "/competitions/8/forecast",
+    ]);
   });
 
   it("leaves out a season whose read failed, and keeps the rest", async () => {
@@ -137,8 +134,12 @@ describe("the dashboard's forecasts-open notice", () => {
       within(dialog).getByText("The Office Pool is taking forecasts."),
     ).toBeInTheDocument();
     expect(within(dialog).queryByText(/^Closes/)).not.toBeInTheDocument();
-    // Only the Office Pool has a line; the failed season just has none.
-    expect(screen.getAllByText(/ to forecast$/)).toHaveLength(1);
+    await userEvent.setup().click(within(dialog).getByRole("button", { name: "Not now" }));
+    expect(await screen.findByRole("link", { name: "Forecast 1 remaining" })).toHaveAttribute(
+      "href",
+      `/competitions/${competitions.private.id}/forecast`,
+    );
+    expect(screen.queryByText(/^Closes/)).not.toBeInTheDocument();
     expect(document.querySelector(".hxstop")).toBeNull();
   });
 
@@ -160,7 +161,7 @@ describe("the dashboard's forecasts-open notice", () => {
       expect(screen.getByRole("link", { name: /2026 Public Season/ })).toBeInTheDocument(),
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByText(/ to forecast$/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Forecast \d+ remaining/ })).not.toBeInTheDocument();
   });
 });
 

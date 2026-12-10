@@ -17,6 +17,29 @@ test.describe("reader", () => {
     ).toBeVisible();
   });
 
+  test("the rank and compact row open their competitions, and the forecast action opens the run", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Not now" }).click();
+
+    const ranked = page.locator(".season").filter({
+      has: page.getByRole("link", { name: seed.standingsCompetition.name, exact: true }),
+    });
+    // Click at the displayed number. Its hit target is the title link stretched over it.
+    await ranked.locator(".rank").click({ force: true });
+    await expect(page).toHaveURL(`/competitions/${seed.standingsCompetition.id}`);
+
+    await page.goBack();
+    const compact = page.locator(".compact").filter({
+      has: page.getByRole("link", { name: seed.privateCompetition.name, exact: true }),
+    });
+    await compact.getByText("not scored").click({ force: true });
+    await expect(page).toHaveURL(`/competitions/${seed.privateCompetition.id}`);
+
+    await page.goBack();
+    await compact.getByRole("link", { name: "Forecast 1 remaining" }).click();
+    await expect(page).toHaveURL(`/competitions/${seed.privateCompetition.id}/forecast`);
+  });
+
   test("the competition overview shows its name and links to its prop lists", async ({
     page,
   }) => {
