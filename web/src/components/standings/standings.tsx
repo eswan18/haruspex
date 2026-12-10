@@ -305,7 +305,6 @@ body:has(.hxs) { background: var(--riso-paper); }
 .hxs .plot .dot.benchmark {
   background: var(--paper);
   border: 1.5px solid var(--ink);
-  transform: translate(-50%, -50%) rotate(45deg);
 }
 .hxs .plot .dot.partial { background: var(--ink-faint); }
 /* after .partial on purpose: if the viewer is themselves partial, the mark
