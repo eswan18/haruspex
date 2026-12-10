@@ -87,6 +87,8 @@ const variantCss = `
 .hxc ol.docket .text { flex: 1; min-width: 0; font-size: 1rem; }
 .hxc ol.docket .text a { color: inherit; text-decoration: none; }
 .hxc ol.docket .text a:hover { color: var(--red-text); }
+.hxc .partial-score > p:first-child { font-size: 1.25rem; }
+.hxc .partial-score .num { font-family: var(--font-roboto-mono), monospace; }
 .hxc .stamp-board { padding-top: 1.75rem; }
 `;
 
@@ -129,7 +131,7 @@ export function CompetitionOverview({
 
   const ranked = rankStandings(standings);
   const me = ranked.find((s) => s.userId === currentUserId);
-  const scored = counts.resolved > 0 && ranked.length > 0;
+  const partial = standings.find((s) => s.userId === currentUserId && s.incomplete);
   const nextDue = owed.length > 0 ? daysUntil(owed[0].deadline, now) : null;
   const owedShown = owed.slice(0, OWED_SHOWN);
   const owedRest = owed.length - owedShown.length;
@@ -176,21 +178,27 @@ export function CompetitionOverview({
             </h2>
 
             <div className="figure">
-              {scored && me ? (
+              {me ? (
                 <>
                   <BigRank n={me.rank} />
                   <ScoreLine score={me.score} field={ranked.length} />
                 </>
+              ) : partial ? (
+                <div className="partial-score">
+                  <p>Your Brier score is <strong className="num">{partial.score.toFixed(3)}</strong></p>
+                  <p className="note">You’re unranked because you haven’t forecast every prop.</p>
+                </div>
               ) : (
                 <p className="empty">
-                  Nothing has been scored yet. Scores appear with the first
-                  result.
+                  {standings.length === 0
+                    ? "Nothing has been scored yet."
+                    : "You don’t have a score in this competition yet."}
                 </p>
               )}
             </div>
 
             <div className="stamp-board">
-              {scored && (
+              {standings.length > 0 && (
                 <Board
                   standings={standings}
                   currentUserId={currentUserId}

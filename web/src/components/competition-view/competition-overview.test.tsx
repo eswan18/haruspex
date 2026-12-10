@@ -72,3 +72,15 @@ describe("CompetitionOverview before anyone is scored", () => {
     expect(html).toContain("Nothing has been scored yet");
   });
 });
+
+describe("CompetitionOverview when only some forecasters are ranked", () => {
+  it.each([true, false])("shows the reader’s partial score when another reader is ranked: %s", (hasRanked) => {
+    const partial = { userId: CURRENT_USER_ID, userName: "Reader", score: 0.12, incomplete: true };
+    const standings = hasRanked ? [partial, { ...partial, userId: 10, incomplete: false }] : [partial];
+    const html = render({ ...shared, data: { ...privateSeason, standings } });
+    expect(html).toContain("Your Brier score is");
+    expect(html).toContain("0.120");
+    expect(html).toContain("You’re unranked");
+    expect(html).not.toContain("Nothing has been scored");
+  });
+});
