@@ -30,9 +30,8 @@ import { SHOW_PARAM, visibleSeasons, wantsAll } from "./visible-seasons";
  * forecasts each just leave that part empty.
  *
  * The one exception is what the reader still owes each live season (one props
- * read per season). The page does not wait for it: each season's "to forecast"
- * line appears when its read settles, and the landing notice once they all
- * have. A failed read just leaves its season out of both.
+ * read per season). Each season's forecast link appears when its read
+ * settles. The landing notice waits for all the reads and skips failed ones.
  */
 export function RisoDashboard({ user }: { user: VUser }) {
   const searchParams = useSearchParams();
@@ -104,9 +103,7 @@ export function RisoDashboard({ user }: { user: VUser }) {
   return (
     <>
       {/* Held until every season's read is in, so the notice cannot open on
-          one season and then switch to another that closes sooner. Before the
-          view because, once the dialog has been put away, it is a band across
-          the top of the dashboard. */}
+          one season and then switch to another that closes sooner. */}
       <ForecastNudge
         owed={owedSettled ? pickNudge([...owedById.values()]) : null}
         now={now}

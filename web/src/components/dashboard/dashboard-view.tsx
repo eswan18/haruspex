@@ -53,7 +53,7 @@ export interface Standing {
    * read settles (the dashboard does not wait for it), and for a season that
    * is not live.
    */
-  owed?: Pick<Owed, "toForecast" | "open" | "closesAt">;
+  owed?: Pick<Owed, "toForecast" | "closesAt">;
 }
 
 export interface ResolvedItem {
@@ -151,6 +151,18 @@ body:has(.hxd) { background: var(--riso-paper); }
 }
 
 /* ---- a competition still taking forecasts ---- */
+.hxd .season, .hxd .compact { position: relative; isolation: isolate; }
+/* Stretch the competition name's native link across the row, above the
+   rank's ink layers. The forecast link has its own destination and sits on top. */
+.hxd .name a { color: inherit; text-decoration: none; }
+.hxd .name a::after { content: ""; position: absolute; inset: 0; z-index: 2; }
+.hxd .name a:hover, .hxd .name a:focus-visible {
+  color: var(--red-text);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.hxd .name a:focus-visible { outline: none; }
+.hxd .name a:focus-visible::after { outline: 2px solid var(--ink); outline-offset: 3px; }
 .hxd .season { padding: 1.5rem 0 0; }
 .hxd .season + .season { border-top: 1px solid var(--rule); margin-top: 2rem; }
 .hxd .season .head {
@@ -166,8 +178,6 @@ body:has(.hxd) { background: var(--riso-paper); }
   letter-spacing: -0.025em;
   margin: 0;
 }
-.hxd .season .name a { color: inherit; text-decoration: none; }
-.hxd .season .name a:hover { color: var(--red-text); }
 
 /* the rank, printed the way the landing page prints its argument */
 .hxd .rank {
@@ -231,8 +241,6 @@ body:has(.hxd) { background: var(--riso-paper); }
 /* directly under a head the rule is already there, and the head owns the gap */
 .hxd h2.kicker + .compact { border-top: 0; padding-top: 1.5rem; }
 .hxd .compact .name { font-size: 1rem; font-weight: 600; }
-.hxd .compact .name a { color: inherit; text-decoration: none; }
-.hxd .compact .name a:hover { color: var(--red-text); }
 .hxd .compact .lead {
   flex: 1;
   height: 0;
@@ -330,46 +338,48 @@ body:has(.hxd) { background: var(--riso-paper); }
   .hxd .compact .owed { grid-column: 1 / -1; }
 }
 
-/* ---- what a season taking forecasts still wants from you ----
-   A quiet line, not a plate: the red is the count of what is still to do, and
-   the link is the way back in once the landing notice has been put away. */
+/* ---- forecast action and deadline ---- */
 .hxd .owed {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 0.375rem 1rem;
+  gap: 0.5rem 1rem;
   margin-top: 1.25rem;
   font-family: var(--font-roboto-mono), ui-monospace, monospace;
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
-.hxd .owed .todo { color: var(--red-text); font-weight: 700; }
-.hxd .owed .done { color: var(--ink-muted); }
+.hxd .owed .when { color: var(--ink-muted); }
 .hxd .owed .go {
-  margin-left: auto;
-  padding: 0.75rem 0;
-  color: var(--ink);
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.7rem 0.95rem;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 650;
+  line-height: 1.3;
+  text-decoration: none;
 }
-.hxd .owed .go:hover { color: var(--red-text); }
-.hxd .owed .go:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.hxd .owed .go:hover { background: var(--red-text); }
+.hxd .owed .go:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .hxd .compact .owed { flex-basis: 100%; margin-top: 0; }
 
 `;
 
-/** "12 to forecast · 0 of 12 done · closes 31 Dec · Start forecasting →" */
 function OwedLine({ standing }: { standing: Standing }) {
   const { owed } = standing;
   if (!owed || owed.toForecast === 0) return null;
   return (
     <div className="owed">
-      <span className="todo">{owed.toForecast} to forecast</span>
-      <span className="done">
-        {owed.open - owed.toForecast} of {owed.open} done
-        {owed.closesAt !== null && ` · closes ${shortDate(owed.closesAt)}`}
-      </span>
       <Link className="go" href={forecastRunHref(standing.id)}>
-        Start forecasting →
+        Forecast {owed.toForecast} remaining <span aria-hidden="true">→</span>
       </Link>
+      {owed.closesAt !== null && (
+        <span className="when">Closes {shortDate(owed.closesAt)}</span>
+      )}
     </div>
   );
 }
