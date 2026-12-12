@@ -342,6 +342,13 @@ func (s *Service) ListPropsWithUserForecasts(ctx context.Context, caller *Caller
 // DefaultRecentlyResolvedLimit is E26's limit when none is given.
 const DefaultRecentlyResolvedLimit = 3
 
+// MaxRecentlyResolvedLimit is the largest limit E26 accepts; the handler
+// refuses a larger one as invalid parameters (DECISIONS.md, 75). The site
+// asks for 4 (the dashboard) and the hook's default is 3, so 100 leaves room
+// for any reasonable caller while keeping one request from asking for a
+// user's whole history at once.
+const MaxRecentlyResolvedLimit = 100
+
 // ListRecentlyResolvedForecasts returns userID's forecasts on props settled
 // with an answer, most recently resolved first, at most limit, each with its
 // prop's options (E26, A/getRecentlyResolvedForecasts). Anyone may call it,
