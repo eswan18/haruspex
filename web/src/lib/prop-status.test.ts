@@ -2,9 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   getPropStatus,
   getPropStatusFromProp,
-  getPropStatusLabel,
   isOpenInCompetition,
-  PropStatus,
 } from "./prop-status";
 
 describe("getPropStatus", () => {
@@ -126,18 +124,6 @@ describe("getPropStatusFromProp", () => {
   });
 });
 
-describe("getPropStatusLabel", () => {
-  it.each<[PropStatus, string]>([
-    ["open", "Open"],
-    ["unresolved", "Unresolved"],
-    ["resolved-yes", "Yes"],
-    ["resolved-no", "No"],
-    ["resolved", "Resolved"],
-  ])("should return correct label for %s", (status, expected) => {
-    expect(getPropStatusLabel(status)).toBe(expected);
-  });
-});
-
 describe("choice props", () => {
   it("returns resolved when isResolved is set and there is no boolean resolution", () => {
     expect(getPropStatus(null, null, { isResolved: true })).toBe("resolved");
@@ -159,10 +145,6 @@ describe("choice props", () => {
     expect(
       getPropStatusFromProp({ resolution: null, resolution_id: null }),
     ).toBe("open");
-  });
-
-  it("labels resolved as Resolved", () => {
-    expect(getPropStatusLabel("resolved")).toBe("Resolved");
   });
 });
 
@@ -211,10 +193,6 @@ describe("voided props", () => {
         { currentDate: now },
       ),
     ).toBe("resolved");
-  });
-
-  it("labels it Voided", () => {
-    expect(getPropStatusLabel("voided")).toBe("Voided");
   });
 });
 

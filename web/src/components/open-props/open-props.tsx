@@ -1,5 +1,3 @@
-"use client";
-
 import { LocalDate } from "@/components/local-date";
 import Link from "@/components/link";
 import { useMemo, useState } from "react";

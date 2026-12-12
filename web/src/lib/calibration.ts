@@ -1,5 +1,3 @@
-import type { BinaryForecast } from "@/lib/binary-forecast";
-
 /**
  * Calibration math for the standalone calibration page.
  *
@@ -46,19 +44,6 @@ export interface CalibrationResult {
    * `null` when there are no forecasts.
    */
   brierScore: number | null;
-}
-
-/**
- * Keep only resolved forecasts and reduce them to the calibration shape.
- *
- * Choice props are binary-only here for now; see docs/superpowers/specs/2026-09-01-choice-props-design.md §4.4
- */
-export function toResolvedForecasts(
-  forecasts: BinaryForecast[],
-): ResolvedForecast[] {
-  return forecasts
-    .filter((f) => f.resolution !== null)
-    .map((f) => ({ forecast: f.forecast, resolvedYes: f.resolution === true }));
 }
 
 const clamp01 = (n: number) => Math.min(Math.max(n, 0), 1);

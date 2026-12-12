@@ -32,14 +32,6 @@ export function error(error: string, code?: string): ServerActionResult<never> {
   return { success: false, error, code };
 }
 
-export function validationError(
-  error: string,
-  validationErrors?: Record<string, string[]>,
-  code?: string,
-): ServerActionResultWithValidation<never> {
-  return { success: false, error, validationErrors, code };
-}
-
 /**
  * Common error codes for consistent error handling
  */

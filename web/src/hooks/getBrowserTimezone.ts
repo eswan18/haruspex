@@ -1,5 +1,3 @@
-"use client";
-
 const DEFAULT_TIMEZONE = "UTC";
 
 export function getBrowserTimezone(): string {
