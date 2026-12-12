@@ -162,6 +162,8 @@ func writeEnvelope(w http.ResponseWriter, status int, code ops.Code, message str
 // The web client defers rotation to a keepalive request that survives a
 // cancelled navigation. Older clients can still rotate inline. A fresh
 // access JWT never needs to consult Identity or the shared refresh cache.
+// Nor does a token cookie identity did not sign: only a request that
+// renewalPayer accepts may start a renewal, within the refresher's limits.
 func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Caller, sessionState) {
 	ctx := r.Context()
 	token := cookieValue(r, cookieToken)
@@ -171,11 +173,20 @@ func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Cal
 	}
 
 	backoff := hasCookie(r, cookieBackoff)
-	if !backoff && !isLogout(r) && refreshToken != "" && tokenNearExpiry(token, s.now(), refreshBuffer) {
+	renew := !backoff && !isLogout(r) && refreshToken != "" && tokenNearExpiry(token, s.now(), refreshBuffer)
+	var charge payer
+	if renew {
+		// A renewal costs database writes and a call to identity, so the
+		// request must first show the access token of the session it renews
+		// (renewalPayer, DECISIONS.md 81). One that cannot is not asked to
+		// renew and goes on as if it had no refresh token.
+		charge, renew = s.renewalPayer(ctx, token)
+	}
+	if renew {
 		if r.Header.Get("Haruspex-Session") == "defer-renewal" && !(r.Method == "POST" && r.URL.Path == "/api/v1/session/renew") {
 			return nil, sessionState{needsRenewal: true}
 		}
-		result, ok := s.refresher.refreshFor(ctx, refreshToken, token)
+		result, ok := s.refresher.refreshAs(ctx, refreshToken, token, charge)
 		switch {
 		case !ok:
 			return nil, sessionState{unavailable: true}
@@ -194,6 +205,13 @@ func (s *Service) cookieCaller(w http.ResponseWriter, r *http.Request) (*ops.Cal
 			s.clearCookie(w, cookieRefreshToken)
 			s.clearCookie(w, cookieBackoff)
 			return nil, sessionState{}
+		case result.outcome == refreshRefused:
+			// A limit was reached, which says nothing about this session:
+			// keep it and back off, as after a failure. The refresher logs
+			// refusals, a line a minute, so a flood of them is not a flood
+			// of log lines.
+			backoff = true
+			s.setCookie(w, cookieBackoff, "1", backoffMaxAge)
 		default:
 			slog.WarnContext(ctx, "Token refresh failed; keeping the session",
 				"operation", "auth.refresh", "error", result.err)
