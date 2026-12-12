@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/eswan18/haruspex/api/internal/db"
 	"github.com/eswan18/haruspex/api/internal/ops"
 )
 
@@ -83,9 +84,15 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	status := StatusFor(opErr.Code, !CallerFrom(r.Context()).Anonymous())
 	if status >= http.StatusInternalServerError {
-		slog.ErrorContext(r.Context(), "Request failed",
-			"error", err, "code", string(opErr.Code), "method", r.Method, "path", r.URL.Path,
-			"requestId", RequestID(r.Context()))
+		attrs := []any{"error", err, "code", string(opErr.Code), "method", r.Method, "path", r.URL.Path,
+			"requestId", RequestID(r.Context())}
+		message := "Request failed"
+		// A database call ended by a time limit says so (db.TimeoutOf).
+		if limit, ok := db.TimeoutOf(err); ok {
+			message = "Request failed: timed out (" + string(limit) + ")"
+			attrs = append(attrs, "timeout", string(limit))
+		}
+		slog.ErrorContext(r.Context(), message, attrs...)
 	}
 	writeEnvelope(w, status, opErr)
 }
