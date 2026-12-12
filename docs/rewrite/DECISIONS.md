@@ -524,3 +524,23 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     cluster), found by `golang.org/x/oauth2/google`. Transient failures are
     retried twice; a retry after a lost answer can publish an event twice,
     as the library could.
+
+## Added after the cutover (2026-12)
+
+76. **app_user holds only what the server's SQL needs, and only the
+    migrations grant it.** Before, a script run by hand gave it DML on every
+    table plus default privileges covering every future table, so it could
+    make a site admin (`users` has no row-level security), write
+    `kysely_migration`, and move a forecast to another prop. Migration
+    `1796860800000_least-privilege-app-user` revokes all of that and grants
+    table by table, UPDATE per column; later tables grant in their own
+    migrations; the test databases create the role before migrating and
+    grant nothing, so every suite runs with production's privileges. It
+    refuses to finish if a key refusal still does not hold (a grant to
+    PUBLIC or through another role), which stalls the deploy with the old
+    pods serving rather than reporting success. `INSERT (is_admin)` on
+    `users` is kept for now: the running image's sign-up names the column,
+    and prod's default for it is unverified (`database.md` calls the
+    baseline uncertain), so leaving it out of the INSERT could break
+    sign-up. *If wrong:* an operation fails with "permission denied" in
+    staging; the fix is a migration granting the missing privilege.

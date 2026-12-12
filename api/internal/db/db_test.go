@@ -66,15 +66,16 @@ func TestWithRLSCommitsOnSuccessAndRollsBackOnErrorAndPanic(t *testing.T) {
 	ctx := context.Background()
 	insert := func(tx pgx.Tx, name string) {
 		t.Helper()
-		// categories has no row-level security, so app_user may write it.
-		if _, err := tx.Exec(ctx, `INSERT INTO categories (name) VALUES ($1)`, name); err != nil {
+		// feature_flags has no row-level security, and app_user may insert
+		// into it, so the row's fate depends on the transaction alone.
+		if _, err := tx.Exec(ctx, `INSERT INTO feature_flags (name, enabled) VALUES ($1, true)`, name); err != nil {
 			t.Fatalf("insert: %v", err)
 		}
 	}
 	exists := func(name string) bool {
 		t.Helper()
 		var n int
-		if err := d.Owner.QueryRow(ctx, `SELECT count(*) FROM categories WHERE name = $1`, name).Scan(&n); err != nil {
+		if err := d.Owner.QueryRow(ctx, `SELECT count(*) FROM feature_flags WHERE name = $1`, name).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n == 1
@@ -132,7 +133,8 @@ func TestPostgresErrorsAreClassified(t *testing.T) {
 	}
 
 	t.Run("unique", func(t *testing.T) {
-		err := as(db.Nobody, `INSERT INTO categories (name) VALUES ('politics')`)
+		d.SetFeatureFlag(t, "taken", &user.ID, true)
+		err := as(db.Nobody, `INSERT INTO feature_flags (name, user_id, enabled) VALUES ('taken', $1, false)`, user.ID)
 		if !db.IsUniqueViolation(err) {
 			t.Fatalf("want unique violation, got %v", err)
 		}
@@ -149,9 +151,10 @@ func TestPostgresErrorsAreClassified(t *testing.T) {
 	})
 
 	t.Run("foreign key, still referenced", func(t *testing.T) {
-		d.CreateForecast(t, user.ID, prop.ID, 0.5)
-		// users has no row-level security, and forecasts do not cascade.
-		err := as(db.Nobody, `DELETE FROM users WHERE id = $1`, user.ID)
+		// Props do not cascade from their competition. (app_user may not
+		// delete users at all, which this test used before.)
+		admin := d.CreateAdminUser(t, testdb.UserOpts{})
+		err := as(db.User(admin.ID), `DELETE FROM competitions WHERE id = $1`, public.ID)
 		if !db.IsForeignKeyViolation(err) {
 			t.Fatalf("want foreign-key violation, got %v", err)
 		}
@@ -191,13 +194,13 @@ func TestPostgresErrorsAreClassified(t *testing.T) {
 	})
 
 	t.Run("trigger exception, with message", func(t *testing.T) {
-		err := as(db.User(user.ID), `UPDATE props SET kind = 'one_of' WHERE id = $1`, prop.ID)
-		_ = err // an ordinary user cannot update the prop at all: zero rows, no trigger
+		// app_user may not write props.kind at all, so the kind trigger is
+		// out of reach; the members trigger refuses a public competition.
 		admin := d.CreateAdminUser(t, testdb.UserOpts{})
-		err = as(db.User(admin.ID), `UPDATE props SET kind = 'one_of' WHERE id = $1`, prop.ID)
+		err := as(db.User(admin.ID), `INSERT INTO competition_members (competition_id, user_id, role) VALUES ($1, $2, 'forecaster')`, public.ID, other.ID)
 		message, ok := db.IsTriggerException(err)
-		if !ok || !strings.HasPrefix(message, "props.kind cannot be changed after creation") {
-			t.Fatalf("want the kind trigger's message, got %q / %v", message, err)
+		if !ok || message != "Cannot add members to public competitions" {
+			t.Fatalf("want the members trigger's message, got %q / %v", message, err)
 		}
 	})
 

@@ -1,7 +1,8 @@
 /**
  * A throwaway Postgres for tests: a Testcontainers container, every migration
  * in `db/migrations/` applied on top of the bootstrap baseline
- * (`./migrator.ts`), and the non-owner `app_user` role.
+ * (`./migrator.ts`), and the non-owner `app_user` role, created first and
+ * granted only what the migrations grant it.
  *
  * Used by the smoke suite's global setup and teardown (`e2e/global-setup.ts`,
  * `e2e/global-teardown.ts`) and by `db/scripts/dump-test-schema.ts`, which
@@ -63,6 +64,25 @@ export async function setup(): Promise<void> {
 
     globalDb = new Kysely<Database>({ dialect });
 
+    // A second, non-owner login role, which is what the application connects
+    // as. `test_user` owns every table and so bypasses RLS entirely (a table
+    // owner is exempt unless the table uses FORCE ROW LEVEL SECURITY).
+    // `app_user` owns nothing, so policies apply to it.
+    //
+    // It is created before migrating and granted nothing here: its
+    // privileges are exactly what the migrations grant it
+    // (db/migrations/1796860800000_least-privilege-app-user.ts and every
+    // table's own migration after it), as in staging and prod, where the role
+    // exists before any migration runs. A table whose migration forgets to
+    // grant is therefore invisible to the app in tests too. The RLS helper
+    // functions (current_user_id, is_competition_member, ...) are SECURITY
+    // DEFINER and owned by test_user, and EXECUTE is granted to PUBLIC by
+    // default, so app_user can call them.
+    console.log("Creating non-owner RLS test role...");
+    await sql`CREATE ROLE app_user LOGIN PASSWORD 'app_password'`.execute(
+      globalDb,
+    );
+
     console.log("Running database migrations...");
 
     const migrator = createMigrator(globalDb);
@@ -82,27 +102,6 @@ export async function setup(): Promise<void> {
         });
       }
     }
-
-    // A second, non-owner login role, which is what the application connects
-    // as. `test_user` owns every table and so bypasses RLS entirely (a table
-    // owner is exempt unless the table uses FORCE ROW LEVEL SECURITY).
-    // `app_user` owns nothing and only holds the GRANTs below, so policies
-    // actually apply to it. The GRANTs run after migrations so that
-    // "ALL TABLES"/"ALL SEQUENCES" covers the tables they created. The RLS
-    // helper functions (current_user_id, is_competition_member, ...) are
-    // SECURITY DEFINER and owned by test_user, and EXECUTE is granted to
-    // PUBLIC by default, so app_user can call them.
-    console.log("Creating non-owner RLS test role...");
-    await sql`CREATE ROLE app_user LOGIN PASSWORD 'app_password'`.execute(
-      globalDb,
-    );
-    await sql`GRANT USAGE ON SCHEMA public TO app_user`.execute(globalDb);
-    await sql`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user`.execute(
-      globalDb,
-    );
-    await sql`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user`.execute(
-      globalDb,
-    );
 
     process.env.TEST_DATABASE_URL = connectionString;
     process.env.TEST_RLS_DATABASE_URL = `postgresql://app_user:app_password@${globalContainer.getHost()}:${globalContainer.getPort()}/${globalContainer.getDatabase()}`;

@@ -6,8 +6,10 @@
 -- This is a pg_dump of the database the smoke suite runs against:
 -- db/testing/000000000000_create-initial-schema.ts (a bootstrap
 -- approximation of the pre-migration baseline) plus every file in
--- db/migrations/, plus the non-owner app_user role and its grants exactly as
--- db/testing/globalSetup.ts creates them.
+-- db/migrations/, with the non-owner app_user role created before migrating
+-- (db/testing/globalSetup.ts). Its GRANT lines below are therefore exactly
+-- what the migrations grant it, and nothing else; local-pg-container.yaml
+-- replays them onto a local copy of prod.
 --
 -- It mirrors the TEST baseline, which differs in small ways from production
 -- (docs/rewrite/inventory/database.md marks these "[baseline uncertain]"):
@@ -1084,6 +1086,7 @@ INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1795721754183_a
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796188995308_pin-security-definer-search-path', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796601600000_competition-benchmarks', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796774400000_browser-refresh-claims', '2000-01-01T00:00:00.000Z');
+INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796860800000_least-privilege-app-user', '2000-01-01T00:00:00.000Z');
 
 --
 -- Data for Name: kysely_migration_lock; Type: TABLE DATA; Schema: public; Owner: -
@@ -2119,235 +2122,469 @@ GRANT USAGE ON SCHEMA public TO app_user;
 -- Name: TABLE benchmark_forecasts; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.benchmark_forecasts TO app_user;
+GRANT SELECT,INSERT ON TABLE public.benchmark_forecasts TO app_user;
+
+--
+-- Name: COLUMN benchmark_forecasts.forecast; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(forecast) ON TABLE public.benchmark_forecasts TO app_user;
+
+--
+-- Name: COLUMN benchmark_forecasts.notes; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(notes) ON TABLE public.benchmark_forecasts TO app_user;
+
+--
+-- Name: COLUMN benchmark_forecasts.updated_by; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(updated_by) ON TABLE public.benchmark_forecasts TO app_user;
+
+--
+-- Name: COLUMN benchmark_forecasts.updated_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(updated_at) ON TABLE public.benchmark_forecasts TO app_user;
 
 --
 -- Name: TABLE benchmark_probabilities; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.benchmark_probabilities TO app_user;
+GRANT SELECT,INSERT ON TABLE public.benchmark_probabilities TO app_user;
+
+--
+-- Name: COLUMN benchmark_probabilities.probability; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(probability) ON TABLE public.benchmark_probabilities TO app_user;
 
 --
 -- Name: TABLE benchmarks; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.benchmarks TO app_user;
+GRANT SELECT,INSERT ON TABLE public.benchmarks TO app_user;
+
+--
+-- Name: COLUMN benchmarks.name; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(name) ON TABLE public.benchmarks TO app_user;
+
+--
+-- Name: COLUMN benchmarks.description; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(description) ON TABLE public.benchmarks TO app_user;
 
 --
 -- Name: SEQUENCE benchmarks_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.benchmarks_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.benchmarks_id_seq TO app_user;
 
 --
 -- Name: TABLE browser_refresh_claims; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.browser_refresh_claims TO app_user;
+GRANT SELECT,INSERT,DELETE ON TABLE public.browser_refresh_claims TO app_user;
+
+--
+-- Name: COLUMN browser_refresh_claims.owner; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(owner) ON TABLE public.browser_refresh_claims TO app_user;
+
+--
+-- Name: COLUMN browser_refresh_claims.expires_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(expires_at) ON TABLE public.browser_refresh_claims TO app_user;
+
+--
+-- Name: COLUMN browser_refresh_claims.result; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(result) ON TABLE public.browser_refresh_claims TO app_user;
 
 --
 -- Name: TABLE categories; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.categories TO app_user;
-
---
--- Name: SEQUENCE categories_id_seq; Type: ACL; Schema: public; Owner: -
---
-
-GRANT SELECT,USAGE ON SEQUENCE public.categories_id_seq TO app_user;
+GRANT SELECT ON TABLE public.categories TO app_user;
 
 --
 -- Name: TABLE competition_members; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.competition_members TO app_user;
+GRANT SELECT,INSERT,DELETE ON TABLE public.competition_members TO app_user;
+
+--
+-- Name: COLUMN competition_members.role; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(role) ON TABLE public.competition_members TO app_user;
+
+--
+-- Name: COLUMN competition_members.updated_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(updated_at) ON TABLE public.competition_members TO app_user;
 
 --
 -- Name: SEQUENCE competition_members_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.competition_members_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.competition_members_id_seq TO app_user;
 
 --
 -- Name: TABLE competitions; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.competitions TO app_user;
+GRANT SELECT,INSERT,DELETE ON TABLE public.competitions TO app_user;
+
+--
+-- Name: COLUMN competitions.name; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(name) ON TABLE public.competitions TO app_user;
+
+--
+-- Name: COLUMN competitions.forecasts_close_date; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(forecasts_close_date) ON TABLE public.competitions TO app_user;
+
+--
+-- Name: COLUMN competitions.end_date; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(end_date) ON TABLE public.competitions TO app_user;
+
+--
+-- Name: COLUMN competitions.forecasts_open_date; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(forecasts_open_date) ON TABLE public.competitions TO app_user;
 
 --
 -- Name: SEQUENCE competitions_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.competitions_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.competitions_id_seq TO app_user;
 
 --
 -- Name: TABLE feature_flags; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.feature_flags TO app_user;
+GRANT SELECT,INSERT ON TABLE public.feature_flags TO app_user;
+
+--
+-- Name: COLUMN feature_flags.enabled; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(enabled) ON TABLE public.feature_flags TO app_user;
 
 --
 -- Name: SEQUENCE feature_flags_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.feature_flags_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.feature_flags_id_seq TO app_user;
 
 --
 -- Name: TABLE forecast_options; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.forecast_options TO app_user;
+GRANT SELECT,INSERT,DELETE ON TABLE public.forecast_options TO app_user;
 
 --
 -- Name: TABLE forecasts; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.forecasts TO app_user;
+GRANT SELECT,INSERT ON TABLE public.forecasts TO app_user;
+
+--
+-- Name: COLUMN forecasts.forecast; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(forecast) ON TABLE public.forecasts TO app_user;
 
 --
 -- Name: SEQUENCE forecasts_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.forecasts_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.forecasts_id_seq TO app_user;
 
 --
 -- Name: TABLE kysely_migration; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.kysely_migration TO app_user;
-
---
--- Name: TABLE kysely_migration_lock; Type: ACL; Schema: public; Owner: -
---
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.kysely_migration_lock TO app_user;
+GRANT SELECT ON TABLE public.kysely_migration TO app_user;
 
 --
 -- Name: TABLE notification_preferences; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.notification_preferences TO app_user;
+GRANT SELECT,INSERT ON TABLE public.notification_preferences TO app_user;
+
+--
+-- Name: COLUMN notification_preferences.enabled; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(enabled) ON TABLE public.notification_preferences TO app_user;
+
+--
+-- Name: COLUMN notification_preferences.updated_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(updated_at) ON TABLE public.notification_preferences TO app_user;
 
 --
 -- Name: TABLE prop_options; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.prop_options TO app_user;
+GRANT SELECT,INSERT ON TABLE public.prop_options TO app_user;
+
+--
+-- Name: COLUMN prop_options.text; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(text) ON TABLE public.prop_options TO app_user;
 
 --
 -- Name: SEQUENCE prop_options_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.prop_options_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.prop_options_id_seq TO app_user;
 
 --
 -- Name: TABLE props; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.props TO app_user;
+GRANT SELECT,INSERT,DELETE ON TABLE public.props TO app_user;
+
+--
+-- Name: COLUMN props.text; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(text) ON TABLE public.props TO app_user;
+
+--
+-- Name: COLUMN props.category_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(category_id) ON TABLE public.props TO app_user;
+
+--
+-- Name: COLUMN props.notes; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(notes) ON TABLE public.props TO app_user;
+
+--
+-- Name: COLUMN props.competition_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(competition_id) ON TABLE public.props TO app_user;
+
+--
+-- Name: COLUMN props.forecasts_due_date; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(forecasts_due_date) ON TABLE public.props TO app_user;
+
+--
+-- Name: COLUMN props.resolution_due_date; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(resolution_due_date) ON TABLE public.props TO app_user;
 
 --
 -- Name: SEQUENCE props_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.props_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.props_id_seq TO app_user;
 
 --
 -- Name: TABLE resolution_options; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.resolution_options TO app_user;
+GRANT SELECT,INSERT,DELETE ON TABLE public.resolution_options TO app_user;
 
 --
 -- Name: TABLE resolutions; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.resolutions TO app_user;
+GRANT SELECT,INSERT,DELETE ON TABLE public.resolutions TO app_user;
+
+--
+-- Name: COLUMN resolutions.resolution; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(resolution) ON TABLE public.resolutions TO app_user;
+
+--
+-- Name: COLUMN resolutions.notes; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(notes) ON TABLE public.resolutions TO app_user;
+
+--
+-- Name: COLUMN resolutions.user_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(user_id) ON TABLE public.resolutions TO app_user;
+
+--
+-- Name: COLUMN resolutions.voided; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(voided) ON TABLE public.resolutions TO app_user;
 
 --
 -- Name: SEQUENCE resolutions_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.resolutions_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.resolutions_id_seq TO app_user;
 
 --
 -- Name: TABLE suggested_props; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.suggested_props TO app_user;
+GRANT SELECT,INSERT ON TABLE public.suggested_props TO app_user;
+
+--
+-- Name: COLUMN suggested_props.status; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(status) ON TABLE public.suggested_props TO app_user;
+
+--
+-- Name: COLUMN suggested_props.decided_by; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(decided_by) ON TABLE public.suggested_props TO app_user;
+
+--
+-- Name: COLUMN suggested_props.decided_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(decided_at) ON TABLE public.suggested_props TO app_user;
 
 --
 -- Name: SEQUENCE suggested_props_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.suggested_props_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.suggested_props_id_seq TO app_user;
 
 --
 -- Name: TABLE user_active_days; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.user_active_days TO app_user;
+GRANT SELECT,INSERT ON TABLE public.user_active_days TO app_user;
 
 --
 -- Name: TABLE users; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.users TO app_user;
+GRANT SELECT ON TABLE public.users TO app_user;
+
+--
+-- Name: COLUMN users.name; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT INSERT(name),UPDATE(name) ON TABLE public.users TO app_user;
+
+--
+-- Name: COLUMN users.email; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT INSERT(email),UPDATE(email) ON TABLE public.users TO app_user;
+
+--
+-- Name: COLUMN users.is_admin; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT INSERT(is_admin) ON TABLE public.users TO app_user;
+
+--
+-- Name: COLUMN users.deactivated_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(deactivated_at) ON TABLE public.users TO app_user;
+
+--
+-- Name: COLUMN users.idp_user_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT INSERT(idp_user_id) ON TABLE public.users TO app_user;
+
+--
+-- Name: COLUMN users.username; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT INSERT(username),UPDATE(username) ON TABLE public.users TO app_user;
+
+--
+-- Name: COLUMN users.picture_url; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT INSERT(picture_url),UPDATE(picture_url) ON TABLE public.users TO app_user;
 
 --
 -- Name: SEQUENCE users_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,USAGE ON SEQUENCE public.users_id_seq TO app_user;
+GRANT USAGE ON SEQUENCE public.users_id_seq TO app_user;
 
 --
 -- Name: TABLE v_benchmark_forecasts; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.v_benchmark_forecasts TO app_user;
+GRANT SELECT ON TABLE public.v_benchmark_forecasts TO app_user;
 
 --
 -- Name: TABLE v_competition_members; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.v_competition_members TO app_user;
+GRANT SELECT ON TABLE public.v_competition_members TO app_user;
 
 --
 -- Name: TABLE v_feature_flags; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.v_feature_flags TO app_user;
+GRANT SELECT ON TABLE public.v_feature_flags TO app_user;
 
 --
 -- Name: TABLE v_forecasts; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.v_forecasts TO app_user;
+GRANT SELECT ON TABLE public.v_forecasts TO app_user;
 
 --
 -- Name: TABLE v_prop_options; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.v_prop_options TO app_user;
+GRANT SELECT ON TABLE public.v_prop_options TO app_user;
 
 --
 -- Name: TABLE v_props; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.v_props TO app_user;
+GRANT SELECT ON TABLE public.v_props TO app_user;
 
 --
 -- Name: TABLE v_users; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.v_users TO app_user;
+GRANT SELECT ON TABLE public.v_users TO app_user;
 
 --
 -- Name: TABLE v_suggested_props; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.v_suggested_props TO app_user;
+GRANT SELECT ON TABLE public.v_suggested_props TO app_user;
 
 --
 -- PostgreSQL database dump complete
