@@ -92,12 +92,15 @@ func (b *Builder) MemberAdded(in MemberAddedInput) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
+	correlationID := b.NewCorrelation()
 	return Event{
 		EventType:     MemberAdded,
 		Source:        Source,
 		Timestamp:     b.now(),
-		CorrelationID: b.NewCorrelation(),
+		CorrelationID: correlationID,
+		EventID:       EventID(correlationID, in.Recipient.ID),
 		Notify:        []Target{target},
+		RecipientID:   in.Recipient.ID,
 		NotifyLink:    b.BaseURL + "/competitions/" + itoa(in.CompetitionID),
 		ManageLink:    b.ManageLink(MemberAdded),
 		Data:          memberAddedData{CompetitionName: in.CompetitionName, CompetitionID: in.CompetitionID},
@@ -122,7 +125,8 @@ type propAddedData struct {
 }
 
 // PropAdded builds one competition.prop_added event per recipient, in the
-// order given, all sharing correlationID (minted when empty). One event per
+// order given, all sharing correlationID (minted when empty), each with its
+// own event id. One event per
 // recipient because comms nacks a whole message when any one send fails, so a
 // shared event would re-mail everyone before the failure on each redelivery.
 func (b *Builder) PropAdded(recipients []Recipient, in PropAddedInput, correlationID string) ([]Event, error) {
@@ -145,7 +149,9 @@ func (b *Builder) PropAdded(recipients []Recipient, in PropAddedInput, correlati
 			Source:        Source,
 			Timestamp:     b.now(),
 			CorrelationID: correlationID,
+			EventID:       EventID(correlationID, r.ID),
 			Notify:        []Target{target},
+			RecipientID:   r.ID,
 			NotifyLink:    b.BaseURL + "/competitions/" + itoa(in.CompetitionID) + "/props/" + itoa(in.PropID),
 			ManageLink:    b.ManageLink(PropAdded),
 			Data: propAddedData{
@@ -167,7 +173,8 @@ type announcementData struct {
 }
 
 // AnnouncementEvents builds one admin.announcement event per recipient,
-// sharing correlationID (minted when empty; ops mints it itself to log it).
+// sharing correlationID (minted when empty; ops mints it itself to log it),
+// each with its own event id.
 // notify_link is the button's absolute URL and button_label is in data, both
 // omitted when the announcement has no button.
 func (b *Builder) AnnouncementEvents(recipients []Recipient, a AnnouncementContent, correlationID string) ([]Event, error) {
@@ -191,7 +198,9 @@ func (b *Builder) AnnouncementEvents(recipients []Recipient, a AnnouncementConte
 			Source:        Source,
 			Timestamp:     b.now(),
 			CorrelationID: correlationID,
+			EventID:       EventID(correlationID, r.ID),
 			Notify:        []Target{target},
+			RecipientID:   r.ID,
 			NotifyLink:    link,
 			ManageLink:    b.ManageLink(Announcement),
 			Data:          data,
@@ -203,10 +212,13 @@ func (b *Builder) AnnouncementEvents(recipients []Recipient, a AnnouncementConte
 // ManualEmailInput is the one-to-one email. Subject and Body are what the
 // admin typed, already trimmed and validated by the caller.
 type ManualEmailInput struct {
-	Email   string
-	Name    string
-	Subject string
-	Body    string
+	// RecipientID is the user being written to. It names the event (its
+	// event id) and its log lines; it is not otherwise sent.
+	RecipientID int64
+	Email       string
+	Name        string
+	Subject     string
+	Body        string
 }
 
 type manualEmailData struct {
@@ -219,12 +231,15 @@ type manualEmailData struct {
 // id is minted here and is in the returned event, for the caller's own log
 // line.
 func (b *Builder) ManualEmail(in ManualEmailInput) Event {
+	correlationID := b.NewCorrelation()
 	return Event{
 		EventType:     ManualEmail,
 		Source:        Source,
 		Timestamp:     b.now(),
-		CorrelationID: b.NewCorrelation(),
+		CorrelationID: correlationID,
+		EventID:       EventID(correlationID, in.RecipientID),
 		Notify:        []Target{{Email: in.Email, Name: in.Name}},
+		RecipientID:   in.RecipientID,
 		Data:          manualEmailData{Subject: in.Subject, Body: in.Body},
 	}
 }
