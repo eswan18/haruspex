@@ -27,7 +27,7 @@ ARG SENTRY_RELEASE=""
 # (esbuild, kysely, pg); everything else in it is for development and CI, so
 # --omit=dev leaves it out. Nothing from this stage but dist/migrate reaches
 # the final image.
-FROM node:24-alpine AS migrate
+FROM node:25-alpine AS migrate
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
@@ -41,7 +41,7 @@ RUN npm run build:migrate
 # The frontend.
 # Its dependencies are a stage of their own, so the source-map stage below
 # can start from the same installed packages before any frontend code has run.
-FROM node:24-alpine AS web-deps
+FROM node:25-alpine AS web-deps
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -183,7 +183,7 @@ RUN go build -ldflags "-s -w -X main.release=${SENTRY_RELEASE}" -o /out/haruspex
 # ---------------------------------------------------------------------------
 # The runtime image. Node is here for the migration runner and nothing else;
 # the server is a static binary.
-FROM node:24-alpine AS runner
+FROM node:25-alpine AS runner
 WORKDIR /app
 
 # The server verifies the database's certificate (docs/rewrite/DECISIONS.md,
