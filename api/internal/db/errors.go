@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"errors"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -107,4 +108,61 @@ func IsTriggerException(err error) (message string, ok bool) {
 		return "", false
 	}
 	return v.Message, true
+}
+
+// Timeout names a limit that ended a database call. TimeoutOf reports which.
+type Timeout string
+
+const (
+	// StatementTimeout is SQLSTATE 57014 raised by statement_timeout
+	// (Limits.Statement): the statement ran too long and Postgres cancelled
+	// it.
+	StatementTimeout Timeout = "statement_timeout"
+	// LockTimeout is SQLSTATE 55P03 (lock_not_available), raised by
+	// lock_timeout (Limits.LockWait). Nothing here locks with NOWAIT, the
+	// other source of 55P03.
+	LockTimeout Timeout = "lock_timeout"
+	// IdleInTransactionTimeout is SQLSTATE 25P03, raised by
+	// idle_in_transaction_session_timeout (Limits.IdleInTransaction).
+	// Postgres has ended the whole session.
+	IdleInTransactionTimeout Timeout = "idle_in_transaction_session_timeout"
+	// QueryCanceled is SQLSTATE 57014 for any other reason: an operator's
+	// pg_cancel_backend, or a cancel request from a client.
+	QueryCanceled Timeout = "query_canceled"
+	// ContextDeadline is the caller's context running out (the server's
+	// request deadline, or a background job's own): pgx gave up on the call.
+	ContextDeadline Timeout = "context_deadline"
+)
+
+// TimeoutOf reports whether err is a database call ended by a time limit
+// (or, QueryCanceled, cancelled by someone), and which. It sees through
+// wrapping, including WithRLS's own. A context that was cancelled rather
+// than timed out (a client that went away) is not a timeout.
+//
+// None of these is a Violation: an operation answers them with its generic
+// DATABASE_ERROR, and this is only so the log can say plainly why.
+func TimeoutOf(err error) (Timeout, bool) {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "57014":
+			// The only way to tell a statement_timeout from another cancel
+			// is the message; the server's own text, in English unless
+			// lc_messages says otherwise, so anything else counts as a
+			// plain cancel rather than a wrong guess.
+			if pgErr.Message == "canceling statement due to statement timeout" {
+				return StatementTimeout, true
+			}
+			return QueryCanceled, true
+		case "55P03":
+			return LockTimeout, true
+		case "25P03":
+			return IdleInTransactionTimeout, true
+		}
+		return "", false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return ContextDeadline, true
+	}
+	return "", false
 }

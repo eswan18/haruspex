@@ -134,6 +134,25 @@ func Recover(next http.Handler) http.Handler {
 	})
 }
 
+// WithDeadline gives each request's context a deadline of d from when the
+// handler starts, so everything the request does through its context ends
+// by then: pgx cancels a query whose context ends, which bounds the bare-pool
+// queries that have no transaction to carry a statement_timeout, and a
+// waiting pool acquire gives up too. It does not write a response or cut
+// the connection: the handler sees its calls fail and answers as it would
+// any other failure (a database error is the operation's usual 500). Work a
+// handler deliberately detaches from the request (context.WithoutCancel, or
+// context.Background as the session refresh does) is not affected.
+func WithDeadline(d time.Duration) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), d)
+			defer cancel()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
 // healthPath is logged at debug: the probes hit it every few seconds.
 const healthPath = "/api/health"
 

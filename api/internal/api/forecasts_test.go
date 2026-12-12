@@ -538,7 +538,8 @@ func TestE26RecentlyResolved(t *testing.T) {
 		if list := array(t, h.do(session(w.admin), "GET", path+"&limit=1", "")); len(list) != 1 || propIDs(list)[0] != choice.ID {
 			t.Errorf("limit=1: %v", propIDs(list))
 		}
-		// No upper bound; voided and unresolved props never appear.
+		// 100 is the maximum (TestE26LimitMaximum); voided and unresolved
+		// props never appear.
 		if list := array(t, h.do(session(w.admin), "GET", path+"&limit=100", "")); len(list) != 5 {
 			t.Errorf("limit=100: %v", propIDs(list))
 		}

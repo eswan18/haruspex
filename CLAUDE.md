@@ -255,31 +255,57 @@ as the owner.
   pages and creation). A personal prop's deadline lives on the prop, so prop
   status falls back to it when there is no competition.
 
-### Role settings that live in the database, not in the repository
+### Time limits and the JIT threshold
 
-The `app_user` role is created by hand on each database, not by a migration,
-and one setting on it matters:
+Every transaction `db.WithRLS` opens sets, in its first statement and
+transaction-local (Neon's pooler is PgBouncer in transaction mode and keeps
+no session state, so connection-level settings would not hold):
+
+| Setting | Value | Why |
+|---|---|---|
+| `statement_timeout` | 15 s | hundreds of times what any statement here takes |
+| `idle_in_transaction_session_timeout` | 10 s | nothing waits on anything but Postgres inside a transaction |
+| `lock_timeout` | 5 s | transactions are short; a longer wait is queued behind something abnormal |
+| `jit_above_cost` | 1,000,000 | see below |
+
+`db.DefaultLimits` and `jitAboveCost` in `api/internal/db/db.go` are the
+values and their reasoning; tests shorten them with `Pool.WithLimits`. Every
+request to `/api/v1` and `/mcp` also has a 30 s context deadline
+(`requestTimeout` in `api/cmd/haruspex/server.go`), which is what ends a
+query on the bare pool (no transaction, so no `statement_timeout`) and a
+wait for one of the pool's ten connections. A timeout is the operation's
+ordinary 500 `DATABASE_ERROR` with its usual message; the log line says
+"timed out" and names the limit (`db.TimeoutOf`). DECISIONS.md, 74.
+
+**The JIT threshold.** Postgres compiles a query with its JIT when the
+planner's cost estimate passes `jit_above_cost` (default 100,000). The
+estimate for a sorted read of `v_forecasts` grows with the number of
+forecasts, mostly from the choice-prop scoring subquery, which the planner
+prices for every row though it seldom runs. It was about 41,000 at 1,467
+forecasts, so the default would have been crossed near 3,500, after which a
+query that runs in milliseconds would spend a second or so being compiled.
+Raised tenfold, JIT is still there for a genuinely huge query.
+
+It used to live only on the role, set by hand (on prod on 2026-11-29;
+staging follows, being a copy):
 
 ```sql
 ALTER ROLE app_user SET jit_above_cost = 1000000;
 ```
 
-It was set on prod on 2026-11-29 (staging follows, being a copy). Postgres
-compiles a query with its JIT when the planner's cost estimate passes
-`jit_above_cost` (default 100,000). The estimate for a sorted read of
-`v_forecasts` grows with the number of forecasts, mostly from the choice-prop
-scoring subquery, which the planner prices for every row though it seldom
-runs. It was about 41,000 at 1,467 forecasts, so the default would have been
-crossed near 3,500, after which a query that runs in milliseconds would
-spend a second or so being compiled. Raised tenfold, JIT is still there for
-a genuinely huge query.
+That is now redundant for every transaction, and a rebuilt database or a
+new environment no longer needs it for the views to stay fast. Keep it
+anyway: it still covers the queries on the bare pool and anyone who
+connects as `app_user` by hand, and costs nothing. (A role-level
+`statement_timeout` would likewise be the only server-side bound on bare-pool
+queries, which the request deadline ends on the client side only; it has not
+been set.)
 
-If list pages become slow with nothing in a deploy to explain it, check this
-first: `EXPLAIN (ANALYZE)` the query and look for a `JIT:` section. A
-database rebuilt from scratch, or a new environment, needs the statement run
-again. The test databases turn JIT off outright (`api/internal/testdb`,
+If list pages become slow with nothing in a deploy to explain it,
+`EXPLAIN (ANALYZE)` the query and look for a `JIT:` section. The test
+databases turn JIT off outright (`api/internal/testdb`,
 `db/testing/globalSetup.ts`), because with no statistics every view query
-would be compiled.
+would be compiled; the transaction-local threshold does not turn it back on.
 
 ### Row-level security and `db.WithRLS`
 
@@ -288,7 +314,8 @@ with policies that read the transaction-local setting `app.current_user_id`;
 `users` is not one of them (nor `categories`, `feature_flags` or
 `kysely_migration`). `Pool.WithRLS(ctx,
 actor, fn)` opens a transaction whose first statement is `SELECT
-set_config('app.current_user_id', $1, true)` and runs `fn` inside it
+set_config('app.current_user_id', $1, true)` (plus the time limits and JIT
+threshold above, in the same statement) and runs `fn` inside it
 (`db.User(id)`, or `db.Nobody` for an anonymous caller). Traps, all silent:
 
 - It works only for a non-owner role. Nothing is `FORCE ROW LEVEL
