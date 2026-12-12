@@ -40,16 +40,30 @@ spec:
     repoURL: https://github.com/eswan18/haruspex
     targetRevision: main
     path: k8s/haruspex-prod
-    # Seeded with whatever forecasting-prod was serving when this was written.
-    # Prod carries no image-updater by design, so without an override here the
-    # new Deployment would resolve the base's :override-required tripwire and
-    # stall -- correct behaviour, but it would look like a broken rollout. This
-    # is the same field `bif promote` writes, so promotion keeps working
-    # normally afterwards and this value is only ever a starting point.
-    # Re-pin it to prod's current tag at cutover if prod has moved since.
-    kustomize:
-      images:
-        - us-central1-docker.pkg.dev/ethans-services/containers/haruspex=us-central1-docker.pkg.dev/ethans-services/containers/haruspex:6588852
+    # No `kustomize.images` here, on purpose: prod's image lives only in the
+    # live Application, where `bif promote` writes it (a merge patch of
+    # spec.source.kustomize.images). This file used to pin it to the tag prod
+    # ran at the Sept 2026 cutover, and because `kubectl apply` sets every
+    # field the file names, re-applying it would have rolled prod back to that
+    # build.
+    #
+    # Leaving the field out is safe to apply ONLY once the live object's
+    # last-applied annotation no longer mentions it. kubectl's client-side
+    # apply deletes any field the previous apply set and this one omits, so
+    # the first apply after that pin was removed would clear prod's override
+    # and leave the Deployment on the base's :override-required tripwire
+    # (a stalled rollout; the old pods keep serving). Before the first
+    # `kubectl apply` of this file, run once:
+    #
+    #   kubectl apply set-last-applied -f k8s/argocd/applications.yaml
+    #
+    # which rewrites only the annotation. After that, applying this file
+    # leaves prod's image alone, as it already does staging's (image-updater
+    # owns that override; the staging Application above never named it).
+    #
+    # On a cluster where haruspex-prod does not exist yet, there is no
+    # override to keep: the first sync stalls on the tripwire until
+    # `bif promote haruspex` sets one.
   destination:
     server: https://kubernetes.default.svc
     namespace: haruspex-prod

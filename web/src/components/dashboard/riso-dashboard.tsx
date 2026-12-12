@@ -1,10 +1,12 @@
+import { useState } from "react";
+
 import { useCompetitions } from "@/api/hooks/competitions";
 import {
   usePropsWithUserForecastsFor,
   useRecentlyResolvedForecasts,
 } from "@/api/hooks/forecasts";
 import { useCompetitionScoresFor } from "@/api/hooks/scores";
-import type { VUser } from "@/api/types.gen";
+import type { CompetitionScore, VUser } from "@/api/types.gen";
 import { isBinaryForecast } from "@/lib/binary-forecast";
 import { getCompetitionStatusFromObject } from "@/lib/competition-status";
 import { useSearchParams } from "@/lib/navigation";
@@ -32,6 +34,12 @@ import { SHOW_PARAM, visibleSeasons, wantsAll } from "./visible-seasons";
  * The one exception is what the reader still owes each live season (one props
  * read per season). Each season's forecast link appears when its read
  * settles. The landing notice waits for all the reads and skips failed ones.
+ *
+ * Scores are read only for the seasons the view lists: the Active view leaves
+ * finished seasons out, so their scores are asked for when the reader picks
+ * All, not on every landing. Until they are in, the Active view stays up (the
+ * filter included), so the page neither blanks nor shows All half-listed. On
+ * a first draw of `?show=all` the page waits for them like any other read.
  */
 export function RisoDashboard({ user }: { user: VUser }) {
   const searchParams = useSearchParams();
@@ -46,10 +54,25 @@ export function RisoDashboard({ user }: { user: VUser }) {
   const visible = (competitions.data ?? []).filter(
     (c) => getCompetitionStatusFromObject(c, now) !== "upcoming",
   );
-  const scores = useCompetitionScoresFor(
-    visible.map((c) => c.id),
+  const finished = visible.filter((c) => seasonPhase(c, now) === "final");
+  const inPlay = visible.filter((c) => seasonPhase(c, now) !== "final");
+
+  // The view on screen. It follows the URL, except that moving to All waits
+  // until the finished seasons' scores have settled.
+  const [listingAll, setListingAll] = useState(showAll);
+
+  const inPlayScores = useCompetitionScoresFor(
+    inPlay.map((c) => c.id),
     { enabled: competitions.isSuccess },
   );
+  const finishedScores = useCompetitionScoresFor(
+    finished.map((c) => c.id),
+    { enabled: competitions.isSuccess && showAll },
+  );
+  const finishedSettled = finishedScores.every((s) => !s.isPending);
+  if (listingAll !== showAll && (!showAll || finishedSettled)) {
+    setListingAll(showAll);
+  }
   const recently = useRecentlyResolvedForecasts(user.id, 4);
 
   // Only a season taking forecasts can be owed one.
@@ -68,13 +91,26 @@ export function RisoDashboard({ user }: { user: VUser }) {
 
   const settled =
     !competitions.isPending &&
-    scores.every((s) => !s.isPending) &&
+    inPlayScores.every((s) => !s.isPending) &&
+    (!listingAll || finishedSettled) &&
     !recently.isPending;
   if (!settled) return null;
 
+  const scoresById = new Map<number, CompetitionScore>();
+  inPlay.forEach((competition, index) => {
+    const result = inPlayScores[index]?.data;
+    if (result) scoresById.set(competition.id, result);
+  });
+  if (listingAll) {
+    finished.forEach((competition, index) => {
+      const result = finishedScores[index]?.data;
+      if (result) scoresById.set(competition.id, result);
+    });
+  }
+
   const standings: Standing[] = [];
-  visible.forEach((competition, index) => {
-    const result = scores[index]?.data;
+  visible.forEach((competition) => {
+    const result = scoresById.get(competition.id);
     if (!result) return;
     standings.push({
       ...buildStanding({
@@ -98,7 +134,7 @@ export function RisoDashboard({ user }: { user: VUser }) {
       resolution: f.resolution!,
     }));
 
-  const shown = visibleSeasons(standings, showAll);
+  const shown = visibleSeasons(standings, listingAll);
 
   return (
     <>
@@ -111,8 +147,10 @@ export function RisoDashboard({ user }: { user: VUser }) {
       <DashboardView
         standings={shown}
         resolved={resolved}
-        showAll={showAll}
-        hiddenCount={standings.length - shown.length}
+        showAll={listingAll}
+        // The Active view has not read the finished seasons' scores, so it
+        // counts the seasons themselves.
+        hiddenCount={listingAll ? 0 : finished.length}
       />
     </>
   );

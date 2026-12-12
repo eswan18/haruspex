@@ -1,4 +1,5 @@
 import { usePropsWithUserForecasts } from "@/api/hooks/forecasts";
+import { useMe } from "@/api/hooks/session";
 import { ApiErrorPage } from "@/components/pages/api-error-page";
 import {
   awaitingResult,
@@ -12,13 +13,20 @@ import { ResolvedResultsTable } from "@/components/prop-list/resolved-results-ta
 import { sheetCss } from "@/components/prop-list/sheet";
 import { loading } from "@/routes/loading";
 
-import { CompetitionGate, type GrantedAccess } from "../../competition-gate";
+import {
+  CompetitionGate,
+  useCompetitionIdParam,
+  type GrantedAccess,
+} from "../../competition-gate";
 
 /** The two settled-question lists share their access checks, counts, and navigation. */
 export function PropListPage({ bucket }: { bucket: Bucket }) {
+  const { user } = useMe();
+  // Started beside the gate's reads (see `useCompetitionIdParam`).
+  const props = usePropsWithUserForecasts(user?.id, useCompetitionIdParam());
   return (
     <CompetitionGate>
-      {(access) => <PropListBody access={access} bucket={bucket} />}
+      {(access) => <PropListBody access={access} bucket={bucket} props={props} />}
     </CompetitionGate>
   );
 }
@@ -26,12 +34,13 @@ export function PropListPage({ bucket }: { bucket: Bucket }) {
 function PropListBody({
   access,
   bucket,
+  props,
 }: {
   access: GrantedAccess;
   bucket: Bucket;
+  props: ReturnType<typeof usePropsWithUserForecasts>;
 }) {
-  const { competition, user } = access;
-  const props = usePropsWithUserForecasts(user.id, competition.id);
+  const { competition } = access;
 
   if (props.error) return <ApiErrorPage error={props.error} notFoundAsError />;
   if (props.isPending) return loading.competition;

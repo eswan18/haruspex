@@ -108,12 +108,34 @@ RUN find /upload/dist -name '*.map' -delete \
     && test -f /upload/dist/index.html
 
 # ---------------------------------------------------------------------------
-# The server. The Go version is the one api/go.mod pins.
+# The server. The Go version is the one api/go.mod pins: the same minor
+# release, and at least the patch release its `go` line names, which is
+# exactly the Go that CI runs (setup-go reads that line).
+#
+# The tag floats to the newest patch of the minor, so the image is never
+# behind CI, and two things stop it drifting further:
+#   - The official golang images set GOTOOLCHAIN=local, under which a `go`
+#     line newer than the image's Go fails the build rather than downloading
+#     a toolchain. (A `toolchain` line would be ignored here, which is why
+#     go.mod pins with its `go` line.)
+#   - The check below fails the build when the image is a different minor
+#     release from go.mod, as when only one of the two was changed. Move to
+#     a new Go minor by changing both in one pull request: this tag and
+#     api/go.mod's `go` line. A Dependabot pull request for this image
+#     changes only the tag, so take it by adding the go.mod change to it.
 FROM golang:1.26-alpine AS server
 WORKDIR /src/api
 ENV CGO_ENABLED=0 GOOS=linux GOFLAGS=-trimpath
 
 COPY api/go.mod api/go.sum ./
+
+RUN image="$(go env GOVERSION | cut -d. -f1-2)" \
+    && pinned="go$(sed -n 's/^go \([0-9]*\.[0-9]*\).*/\1/p' go.mod)" \
+    && if [ "$image" != "$pinned" ]; then \
+         echo "This image's Go is $(go env GOVERSION), but api/go.mod's go line is $pinned." >&2; \
+         echo "Change the golang tag in the Dockerfile and api/go.mod's go line together." >&2; \
+         exit 1; \
+       fi
 
 # Fetch and compile the heavy dependencies before the source arrives. The
 # build layer below is invalidated by every commit; this one changes only
@@ -129,7 +151,6 @@ COPY api/go.mod api/go.sum ./
 # reads them again. A dependency the server gains that is not reachable from
 # this list is fetched by the final build instead: slower, never wrong.
 RUN go build \
-      github.com/coreos/go-oidc/v3/oidc \
       github.com/getsentry/sentry-go \
       github.com/go-jose/go-jose/v4 \
       github.com/jackc/pgx/v5/pgxpool \

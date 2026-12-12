@@ -33,8 +33,3 @@ export class ApiError extends Error {
 export function isApiError(err: unknown): err is ApiError {
   return err instanceof ApiError;
 }
-
-/** No session. The guard and `ApiErrorPage` send the reader to /login. */
-export function isUnauthenticated(err: unknown): boolean {
-  return isApiError(err) && err.status === 401;
-}
