@@ -1885,7 +1885,10 @@ UTF-16 code units. Subjects and bodies are never logged.
 - **Recipients:** `test: true` ⇒ the caller alone, whatever their own
   preference; otherwise the audience of E48.
 - **Publish:** one `admin.announcement` event per recipient, all sharing one
-  `correlation_id`; a failed publish is counted, not fatal.
+  `correlation_id`, each with its own `event_id`; a failed publish is
+  counted, not fatal. Once started, publishing is not cancelled by the
+  request ending (a disconnect or a deadline); the response waits for it
+  and carries the final counts (DECISIONS.md, 82).
 - **Success:** 200 `AnnouncementResult`. An empty audience is a success with
   `{ "queued": 0, "failed": 0 }`.
 - **Errors:**
