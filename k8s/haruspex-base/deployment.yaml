@@ -12,6 +12,19 @@ spec:
       labels:
         app: haruspex
     spec:
+      # Pod-level, so it also covers the `migrate` initContainer, including
+      # the one bifrost adds to previews with no securityContext of its own.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      # The kubelet SIGKILLs whatever is still running when this runs out, and
+      # it counts from the start of the preStop sleep below. So it is the
+      # sleep (5 s), plus the server's graceful shutdown (shutdownTimeout,
+      # 20 s, in api/cmd/haruspex/main.go), plus the background work it then
+      # waits for (sign-in records and courtesy mail, each bounded at 10 s).
+      # That last 10 s is what the default of 30 left before the sleep was
+      # added; 35 keeps it.
+      terminationGracePeriodSeconds: 35
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -56,14 +69,41 @@ spec:
               port: 3000
             initialDelaySeconds: 10
             periodSeconds: 30
+          # A pod being deleted leaves the Service's endpoints at about the
+          # moment the kubelet sends SIGTERM, and kube-proxy, ingress-nginx and
+          # cloudflared each catch up a little later. The server stops
+          # accepting connections the instant it gets SIGTERM, so without a
+          # pause the requests still routed here in that gap are refused. The
+          # native sleep action (GA in Kubernetes 1.34) needs nothing in the
+          # image.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          # Memory limit only. The fleet sets no CPU limit on purpose. The
+          # server's working set is under 10Mi (`kubectl top`, December
+          # 2026), so this is far above anything it should reach: it is there
+          # to stop a leak taking the node down, not to size the pod, and an
+          # OOM kill in prod is worse than a generous ceiling.
           resources:
             requests:
               memory: "128Mi"
               cpu: "5m"
+            limits:
+              memory: "512Mi"
+          # The root filesystem is read-only: the server writes nothing to
+          # disk (request bodies are capped at 1 MiB, far below the 32 MiB a
+          # multipart form keeps in memory before spilling to a temp file).
+          # Anything that later needs scratch space gets an emptyDir, never a
+          # writable root; bifrost strips every base volume, and this
+          # container's mounts, from previews, so that would need a bifrost
+          # change too. The migrate initContainer in each overlay carries this
+          # same securityContext (k8s/manifests.test.ts holds them equal).
           securityContext:
             runAsNonRoot: true
             runAsUser: 1001
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL

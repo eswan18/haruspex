@@ -16,6 +16,7 @@ package api
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -154,7 +155,14 @@ func pathID(r *http.Request, name string) (int64, error) {
 // the decoder gives a member of the wrong JSON type. The old code let both
 // reach the database as NULL and reported its refusal as that endpoint's
 // DATABASE_ERROR; see docs/rewrite/notes/operations.md. Unknown members are
-// ignored. Only top-level members are checked.
+// ignored.
+//
+// Both rules hold at every depth: in every object of the body that is
+// decoded into a struct (an E23 probability, an E27 outcome, an E19 label, a
+// benchmark row and its options), and an element of an array of such objects
+// may not be null. Without that, encoding/json would decode
+// {"option_id": 5} as probability 0 or outcome false and nothing would say
+// so (DECISIONS.md, 83).
 //
 // The checks look members up by exact name, which agrees with what the
 // decoder stored only because httpx has already refused a body with two
@@ -168,11 +176,19 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	if err != nil {
 		return err
 	}
-	members, err := membersOf(reflect.TypeOf(dst).Elem())
+	return checkMembers(raw, reflect.TypeOf(dst).Elem(), "")
+}
+
+// checkMembers applies decodeBody's two rules to raw, a JSON object that
+// encoding/json has already decoded into struct t without complaint, and,
+// through checkNested, to every object inside it that went into a struct.
+// path names the object in a refusal's cause ("" for the body).
+func checkMembers(raw json.RawMessage, t reflect.Type, path string) error {
+	members, err := membersOf(t)
 	if err != nil {
 		// A ts tag ops cannot parse: a server bug, not a bad request. The
 		// generator refuses the same tag, so this cannot pass the tests.
-		return fmt.Errorf("decoding into %T: %w", dst, err)
+		return fmt.Errorf("decoding into %s: %w", t, err)
 	}
 	var values map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &values); err != nil {
@@ -180,14 +196,76 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	}
 	for _, m := range members {
 		value, present := values[m.name]
+		isNull := present && string(bytes.TrimSpace(value)) == "null"
 		switch {
 		case !present && m.required:
-			return ops.Validation(msgInvalidBody).WithCause(fmt.Errorf("required member %q is missing", m.name))
-		case present && !m.nullable && string(bytes.TrimSpace(value)) == "null":
-			return ops.Validation(msgInvalidBody).WithCause(fmt.Errorf("member %q may not be null", m.name))
+			return ops.Validation(msgInvalidBody).WithCause(fmt.Errorf("required member %q is missing", path+m.name))
+		case isNull && !m.nullable:
+			return ops.Validation(msgInvalidBody).WithCause(fmt.Errorf("member %q may not be null", path+m.name))
+		case present && !isNull:
+			if err := checkNested(value, m.typ, path+m.name); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// checkNested finds the objects inside one member's value that were decoded
+// into a struct and holds them to checkMembers: the value itself, through
+// pointers, or each element of an array. A null element is refused where
+// the element type cannot hold null (a struct, not a pointer to one), since
+// encoding/json would leave it as the zero struct. Anything else (a scalar,
+// a map, an ops.Optional, a type that decodes itself such as time.Time)
+// has no members of a request type to check.
+func checkNested(raw json.RawMessage, t reflect.Type, path string) error {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch {
+	case t.Kind() == reflect.Struct && !decodesItself(t):
+		return checkMembers(raw, t, path+".")
+	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
+		elem := t.Elem()
+		for elem.Kind() == reflect.Pointer {
+			elem = elem.Elem()
+		}
+		if elem.Kind() != reflect.Struct || decodesItself(elem) {
+			return nil
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return ops.Validation(msgInvalidBody).WithCause(err)
+		}
+		for i, item := range items {
+			at := fmt.Sprintf("%s[%d]", path, i)
+			if string(bytes.TrimSpace(item)) == "null" {
+				if t.Elem().Kind() != reflect.Pointer {
+					return ops.Validation(msgInvalidBody).WithCause(fmt.Errorf("element %q may not be null", at))
+				}
+				continue
+			}
+			if err := checkNested(item, t.Elem(), at); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var (
+	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+// decodesItself reports whether encoding/json hands t's values to t's own
+// code (an Unmarshaler such as time.Time or ops.VoidedFlag, or an
+// ops.Optional), so that its insides are not members of a request type.
+func decodesItself(t reflect.Type) bool {
+	p := reflect.PointerTo(t)
+	return t.Implements(optionalType) || p.Implements(optionalType) ||
+		t.Implements(jsonUnmarshalerType) || p.Implements(jsonUnmarshalerType) ||
+		t.Implements(textUnmarshalerType) || p.Implements(textUnmarshalerType)
 }
 
 // member is what decodeBody needs to know about one field of a request
@@ -196,6 +274,8 @@ type member struct {
 	name     string
 	required bool
 	nullable bool
+	// typ is the field's Go type, for the objects nested in its value.
+	typ reflect.Type
 }
 
 var optionalType = reflect.TypeFor[interface{ OptionalType() reflect.Type }]()
@@ -227,7 +307,7 @@ func membersOf(t reflect.Type) ([]member, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s.%s: %w", t.Name(), f.Name, err)
 		}
-		m := member{name: name, required: !strings.Contains(","+options+",", ",omitempty,")}
+		m := member{name: name, required: !strings.Contains(","+options+",", ",omitempty,"), typ: f.Type}
 		switch f.Type.Kind() {
 		case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 			m.nullable = true

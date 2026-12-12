@@ -38,6 +38,10 @@ var taggedOpsMembers = map[string]struct{ required, nullable bool }{
 	"ResolveRequest.outcomes": {false, true},
 	// ts:"key=field" on a map.
 	"ErrorBody.fields": {false, true},
+	// ts:"required" on an omitempty pointer: absent and null both reach the
+	// operation, which names the row ("Row N (prop P): missing option
+	// probability").
+	"BenchmarkInputOption.probability": {false, true},
 }
 
 func TestMembersOfEveryTaggedOpsMember(t *testing.T) {
@@ -166,4 +170,60 @@ func TestDecodeBodyReadsTheTsTagAsAList(t *testing.T) {
 			t.Errorf("err = %v, want a plain error (500)", err)
 		}
 	})
+}
+
+// nestedItem and nestedBody hold the rules below the top: a member of an
+// object inside the body is required unless omitempty, and may be null only
+// if its type includes null, exactly as at the top.
+type nestedItem struct {
+	ID       int64                `json:"id"`
+	Value    float64              `json:"value"`
+	Maybe    *float64             `json:"maybe"`
+	Optional ops.Optional[string] `json:"optional,omitempty" ts:"nonnull"`
+	Note     string               `json:"note,omitempty"`
+	Inner    *nestedItem          `json:"inner,omitempty"`
+}
+
+type nestedBody struct {
+	Items    []nestedItem  `json:"items"`
+	Pointers []*nestedItem `json:"pointers,omitempty"`
+	One      *nestedItem   `json:"one,omitempty"`
+	Labels   []string      `json:"labels,omitempty"`
+}
+
+func TestDecodeBodyHoldsNestedObjectsToTheSameRules(t *testing.T) {
+	decode := func(body string) error {
+		var in nestedBody
+		return decodeBody(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(body)), &in)
+	}
+	for _, body := range []string{
+		`{"items":[]}`,
+		`{"items":[{"id":1,"value":0,"maybe":null}]}`,
+		`{"items":[{"id":1,"value":0.5,"maybe":0.5,"note":"x","inner":null}]}`,
+		`{"items":[],"pointers":[null,{"id":1,"value":0,"maybe":null}]}`,
+		`{"items":[],"one":{"id":1,"value":0,"maybe":1}}`,
+		`{"items":[],"labels":["a",null]}`,
+		`{"items":[{"id":1,"value":0,"maybe":null,"inner":{"id":2,"value":1,"maybe":null}}]}`,
+	} {
+		if err := decode(body); err != nil {
+			t.Errorf("%s: err = %v, want it accepted", body, err)
+		}
+	}
+	for _, body := range []string{
+		`{"items":[{"id":1,"maybe":null}]}`,                           // value absent
+		`{"items":[{"id":1,"value":null,"maybe":null}]}`,              // value null
+		`{"items":[{"value":1,"maybe":null}]}`,                        // id absent
+		`{"items":[{"id":1,"value":1}]}`,                              // maybe absent (required, nullable)
+		`{"items":[null]}`,                                            // an element that cannot be null
+		`{"items":[{"id":1,"value":1,"maybe":null,"optional":null}]}`, // nonnull Optional
+		`{"items":[],"pointers":[{"id":1,"maybe":null}]}`,
+		`{"items":[],"one":{"id":1}}`,
+		`{"items":[{"id":1,"value":0,"maybe":null,"inner":{"id":2,"maybe":null}}]}`,
+	} {
+		err := decode(body)
+		var opErr *ops.Error
+		if !errors.As(err, &opErr) || opErr.Code != ops.CodeValidation || opErr.Message != msgInvalidBody {
+			t.Errorf("%s: err = %v, want the generic 400", body, err)
+		}
+	}
 }

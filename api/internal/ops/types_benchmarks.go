@@ -4,8 +4,11 @@ import "github.com/eswan18/haruspex/api/internal/store"
 
 type Benchmark = store.Benchmark
 type BenchmarkInputOption struct {
-	OptionID    int64    `json:"option_id"`
-	Probability *float64 `json:"probability"`
+	OptionID int64 `json:"option_id"`
+	// Probability may be absent as well as null, so that the operation, not
+	// the decoder, refuses it and can name the row ("Row N (prop P): missing
+	// option probability"). The client's type still requires it.
+	Probability *float64 `json:"probability,omitempty" ts:"required"`
 }
 type BenchmarkPrediction struct {
 	PropID        int64                  `json:"prop_id"`

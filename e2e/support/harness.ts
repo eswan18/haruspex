@@ -56,9 +56,11 @@ export const APP_HOST = "localhost";
 export const APP_URL = `http://${APP_HOST}:${APP_PORT}`;
 /**
  * The app's `JWT_SECRET`, which signs its unsubscribe links and impersonation
- * cookies; the unsubscribe checks sign links with it.
+ * cookies; the unsubscribe checks sign links with it. At least 32 bytes, as
+ * a production server expects (`config.MinJWTSecretBytes`); the server runs
+ * with `NODE_ENV=production` here.
  */
-export const APP_JWT_SECRET = "e2e";
+export const APP_JWT_SECRET = "e2e-jwt-secret-of-at-least-32-bytes";
 /** The IdP stub: `IDP_BASE_URL`, `IDP_PUBLIC_URL` and its tokens' `iss`. */
 export const IDP_URL = `http://${LOOPBACK}:${IDP_PORT}`;
 

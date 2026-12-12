@@ -904,6 +904,11 @@ export interface Benchmark {
 
 export interface BenchmarkInputOption {
   option_id: number;
+  /**
+   * `probability` may be absent as well as null, so that the operation, not
+   * the decoder, refuses it and can name the row ("Row N (prop P): missing
+   * option probability"). The client's type still requires it.
+   */
   probability: number | null;
 }
 

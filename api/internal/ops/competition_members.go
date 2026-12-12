@@ -168,6 +168,10 @@ func (s *Service) ListEligibleMembers(ctx context.Context, caller *Caller, compe
 // NOT_FOUND for an unknown user and otherwise that DATABASE_ERROR, never
 // "already a member", and no row is written.
 //
+// It takes no membership lock (store.LockCompetitionMembership): an add
+// cannot leave a competition without an admin, and an add racing a removal
+// of its caller ends as if the add had come first.
+//
 // After the commit the added user is told, if the competition is private and
 // they have not turned that mail off. The notification runs after this
 // method returns (Wait waits for it) and cannot fail the add.
@@ -241,6 +245,12 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
 //
 // The removed member's forecasts are untouched and nobody is notified.
 //
+// The competition's membership is locked (store.LockCompetitionMembership)
+// before anything about it is read, so two admins acting at once are taken
+// one after the other: of two admins who both leave, the second is refused
+// as the last, and of two who remove each other, the second is no longer an
+// admin (DECISIONS.md, 84).
+//
 // The member view is applied first; a competition it hides is one the caller
 // has no membership in, so the answer was and is "Only competition admins can
 // remove members", as for an unknown id.
@@ -252,6 +262,12 @@ func (s *Service) RemoveCompetitionMember(ctx context.Context, caller *Caller, c
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
 		competitionID, err := competitionInView(ctx, tx, caller, competitionID)
 		if err != nil {
+			return err
+		}
+		// Before the caller's own role is read: the last-admin guard and the
+		// caller's authority both depend on who the admins are, which another
+		// admin may be changing at this moment.
+		if err := store.LockCompetitionMembership(ctx, tx, competitionID); err != nil {
 			return err
 		}
 		admin, err := isCompetitionAdmin(ctx, tx, competitionID, caller.User.ID)
@@ -290,7 +306,8 @@ func (s *Service) RemoveCompetitionMember(ctx context.Context, caller *Caller, c
 // status is irrelevant. Demoting the last admin is refused. The new role is
 // not validated: a value outside the enum is refused by the database.
 // updated_at is set from the application's clock. The member view is applied
-// first, as in RemoveCompetitionMember, with the same (unchanged) answer.
+// first, as in RemoveCompetitionMember, with the same (unchanged) answer,
+// and the membership is locked as there.
 func (s *Service) UpdateMemberRole(ctx context.Context, caller *Caller, competitionID, userID int64, in MemberRoleUpdate) error {
 	const operation = "updateMemberRole"
 	if caller.Anonymous() {
@@ -299,6 +316,12 @@ func (s *Service) UpdateMemberRole(ctx context.Context, caller *Caller, competit
 	err := s.withRLS(ctx, caller, func(tx pgx.Tx) error {
 		competitionID, err := competitionInView(ctx, tx, caller, competitionID)
 		if err != nil {
+			return err
+		}
+		// Before the caller's own role is read: the last-admin guard and the
+		// caller's authority both depend on who the admins are, which another
+		// admin may be changing at this moment.
+		if err := store.LockCompetitionMembership(ctx, tx, competitionID); err != nil {
 			return err
 		}
 		admin, err := isCompetitionAdmin(ctx, tx, competitionID, caller.User.ID)

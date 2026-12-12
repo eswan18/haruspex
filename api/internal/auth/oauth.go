@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/eswan18/haruspex/api/internal/ops"
 	"github.com/eswan18/haruspex/api/internal/rules"
@@ -133,8 +134,10 @@ func (s *Service) handleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		// These two values come from the query string, so anyone can put
 		// anything in them. They are shown on the login page as they are;
-		// the page escapes them.
-		slog.ErrorContext(ctx, "OAuth error from IDP", "error", oauthErr, "errorDescription", query.Get("error_description"))
+		// the page escapes them. The log gets a bounded copy, at warn: any
+		// visitor can produce this line, so it is not an error of ours.
+		slog.WarnContext(ctx, "OAuth error from IDP",
+			"error", logBounded(oauthErr), "errorDescription", logBounded(query.Get("error_description")))
 		redirect(w, base, "/login?error="+queryComponent(text))
 		return
 	}
@@ -268,6 +271,25 @@ func (s *Service) handleCallback(w http.ResponseWriter, r *http.Request) {
 // that a query string does not is the apostrophe.
 func queryComponent(s string) string {
 	return strings.ReplaceAll(encodeURIComponent(s), "'", "%27")
+}
+
+// maxLoggedQueryValue bounds a query-string value copied into a log line.
+// identity's own error codes and descriptions are well under it.
+const maxLoggedQueryValue = 200
+
+// logBounded is s cut to maxLoggedQueryValue bytes, on a character boundary,
+// with a marker and the full length when anything was cut. The log handler
+// quotes what it is given, so line breaks and control characters cannot
+// forge a line; this only stops a visitor from writing a long one.
+func logBounded(s string) string {
+	if len(s) <= maxLoggedQueryValue {
+		return s
+	}
+	cut := maxLoggedQueryValue
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s...[%d bytes in all]", s[:cut], len(s))
 }
 
 func presence(v string) string {

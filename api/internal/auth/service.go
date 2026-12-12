@@ -11,6 +11,7 @@ package auth
 
 import (
 	"crypto/rand"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -27,8 +28,10 @@ import (
 type Options struct {
 	Config config.Config
 	Users  UserStore
-	// HTTPClient makes every call to identity. Nil means a client with no
-	// overall timeout; each call sets its own deadline.
+	// HTTPClient makes every call to identity. Nil means a client with an
+	// overall timeout of idpClientTimeout; each call also sets its own,
+	// shorter deadline. Whichever client is used, it never follows a
+	// redirect (see refuseRedirects).
 	HTTPClient *http.Client
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
@@ -63,10 +66,7 @@ func New(o Options) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	client := o.HTTPClient
-	if client == nil {
-		client = &http.Client{}
-	}
+	client := refuseRedirects(o.HTTPClient)
 	random := o.Random
 	if random == nil {
 		random = rand.Reader
@@ -99,6 +99,39 @@ func New(o Options) *Service {
 			"Set it to the haruspex client's default resource in identity.")
 	}
 	return s
+}
+
+// idpClientTimeout bounds any one exchange with identity made by the default
+// client. It is a backstop: every call sets a shorter deadline of its own
+// (jwksTimeout, signInCallTimeout, refreshTimeout), and this only decides for
+// a call that forgets to. It sits inside the 30-second deadline on /api/v1
+// and /mcp requests.
+const idpClientTimeout = 20 * time.Second
+
+// errRedirectRefused is what a call to identity fails with when identity
+// answers with a redirect. Only reported in logs.
+var errRedirectRefused = errors.New("identity answered with a redirect, which is not followed")
+
+// refuseRedirects returns the client to make identity calls with: a copy of
+// c (or a new client with idpClientTimeout when c is nil) that never follows
+// a redirect.
+//
+// Go's client follows 307 and 308 by sending the same method and body again
+// to wherever Location points, so a redirect from the token endpoint would
+// re-post the client secret and the refresh token there. identity has no
+// reason to redirect a server-to-server call, so any redirect is a failure:
+// the call ends with an error that names no URL, which every caller already
+// treats as "identity could not be reached" (never as a verdict on a
+// session or a token).
+func refuseRedirects(c *http.Client) *http.Client {
+	var out http.Client
+	if c == nil {
+		out.Timeout = idpClientTimeout
+	} else {
+		out = *c
+	}
+	out.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirectRefused }
+	return &out
 }
 
 // NewFromPool builds the Service the server runs: Postgres-backed, with the

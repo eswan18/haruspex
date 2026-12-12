@@ -73,6 +73,16 @@ func run() error {
 		slog.Error("Refusing to start: the database schema does not match this build")
 		return err
 	}
+	// Fail closed on the role too: as the tables' owner (or a superuser, or
+	// a BYPASSRLS role) every row-level security policy is silently skipped.
+	checkCtx, cancel = context.WithTimeout(ctx, schemaCheckTimeout)
+	role, err := db.CheckRole(checkCtx, pool)
+	cancel()
+	if err != nil {
+		slog.Error("Refusing to start: the database role is exempt from row-level security")
+		return err
+	}
+	slog.Info("Connected to the database as a role subject to row-level security", "role", role)
 
 	var idpOrigin []string
 	if u, err := url.Parse(cfg.IDPPublicURL); err == nil && u.Scheme != "" && u.Host != "" {
