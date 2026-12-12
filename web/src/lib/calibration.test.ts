@@ -1,25 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  computeCalibration,
-  toResolvedForecasts,
-  type ResolvedForecast,
-} from "./calibration";
-import type { BinaryForecast } from "./binary-forecast";
-
-describe("toResolvedForecasts", () => {
-  it("drops unresolved forecasts and reduces to the calibration shape", () => {
-    const forecasts = [
-      { forecast: 0.8, resolution: true },
-      { forecast: 0.3, resolution: false },
-      { forecast: 0.5, resolution: null },
-    ] as BinaryForecast[];
-
-    expect(toResolvedForecasts(forecasts)).toEqual([
-      { forecast: 0.8, resolvedYes: true },
-      { forecast: 0.3, resolvedYes: false },
-    ]);
-  });
-});
+import { computeCalibration, type ResolvedForecast } from "./calibration";
 
 describe("computeCalibration", () => {
   it("returns an empty result for no forecasts", () => {

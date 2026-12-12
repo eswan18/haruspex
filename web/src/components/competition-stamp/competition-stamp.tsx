@@ -1,14 +1,16 @@
+import type { SeasonState } from "@/api/types.gen";
 import type { CompetitionStatus } from "@/lib/competition-status";
 
 /**
- * Where a season is in its life.
+ * Where a season is in its life: the server's `SeasonState` (generated), the
+ * same four states the admin stats report.
  *
  * Deliberately four states and not five: privacy is orthogonal to the
  * lifecycle. A private competition is taking forecasts — off per-prop dates
  * rather than season-level ones — so it stamps `open`, and the pages that
  * care mark it private separately.
  */
-export type SeasonState = "upcoming" | "open" | "scoring" | "final";
+export type { SeasonState };
 
 const LABEL: Record<SeasonState, string> = {
   upcoming: "Upcoming",

@@ -544,3 +544,13 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     baseline uncertain), so leaving it out of the INSERT could break
     sign-up. *If wrong:* an operation fails with "permission denied" in
     staging; the fix is a migration granting the missing privilege.
+
+78. **Sign-in uses neither `go-oidc` nor `oauth2`, and `go-oidc` is gone
+    from `go.mod`.** Decision 3 named both for
+    sign-in, but `internal/auth` was written on `net/http` and `go-jose`
+    (the token exchange, refresh and key fetching are plain HTTP requests),
+    and the two libraries stayed in `go.mod` only through
+    `internal/deps/deps.go`, a placeholder behind a build tag that was never
+    set. That file is deleted. `golang.org/x/oauth2` stays, for a different
+    job: `golang.org/x/oauth2/google` finds the Pub/Sub credentials (73).
+    *If wrong:* `go get github.com/coreos/go-oidc/v3` brings it back.
