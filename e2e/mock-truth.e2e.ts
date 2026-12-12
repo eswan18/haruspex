@@ -426,6 +426,11 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
         as: "mockTruth",
         query: { user_id: split(me, mockUser.member), limit: 10 },
       },
+      {
+        name: "a limit over the maximum (the mock's modelled 400)",
+        as: "mockTruth",
+        query: { user_id: split(me, mockUser.member), limit: 101 },
+      },
     ],
     // E27
     "PUT /props/{prop_id}/resolution": [

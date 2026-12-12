@@ -154,7 +154,7 @@ so their wording is new:
 |---|---|---|---|
 | fails the cross-site rule | 403 | `UNAUTHORIZED` | `Cross-site request refused` |
 | body is not valid JSON, is not an object, or a member has the wrong JSON type (e.g. a string where a number is required); a **required member is missing**; or a member is `null` where its type does not include null (endpoints that say otherwise: E16 `text`, E17, E22). Both rules hold **at every depth**, in the body and in every object in it that has a type of §3 (an E23 `OptionProbability`, an E27 `OptionOutcome`, an E19 `PropOptionLabel`, a benchmark's `BenchmarkPrediction` and `BenchmarkInputOption`; that last one's `probability` is the exception, absent or `null` being refused by the operation as `Row N (prop P): missing option probability`), and such an object, as an array element, may not itself be `null` (`DECISIONS.md`, 83); or, in the body or any object in it that has a type of §3 (every endpoint, the raw-member ones included), **two member names are equal ignoring case** (exact repeats included) or a member's name matches one of the type's members **only when case is ignored** (`Name` for `name`) | 400 | `VALIDATION_ERROR` | `Invalid request body` |
-| a path id, or a query parameter, is not of the stated type; a path id is outside the int4 range; a required query parameter is missing; or a query parameter that is not repeatable is given twice | 400 | `VALIDATION_ERROR` | `Invalid request parameters` |
+| a path id, or a query parameter, is not of the stated type; a path id is outside the int4 range; a query parameter is outside its stated range (E26 `limit`); a required query parameter is missing; or a query parameter that is not repeatable is given twice | 400 | `VALIDATION_ERROR` | `Invalid request parameters` |
 | unknown `sort` key or `order` value (§1.6) | 400 | `VALIDATION_ERROR` | `Unknown sort key` |
 | no such route under `/api/v1` | 404 | `NOT_FOUND` | `Not found` |
 | route exists, method does not | 405 (with `Allow`) | `VALIDATION_ERROR` | `Method not allowed` |
@@ -204,7 +204,7 @@ people's personal props, through a token; only through the site.
 ### 1.6 Pagination and sorting
 
 **There is no pagination** anywhere: no old operation has it. Lists are
-returned whole. The single limit is E26's `limit`.
+returned whole. The single limit is E26's `limit` (at most 100).
 
 Order is stated per endpoint. Where §4 says "**order unspecified**" the old
 query has no `ORDER BY`; the server must not add one that clients could come
@@ -1478,8 +1478,9 @@ the prop's own refusals (deadline, settled, kind) and before the write.
 - **Who:** anyone. **RLS:** caller (or nobody). **View:** §1.5 — applied
   before `limit`, so a forecast hidden from a bearer caller does not use up a
   place.
-- **Query:** `user_id` (int, **required**, any user); `limit` (positive int,
-  optional, default **3**, no upper bound).
+- **Query:** `user_id` (int, **required**, any user); `limit` (int from 1 to
+  **100**, optional, default **3**; outside that range is the generic 400
+  "Invalid request parameters", DECISIONS.md 75).
 - **Success:** 200 `ForecastWithOptions[]`: that user's forecasts with
   `resolution_id IS NOT NULL AND resolution_voided = false`, ordered
   **`resolution_updated_at` descending**, at most `limit`. `options[].
