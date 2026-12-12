@@ -27,26 +27,3 @@ export const MAX_OPTION_LENGTH = 200;
 export function isChoiceKind(kind: PropKind): kind is ChoiceKind {
   return kind === "one_of" || kind === "any_of";
 }
-
-export function isPropKind(value: unknown): value is PropKind {
-  return (
-    typeof value === "string" && (PROP_KINDS as readonly string[]).includes(value)
-  );
-}
-
-/**
- * Multiplier applied to Σ(outcome − probability)² to put every kind on the
- * same 0–1 scale: binary is the plain Brier, one_of halves the multi-category
- * Brier (so a two-option prop scores like a binary one), any_of averages the
- * per-option Briers.
- */
-export function scoreWeight(kind: PropKind, optionCount: number): number {
-  switch (kind) {
-    case "binary":
-      return 1;
-    case "one_of":
-      return 0.5;
-    case "any_of":
-      return 1 / optionCount;
-  }
-}

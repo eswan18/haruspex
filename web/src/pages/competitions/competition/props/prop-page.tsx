@@ -12,7 +12,11 @@ import { canResolveProp } from "@/lib/prop-write-access";
 import { loading } from "@/routes/loading";
 import NotFound from "@/pages/not-found";
 
-import { CompetitionGate, type GrantedAccess } from "../../competition-gate";
+import {
+  CompetitionGate,
+  useCompetitionIdParam,
+  type GrantedAccess,
+} from "../../competition-gate";
 
 /**
  * `/competitions/[competitionId]/props/[propId]` (frontend.md §2.2, page 15;
@@ -22,22 +26,46 @@ import { CompetitionGate, type GrantedAccess } from "../../competition-gate";
 export default function CompetitionPropPage() {
   const { propId: propIdString = "" } = useParams();
   const propId = parseInt(propIdString, 10);
+  const reads = usePropReads(
+    useCompetitionIdParam(),
+    isNaN(propId) ? undefined : propId,
+  );
   // Checked before the competition gate, as the old page did.
   if (isNaN(propId)) {
     return <ErrorPage title={`Invalid prop ID '${propIdString}'`} />;
   }
   return (
     <CompetitionGate>
-      {(access) => <PropBody access={access} propId={propId} />}
+      {(access) => <PropBody access={access} reads={reads} />}
     </CompetitionGate>
   );
 }
 
-function PropBody({ access, propId }: { access: GrantedAccess; propId: number }) {
+/** Started beside the gate's reads (see `useCompetitionIdParam`). */
+function usePropReads(
+  competitionId: number | undefined,
+  propId: number | undefined,
+) {
+  return {
+    propQuery: useProp(propId),
+    // E20 has no id to hold back on, so an unknown prop holds it back here.
+    forecastsQuery: useForecasts(
+      { prop_id: propId },
+      { enabled: propId !== undefined },
+    ),
+    role: useCurrentUserRole(competitionId),
+  };
+}
+
+function PropBody({
+  access,
+  reads,
+}: {
+  access: GrantedAccess;
+  reads: ReturnType<typeof usePropReads>;
+}) {
   const { competition, user } = access;
-  const propQuery = useProp(propId);
-  const forecastsQuery = useForecasts({ prop_id: propId });
-  const role = useCurrentUserRole(competition.id);
+  const { propQuery, forecastsQuery, role } = reads;
 
   if (propQuery.error) {
     return <ApiErrorPage error={propQuery.error} notFoundAsError />;

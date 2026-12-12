@@ -1,5 +1,3 @@
-"use client";
-
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
 import { SHOW_PARAM } from "./visible-seasons";

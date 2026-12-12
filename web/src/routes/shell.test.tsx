@@ -236,6 +236,31 @@ describe("navbar: a signed-in reader", () => {
     expect(screen.queryByText("Success")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["never answered", () => HttpResponse.error(), "Couldn't reach Haruspex. Check your connection and try again."],
+    [
+      "was refused",
+      () =>
+        HttpResponse.json(
+          { error: { code: "UNKNOWN_ERROR", message: "Something went wrong" } },
+          { status: 500 },
+        ),
+      "Something went wrong",
+    ],
+  ])("says so when sign-out %s, and leaves the reader where they were, signed in", async (_, reply, message) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { router } = renderApp("/help", {
+      handlers: [http.post(apiPath("/logout"), reply), ...sessionHandlers({ user: users.member })],
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "User menu" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Log out" }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByText("Failed to sign out")).toBeInTheDocument();
+    expect(address(router)).toBe("/help");
+    expect(screen.getByRole("button", { name: "User menu" })).toBeInTheDocument();
+  });
+
   it("signs out of a signed-in page without asking for anything that needs a session (F2)", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     let signedIn = true;

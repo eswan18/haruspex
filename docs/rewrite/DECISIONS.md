@@ -543,3 +543,13 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     `INHERIT` passes, since the app never `SET ROLE`s. *If wrong:* a deploy
     whose new pods exit 1 while the old ones keep serving; the message names
     the role and each reason.
+
+78. **Sign-in uses neither `go-oidc` nor `oauth2`, and `go-oidc` is gone
+    from `go.mod`.** Decision 3 named both for
+    sign-in, but `internal/auth` was written on `net/http` and `go-jose`
+    (the token exchange, refresh and key fetching are plain HTTP requests),
+    and the two libraries stayed in `go.mod` only through
+    `internal/deps/deps.go`, a placeholder behind a build tag that was never
+    set. That file is deleted. `golang.org/x/oauth2` stays, for a different
+    job: `golang.org/x/oauth2/google` finds the Pub/Sub credentials (73).
+    *If wrong:* `go get github.com/coreos/go-oidc/v3` brings it back.
