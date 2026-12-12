@@ -170,9 +170,10 @@ security). Only `RecordActiveDay` runs under `WithRLS(db.User(id))`.
 - State compared with plain `!=`.
 - Unreachable keys, database errors and forged tokens all look like "signed
   out" to a cookie session (quirk 13).
-- No clock tolerance on `exp` (quirk 15); stale keys are never used when a
-  refetch fails; 10 min key reuse, 30 s unknown-kid cooldown, 5 s fetch
-  timeout (quirk 16).
+- No clock tolerance on `exp` (quirk 15); 10 min key reuse, 30 s unknown-kid
+  cooldown, 5 s fetch timeout (quirk 16). Ported as "stale keys are never
+  used when a refetch fails"; since DECISIONS.md 79 the last good set is kept
+  for an hour past its 10 minutes while the refetch fails.
 - Session path does not check `typ`, scope, `email_verified` or revocation.
 - An invalid `impersonate` cookie is ignored, not cleared (quirk 21); the
   target's `is_admin` is not re-checked at resolution; future-dated cookies

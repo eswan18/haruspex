@@ -84,7 +84,8 @@ type ValidatorConfig struct {
 	// BearerResource (MCP_RESOURCE_URL, trimmed) must be in a bearer
 	// token's aud, and must NOT be in a session token's.
 	BearerResource string
-	// HTTPClient fetches the keys. Nil means a default client.
+	// HTTPClient fetches the keys. Nil means a client with idpClientTimeout.
+	// Either way the validator's copy never follows a redirect.
 	HTTPClient *http.Client
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
@@ -108,12 +109,8 @@ func NewValidator(c ValidatorConfig) *Validator {
 	if now == nil {
 		now = time.Now
 	}
-	client := c.HTTPClient
-	if client == nil {
-		client = &http.Client{}
-	}
 	return &Validator{
-		keys:            newKeySet(c.IDPBaseURL, client, now),
+		keys:            newKeySet(c.IDPBaseURL, refuseRedirects(c.HTTPClient), now),
 		issuer:          c.Issuer,
 		sessionAudience: strings.TrimSpace(c.SessionAudience),
 		// The MCP gate trimmed both of its values (lib/mcp/config.ts); the

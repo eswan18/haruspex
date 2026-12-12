@@ -62,7 +62,7 @@ func TestLoadReadsEverything(t *testing.T) {
 	m := minimal()
 	for k, v := range map[string]string{
 		"IDP_CLIENT_ID": "client", "IDP_CLIENT_SECRET": "s3cret", "IDP_AUDIENCE": "  ethanswan:haruspex ",
-		"MCP_RESOURCE_URL": " https://haruspex.fyi/mcp\n", "APP_BASE_URL": "https://haruspex.fyi", "JWT_SECRET": "jwt",
+		"MCP_RESOURCE_URL": " https://haruspex.fyi/mcp\n", "APP_BASE_URL": "https://haruspex.fyi", "JWT_SECRET": "Zp3qk2v1mY0cQ8xW4rT6uA9bN5eL7hJ2sD1fG3kM0oP",
 		"PUBSUB_TOPIC": "haruspex-events-prod", "GCP_PROJECT_ID": "ethans-services", "ENV": "prod",
 		"NODE_ENV": "production", "SENTRY_DSN": "https://k@sentry.example/1", "SENTRY_ENABLED": "false",
 		"LOG_LEVEL": "WARN", "PORT": "8080", "WEB_DIST": "/app/web",
@@ -80,7 +80,7 @@ func TestLoadReadsEverything(t *testing.T) {
 		t.Errorf("production=%v sentry=%v rate=%v level=%v", c.Production(), c.SentryEnabled, c.SentryTracesSampleRate, c.LogLevel)
 	}
 	if c.Port != 8080 || c.WebDist != "/app/web" || c.Env != "prod" || c.PubSubTopic != "haruspex-events-prod" ||
-		c.GCPProjectID != "ethans-services" || c.IDPClientSecret.Reveal() != "s3cret" || c.JWTSecret.Reveal() != "jwt" ||
+		c.GCPProjectID != "ethans-services" || c.IDPClientSecret.Reveal() != "s3cret" || c.JWTSecret.Reveal() != "Zp3qk2v1mY0cQ8xW4rT6uA9bN5eL7hJ2sD1fG3kM0oP" ||
 		c.MCPResourceURL != "https://haruspex.fyi/mcp" || c.AppBaseURL != "https://haruspex.fyi" || c.IDPClientID != "client" {
 		t.Errorf("values not read: %+v", c)
 	}
@@ -238,4 +238,69 @@ func TestLoadContentSecurityPolicyOrigins(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestLoadRefusesAnIncompleteProductionConfig(t *testing.T) {
+	// What the fleet's secrets look like: secrets.token_urlsafe(32).
+	generated := "Zp3qk2v1mY0cQ8xW4rT6uA9bN5eL7hJ2sD1fG3kM0oP"
+	if len(generated) < MinJWTSecretBytes {
+		t.Fatalf("a generated secret (%d bytes) would not pass", len(generated))
+	}
+
+	production := func(mods map[string]string) (Config, error) {
+		m := minimal()
+		m["NODE_ENV"] = "production"
+		m["APP_BASE_URL"] = "https://haruspex.fyi"
+		m["JWT_SECRET"] = generated
+		for k, v := range mods {
+			m[k] = v
+		}
+		return load(env(m))
+	}
+
+	t.Run("starts when both are set and the secret is long enough", func(t *testing.T) {
+		if _, err := production(nil); err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if _, err := production(map[string]string{"JWT_SECRET": strings.Repeat("s", MinJWTSecretBytes)}); err != nil {
+			t.Fatalf("a secret of exactly the minimum: %v", err)
+		}
+	})
+
+	t.Run("refuses, with every problem at once and never the secret", func(t *testing.T) {
+		_, err := production(map[string]string{"APP_BASE_URL": "", "JWT_SECRET": "", "IDP_AUDIENCE": ""})
+		if err == nil {
+			t.Fatal("load accepted a production config with neither value")
+		}
+		for _, want := range []string{"IDP_AUDIENCE is required", "APP_BASE_URL is required in production", "JWT_SECRET is required in production"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not include %q", err, want)
+			}
+		}
+
+		short := "hunter2-but-short"
+		_, err = production(map[string]string{"APP_BASE_URL": " ", "JWT_SECRET": short})
+		if err == nil {
+			t.Fatal("load accepted a short secret and a blank origin")
+		}
+		got := err.Error()
+		if !strings.Contains(got, "APP_BASE_URL is required in production") || !strings.Contains(got, "JWT_SECRET must be at least 32 bytes in production") {
+			t.Errorf("error = %q", got)
+		}
+		if strings.Contains(got, short) || strings.Contains(got, "17") {
+			t.Errorf("the secret or its length was reported: %q", got)
+		}
+	})
+
+	t.Run("neither is required outside production", func(t *testing.T) {
+		for _, nodeEnv := range []string{"", "development", "test"} {
+			c, err := production(map[string]string{"NODE_ENV": nodeEnv, "APP_BASE_URL": "", "JWT_SECRET": ""})
+			if err != nil {
+				t.Errorf("NODE_ENV=%q: load refused: %v", nodeEnv, err)
+			}
+			if got := c.ProductionProblems(); len(got) != 0 {
+				t.Errorf("NODE_ENV=%q: problems = %q", nodeEnv, got)
+			}
+		}
+	})
 }

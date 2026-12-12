@@ -588,6 +588,50 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     job: `golang.org/x/oauth2/google` finds the Pub/Sub credentials (73).
     *If wrong:* `go get github.com/coreos/go-oidc/v3` brings it back.
 
+79. **identity's signing keys are kept through an outage, for an hour.**
+    The key set was ported with jose's timings (decision 4): fetched keys
+    are used for 10 minutes, and when the refetch then failed, the set was
+    dropped and every signed-in request answered 503, with every request
+    trying the fetch again. So an identity restart or outage longer than
+    what was left of the 10 minutes took haruspex down for signed-in
+    readers, though the keys in hand would still have verified their
+    tokens. Now a failed refetch keeps the last good set for an hour past
+    its 10 minutes (`jwksStaleGrace` in `api/internal/auth/jwks.go`), and
+    while it is in use identity is asked again in the background at most
+    every 30 seconds, so no request waits on an identity that is down.
+    Both the switch to the old set and the recovery are logged at warn, and
+    the end of the hour at error. An hour because identity's access tokens
+    live an hour: by then every token that existed when identity went away
+    has expired, and identity issues none while it is down, so a longer
+    grace serves nobody. It is also the bound on the cost: a key identity
+    has rotated out and revoked is honoured for at most 70 minutes after the
+    last successful fetch, and only while the fetch keeps failing. Unchanged:
+    the first refetch after the 10 minutes is still made while the request
+    waits; an unknown `kid` still triggers a refetch at most once per 30
+    seconds (and while the old set is in use, it is an outage, 503, not a
+    verdict); with no set ever fetched, or after the hour, every request
+    waits on one shared fetch and answers 503 when it fails, as before; and
+    a token is still refused (401) only for something wrong with the token.
+    *If wrong:* shorten or zero `jwksStaleGrace`.
+
+80. **A production server refuses to start without `APP_BASE_URL` and a
+    `JWT_SECRET` of at least 32 bytes.** Without `APP_BASE_URL`, sign-in
+    built its redirect URI and mail links from the request's `Host` header;
+    without `JWT_SECRET`, impersonation and unsubscribe links fail, and a
+    short one is a weak key for both. When `NODE_ENV=production`, which the
+    image sets for every container, `config.Load` lists these with its other
+    problems and the server exits 1 (`config.ProductionProblems`). Outside
+    production both stay optional. Staging and prod set both; a bifrost
+    preview gets `APP_BASE_URL` from bifrost's registry (`{{ url self }}`)
+    and `JWT_SECRET` from its copy of staging's Secret, which is in the
+    container's `envFrom`. The fleet makes its secrets with
+    `secrets.token_urlsafe(32)`, 43 characters; a deployed secret shorter
+    than 32 bytes stalls the rollout (the old pods keep serving) until it is
+    replaced, which signs out impersonation sessions and invalidates
+    unsubscribe links in mail already sent. The smoke suite's server runs in
+    production mode, so its secret was lengthened.
+    *If wrong:* drop the append in `config.load`.
+
 81. **A renewal must be earned, and there are only so many of them.** Any
     visitor could make the server renew a session: a `refresh_token` cookie
     with a missing or unreadable `token` cookie counted as near expiry, and

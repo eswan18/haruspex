@@ -210,8 +210,8 @@ see decision 72.
 | `IDP_PUBLIC_URL` | Required. identity as browsers see it; also the expected token issuer |
 | `IDP_AUDIENCE` | Required. The audience session tokens must carry (`ethanswan:haruspex`) |
 | `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | Sign-in fails without them; the server still starts |
-| `APP_BASE_URL` | This app's public origin: OAuth redirect, mail links, the cross-site check |
-| `JWT_SECRET` | Keys impersonation cookies and unsubscribe links |
+| `APP_BASE_URL` | This app's public origin: OAuth redirect, mail links, the cross-site check. Required when `NODE_ENV=production` (DECISIONS 80) |
+| `JWT_SECRET` | Keys impersonation cookies and unsubscribe links. Required, and at least 32 bytes, when `NODE_ENV=production` |
 | `MCP_RESOURCE_URL` | The audience of bearer tokens; without it `/mcp` and bearer requests answer 503 |
 | `PUBSUB_TOPIC`, `GCP_PROJECT_ID` | Needed at the first publish, not at start |
 | `CSP_IMG_SRC`, `CSP_CONNECT_SRC` | Outside origins for the page's policy; see "Content security policy" |
