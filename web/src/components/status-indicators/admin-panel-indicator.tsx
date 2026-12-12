@@ -1,5 +1,3 @@
-"use client";
-
 import { usePathname } from "@/lib/navigation";
 import { StatusIndicator } from "./status-indicator";
 

@@ -674,9 +674,6 @@ when no timezone is passed. Prefer the `LocalDate` component
   in `EXTRA_DATE_KEYS`). Components receive real `Date`s. Never parse a date
   above the client.
 - The date pickers on the competition and prop forms show and take UTC.
-- `LocalDate` still carries `suppressHydrationWarning` from the Next app,
-  where the server rendered UTC before the browser re-rendered. Nothing
-  renders on a server now, so it is inert.
 - **There is deliberately no per-user timezone preference.** A DB-backed
   version (a `timezone` column on `users`, a settings UI, a
   timezone-constants file) was designed and rejected in favour of browser
