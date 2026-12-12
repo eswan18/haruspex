@@ -63,7 +63,6 @@ between the two halves is `docs/rewrite/API.md`.
 | `internal/notify` | Pub/Sub publishing, the notification registry, preferences, unsubscribe tokens and their two endpoints |
 | `internal/web` | Serves the built frontend and the page's content security policy |
 | `internal/testdb` | Test only: Postgres in Docker, the schema snapshot `schema.sql`, the non-owner role, factories |
-| `internal/deps` | A file behind a build tag that is never set; the only importer of `go-oidc` and `oauth2`, which keeps them in `go.mod` |
 
 Import rules: `rules` imports nothing from this module; `store` imports `db`
 only; `ops` may import `rules`, `store`, `db`, `notify`; `api` and `mcp`
