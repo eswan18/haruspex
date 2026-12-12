@@ -47,11 +47,11 @@ between the two halves is `docs/rewrite/API.md`.
 
 | Package | Job |
 |---|---|
-| `cmd/haruspex` | `main`: config, Sentry, the database pool, the startup schema check, listen. `routes.go` wires every package (one line each); `server.go` holds the middleware order and the non-page content security policy |
+| `cmd/haruspex` | `main`: config, Sentry, the database pool, the startup schema and role checks, listen. `routes.go` wires every package (one line each); `server.go` holds the middleware order and the non-page content security policy |
 | `cmd/gentypes` | Writes `web/src/api/types.gen.ts` from the registered Go wire types |
 | `cmd/genmanifest` | Writes `internal/schema/manifest_gen.go` from `db/migrations/` (run by `go generate`) |
 | `internal/config` | Every environment variable, read and validated once at start |
-| `internal/db` | The pool, `WithRLS`, `WithoutUser`, and classification of database errors |
+| `internal/db` | The pool, `WithRLS`, `WithoutUser`, classification of database errors, and the startup role check (`CheckRole`) |
 | `internal/schema` | The startup check: the database's migrations must equal the build's |
 | `internal/auth` | Sessions, token validation, refresh, impersonation, the OAuth routes, the bearer gate, and `/api/v1/me`, `/impersonation`, `/logout`, `/config` |
 | `internal/httpx` | JSON in and out, the error envelope, the cross-site check, request id, logging, panic recovery |
@@ -318,8 +318,11 @@ threshold above, in the same statement) and runs `fn` inside it
 (`db.User(id)`, or `db.Nobody` for an anonymous caller). Traps, all silent:
 
 - It works only for a non-owner role. Nothing is `FORCE ROW LEVEL
-  SECURITY`, so the owner bypasses every policy. Tests must use `testdb`'s
-  `App` pool, never `Owner`, except to seed and assert.
+  SECURITY`, so the owner bypasses every policy (so do a superuser and a
+  `BYPASSRLS` role). The server now refuses to start as such a role (see
+  "The startup role check"), but code that is handed a pool is not checked:
+  tests must use `testdb`'s `App` pool, never `Owner`, except to seed and
+  assert.
 - A query on the bare pool is **anonymous**, not an error: it sees what a
   signed-out visitor sees. Use the bare pool only for tables with no
   policies (users, categories, feature_flags, kysely_migration).
@@ -336,6 +339,22 @@ a newer schema). It prints what differs and exits 1, which keeps a pod out of
 rotation. It never applies migrations, and it fails closed everywhere,
 including locally. The Node runner (`db/runner/`) checks the same thing after
 migrating, against its own copy of the list, `db/runner/manifest.ts`.
+
+### The startup role check
+
+Right after the schema check, `db.CheckRole` (`api/internal/db/role.go`)
+refuses to start when the role the pool connects as (`current_user`, not a
+fixed name) is exempt from row-level security: a superuser, a `BYPASSRLS`
+role, or the owner of a table with row-level security, directly or through
+membership it inherits. The pod has two secrets that both arrive as
+`DATABASE_URL`, the owner's for the `migrate` initContainer and `app_user`'s
+for the app; swapped, every policy would silently be skipped. It lists every
+reason at once and exits 1, and treats a failure to ask as a refusal. On
+success it logs the role name at info level. It fails closed everywhere;
+local development, `testdb`'s `App` pool and the smoke suite all connect as
+`app_user`, which passes. Owning a `v_` view is deliberately not a failure:
+the views over tables with policies are `security_invoker`, so their owner
+does not matter (DECISIONS.md, 77).
 
 ### Adding a migration
 

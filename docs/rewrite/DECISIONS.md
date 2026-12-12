@@ -561,6 +561,23 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     parameters", as a non-positive one already was. The mock models the
     refusal and the mock-truth check asks for it.
 
+77. **The server refuses to start as a role that row-level security does
+    not apply to.** Next to the schema check, `db.CheckRole`
+    (`api/internal/db/role.go`) reads `current_user` and fails when it is a
+    superuser, has `BYPASSRLS`, or owns a table with row-level security,
+    directly or through membership it inherits (`pg_has_role(current_user,
+    relowner, 'USAGE')`, which is how Postgres itself decides "owner" here).
+    Nothing checked this before: the app's and the migrations'
+    connection strings both arrive as `DATABASE_URL`, are set by hand, and
+    a swap would have turned every policy off with no error anywhere.
+    Owning a `v_` view is not a failure: every view over a table with
+    policies is `security_invoker`, so the policies apply to the reader
+    whoever owns the view, and a view that were not would apply them as its
+    owner, which is then this same role. Membership in the owner without
+    `INHERIT` passes, since the app never `SET ROLE`s. *If wrong:* a deploy
+    whose new pods exit 1 while the old ones keep serving; the message names
+    the role and each reason.
+
 78. **Sign-in uses neither `go-oidc` nor `oauth2`, and `go-oidc` is gone
     from `go.mod`.** Decision 3 named both for
     sign-in, but `internal/auth` was written on `net/http` and `go-jose`
