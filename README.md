@@ -197,6 +197,31 @@ than produced by a build, so tests, lint and type checks work on a fresh
 checkout. The checks listed under "How do I make a new migration?" buy back
 the guarantee that they cannot drift from `db/migrations/`.
 
+#### The startup role check
+
+**The server also refuses to start when the database role it connects as is
+exempt from row-level security**, because every authorization rule lives in
+row-level security policies and nothing is `FORCE ROW LEVEL SECURITY`. A
+superuser, a role with `BYPASSRLS`, and the owner of the tables (or a role
+that inherits the owner's privileges through membership) all skip every
+policy without an error, so every private competition would be visible to
+everyone. The pod carries two secrets that both arrive as `DATABASE_URL`:
+the owner's, for the `migrate` initContainer
+(`haruspex_<env>_migrate_database_url`), and `app_user`'s, for the server
+(`haruspex_<env>_database_url`). This check is what catches the two being
+swapped.
+
+It runs right after the migration check, from `api/cmd/haruspex/main.go`, and
+lives in `api/internal/db/role.go`. It asks about whichever role the
+connection is (`current_user`), so a properly restricted role under another
+name passes. On a refusal it logs "Refusing to start: the database role is
+exempt from row-level security", prints the role and every reason (with each
+table and its owner), and exits non-zero; a database error while asking is a
+refusal too. On success it logs the role name, so a deploy's logs show which
+role the server runs as. Like the migration check, it fails closed everywhere,
+local development included; `local-pg-container.yaml` creates `app_user` for
+exactly this.
+
 #### Applying migrations from inside the image
 
 The check above refuses to start a server whose database is behind. Something
