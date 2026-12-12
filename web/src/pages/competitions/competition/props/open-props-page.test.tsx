@@ -10,6 +10,7 @@ import { forecastsHandlers } from "@/mocks/forecasts";
 import { users } from "@/mocks/fixtures";
 import { failEndpoint, sessionHandlers } from "@/mocks/handlers";
 import { renderApp } from "@/test/render";
+import type { PropWithUserForecast } from "@/api/types.gen";
 
 import {
   allProps,
@@ -225,6 +226,72 @@ describe("/competitions/[competitionId]/props/open", () => {
       await waitFor(() =>
         expect(row(doneBinary.prop_text).queryByRole("button", { name: "Save" })).toBeNull(),
       );
+    });
+
+    describe("a half-entered choice forecast survives saving another row", () => {
+      /**
+       * Types half a pick-one entry for oneOfProp, then saves the binary row,
+       * whose save refetches the list. `refetched` is what the list holds by
+       * then; the half entry must still be there either way.
+       */
+      async function enterThenSaveOther(refetched: PropWithUserForecast[]) {
+        let current = allProps;
+        const create = recorder("post", "/forecasts", { id: 300 });
+        let reads = 0;
+        renderApp("/competitions/1/props/open?tab=all", {
+          handlers: [
+            create.handler,
+            http.get(apiPath("/props/with-forecasts"), () => {
+              ++reads;
+              return HttpResponse.json(current);
+            }),
+            ...world(),
+          ],
+        });
+        const user = userEvent.setup();
+        await screen.findByRole("link", { name: oneOfProp.prop_text });
+        await setPercent(user, row(oneOfProp.prop_text).getByLabelText("Your forecast for Red, percent"), "50");
+        expect(row(oneOfProp.prop_text).getByText("50%")).toBeInTheDocument();
+        current = refetched;
+        const before = reads;
+        await setPercent(user, row(todoBinary.prop_text).getByLabelText("Your forecast, percent"), "65");
+        await user.click(row(todoBinary.prop_text).getByRole("button", { name: "Save" }));
+        await screen.findByText("Forecast recorded");
+        await waitFor(() => expect(reads).toBeGreaterThan(before));
+        // Let the refetched list render.
+        await waitFor(() =>
+          expect(row(todoBinary.prop_text).queryByText(/To do/)).toBeNull(),
+        );
+        return row(oneOfProp.prop_text);
+      }
+
+      it("when another reader's forecast moved its community average", async () => {
+        const r = await enterThenSaveOther(
+          allProps.map((p) =>
+            p.prop_id === todoBinary.prop_id
+              ? { ...p, user_forecast: 0.65, user_forecast_id: 300 }
+              : p.prop_id === oneOfProp.prop_id
+                ? {
+                    ...p,
+                    options: p.options.map((o) => ({ ...o, community_average: 0.4 })),
+                  }
+                : p,
+          ),
+        );
+        expect(r.getByLabelText("Your forecast for Red, percent")).toHaveValue("50");
+        expect(r.getByText("50%")).toBeInTheDocument();
+      });
+
+      it("when nothing about it changed", async () => {
+        const r = await enterThenSaveOther(
+          allProps.map((p) =>
+            p.prop_id === todoBinary.prop_id
+              ? { ...p, user_forecast: 0.65, user_forecast_id: 300 }
+              : p,
+          ),
+        );
+        expect(r.getByLabelText("Your forecast for Red, percent")).toHaveValue("50");
+      });
     });
 
     it("shows the API's message in a toast when a forecast is refused", async () => {

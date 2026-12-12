@@ -11,6 +11,19 @@
 #
 # When a bump breaks PR Checks, .github/workflows/bump-fix.yml lets the factory
 # agent try to repair the call sites, under the limits in .github/guard.
+#
+# The last two entries are different: they change the workflows and the
+# Dockerfile, which no bot may change unread. Guard fails on them (they are
+# outside what .github/guard/policy.ts lets a bot touch), bump-fix.yml never
+# merges them (they are not dependency manifests) and, once PR Checks passes,
+# labels them ready-for-review for the owner, who reads them and merges past
+# Guard. They are notices more than chores: the tags they change float to the
+# newest patch already, so a pull request here means a new minor or major.
+#
+# Neither covers the Go toolchain itself. api/go.mod's `go` line pins it, and
+# Dependabot does not keep that line current. What says it has gone stale is
+# .github/workflows/govulncheck.yml, which scans with that version every week
+# and fails once a fixed standard-library vulnerability is reachable.
 version: 2
 updates:
   # The tools package: the migration runner, the browser suite, the guard's tests.
@@ -50,6 +63,43 @@ updates:
   # The Go server.
   - package-ecosystem: "gomod"
     directory: "/api"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Chicago"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - "minor"
+          - "patch"
+  # The actions the workflows use, at their major-version tags.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Chicago"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - "minor"
+          - "patch"
+  # The Dockerfile's base images, node and golang. A golang pull request
+  # changes only the tag, and the image build fails unless api/go.mod's `go`
+  # line names the same minor release: add that change to the pull request
+  # (and run the checks on the new Go) or close it.
+  - package-ecosystem: "docker"
+    directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"

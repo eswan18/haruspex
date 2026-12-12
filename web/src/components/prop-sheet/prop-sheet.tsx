@@ -1,5 +1,3 @@
-"use client";
-
 import React, { useRef, useState } from "react";
 import Link from "@/components/link";
 
@@ -352,7 +350,7 @@ export function PropSheet({
           <span>
             {due ? <>Forecasts due <LocalDate date={due} includeTime /></> : "No forecast deadline"}
             {left && (
-              <span className="left" suppressHydrationWarning>
+              <span className="left">
                 {" "}
                 · {left}
               </span>

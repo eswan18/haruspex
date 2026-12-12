@@ -443,6 +443,21 @@ When a bump breaks the checks, the agent gets up to three tries at fixing the
 code that calls the new versions. It may not touch tests or the manifests, or
 add tests. A bump the agent has pushed a fix to always waits for the owner.
 
+Dependabot also proposes new versions of the GitHub Actions the workflows use
+and of the Dockerfile's base images (`node`, `golang`). Those pull requests
+change workflows or the Dockerfile, so `Guard` fails on them and they are
+never merged automatically: once `PR Checks` passes they are labelled
+`ready-for-review`, and the owner reads them and merges past `Guard`. A
+`golang` one must be taken together with `api/go.mod`'s `go` line (the image
+build fails if the two name different minor releases).
+
+The Go toolchain is pinned by `api/go.mod`'s `go` line, which CI and the image
+both follow, and which Dependabot does not raise. The `Vulnerability Scan`
+workflow (`govulncheck.yml`) runs every Monday, after each merge and on
+pull requests that change `api/go.mod` or `api/go.sum`; when it reports a
+standard-library vulnerability, raise the `go` line to the patch release it
+names. It is not a required check, so a new advisory blocks nothing.
+
 ### Before promoting to production
 
 Read what merged without a reader, then remove the label from each:
@@ -485,6 +500,7 @@ gh pr list --state merged --label unreviewed
 | `.github/guard/sensitive.ts`, `.github/guard/merge-review.ts` | What must be read before it merges. |
 | `.github/workflows/pr-checks.yml` | `PR Checks` and `Smoke`, which every pull request must pass. |
 | `.github/dependabot.yml` | What Dependabot proposes, and when. |
+| `.github/workflows/govulncheck.yml` | The weekly vulnerability scan of the Go server; not a required check. |
 | `tests/guard/` | Tests of the rules (`npm run test:guard`). |
 
 The reasoning behind the design is in
