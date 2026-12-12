@@ -244,12 +244,15 @@ func TestRefresh(t *testing.T) {
 		}
 	})
 
-	t.Run("a token that is not a JWT at all, with a refresh token, is refreshed", func(t *testing.T) {
+	// Ported as a quirk ("is refreshed"), changed on purpose (DECISIONS.md,
+	// 81): a refresh needs a token identity signed, so that a made-up pair of
+	// cookies cannot make the server write to the database and call identity.
+	t.Run("a token that is not a JWT at all, with a refresh token, is not refreshed", func(t *testing.T) {
 		w := newRefreshWorld(t, time.Hour)
 		rec := w.do("GET", "/api/v1/echo", withCookie("token", "garbage"), withCookie("refresh_token", w.refreshToken))
-		wantUser(t, decodeBody(t, rec), w.userID)
-		if w.idp.refreshCount() != 1 {
-			t.Fatalf("refreshes = %d", w.idp.refreshCount())
+		wantAnonymous(t, decodeBody(t, rec))
+		if w.idp.refreshCount() != 0 || len(rec.Header().Values("Set-Cookie")) != 0 {
+			t.Fatalf("refreshes = %d, cookies %v", w.idp.refreshCount(), rec.Header().Values("Set-Cookie"))
 		}
 	})
 
