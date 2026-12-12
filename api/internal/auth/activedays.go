@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 )
 
@@ -32,15 +34,30 @@ func (s *Service) recordActiveDay(userID int64) {
 	s.background.Add(1)
 	go func() {
 		defer s.background.Done()
+		// A panic here must not take the process down from this goroutine.
+		// It counts as a failed write: the mark is forgotten so a later
+		// request tries again.
+		defer func() {
+			if rec := recover(); rec != nil {
+				s.forgetActiveDay(userID, day)
+				slog.Error("Recording an active day panicked", "userId", userID, "day", day,
+					"panic", fmt.Sprint(rec), "stack", string(debug.Stack()))
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), activeDayTimeout)
 		defer cancel()
 		if err := s.users.RecordActiveDay(ctx, userID, day); err != nil {
-			s.activeMu.Lock()
-			if s.activeDays[userID] == day {
-				delete(s.activeDays, userID)
-			}
-			s.activeMu.Unlock()
+			s.forgetActiveDay(userID, day)
 			slog.Warn("Failed to record an active day", "userId", userID, "day", day, "error", err)
 		}
 	}()
+}
+
+// forgetActiveDay drops the mark for userID, if it is still day's.
+func (s *Service) forgetActiveDay(userID int64, day string) {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	if s.activeDays[userID] == day {
+		delete(s.activeDays, userID)
+	}
 }

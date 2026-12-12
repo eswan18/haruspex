@@ -72,10 +72,12 @@ type Config struct {
 	MCPResourceURL string
 	// AppBaseURL (APP_BASE_URL) is this app's public origin, used for
 	// every absolute URL because TLS ends before the pod. Empty means
-	// callers fall back to the request's origin.
+	// callers fall back to the request's origin. Required in production
+	// (ProductionProblems); optional otherwise.
 	AppBaseURL string
 	// JWTSecret (JWT_SECRET) keys impersonation cookies and unsubscribe
-	// links. Optional at start, as before; those features fail without it.
+	// links; those features fail without it. In production it is required
+	// and must be at least MinJWTSecretBytes (ProductionProblems).
 	JWTSecret Secret
 
 	// PubSubTopic and GCPProjectID (PUBSUB_TOPIC, GCP_PROJECT_ID) are
@@ -126,6 +128,37 @@ type Config struct {
 
 // Production reports whether NODE_ENV is "production".
 func (c Config) Production() bool { return c.NodeEnv == "production" }
+
+// MinJWTSecretBytes is the shortest JWT_SECRET production should run with. It
+// keys the HMAC on impersonation cookies (which make a site admin of whoever
+// holds a valid one) and on unsubscribe links, so it should be at least as
+// long as the SHA-256 digest it keys. The fleet makes its secrets with
+// Python's secrets.token_urlsafe(32): 43 characters.
+const MinJWTSecretBytes = 32
+
+// ProductionProblems lists what a production process (NODE_ENV=production)
+// may not start without: APP_BASE_URL, without which sign-in would build its
+// redirect URI from the request's Host header, and a JWT_SECRET of at least
+// MinJWTSecretBytes. Empty when not in production. Load appends them to its
+// own problems, so every one is listed at once and the server refuses to
+// start (DECISIONS.md, 80).
+func (c Config) ProductionProblems() []string {
+	if !c.Production() {
+		return nil
+	}
+	var problems []string
+	if strings.TrimSpace(c.AppBaseURL) == "" {
+		problems = append(problems, "APP_BASE_URL is required in production")
+	}
+	switch n := len(c.JWTSecret.Reveal()); {
+	case n == 0:
+		problems = append(problems, "JWT_SECRET is required in production")
+	case n < MinJWTSecretBytes:
+		// The length itself is not said: it is a fact about a secret.
+		problems = append(problems, fmt.Sprintf("JWT_SECRET must be at least %d bytes in production", MinJWTSecretBytes))
+	}
+	return problems
+}
 
 // Load reads the environment. Every missing required variable is reported in
 // one error, so a misconfigured deploy is fixed in one pass. The error never
@@ -197,6 +230,8 @@ func load(getenv func(string) string) (Config, error) {
 			c.Port = port
 		}
 	}
+
+	problems = append(problems, c.ProductionProblems()...)
 
 	if len(problems) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %s", strings.Join(problems, "; "))

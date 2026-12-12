@@ -273,7 +273,7 @@ func (p *PubSubPublisher) Close() error {
 // PUBSUB_EMULATOR_HOST set, as the client library honoured, requests go to
 // the emulator over plain HTTP with no credentials.
 func newPubSubSink(ctx context.Context, projectID, topic string) (sink, error) {
-	client := &http.Client{Timeout: publishAttemptTimeout}
+	client := pubSubHTTPClient()
 	if host := os.Getenv("PUBSUB_EMULATOR_HOST"); host != "" {
 		return newHTTPSink(client, "http://"+host, nil, projectID, topic), nil
 	}
@@ -291,6 +291,22 @@ func newPubSubSink(ctx context.Context, projectID, topic string) (sink, error) {
 		return t.AccessToken, nil
 	}
 	return newHTTPSink(client, pubSubEndpoint, token, projectID, topic), nil
+}
+
+// pubSubHTTPClient is the client the real sink publishes with: one attempt
+// is bounded by publishAttemptTimeout, and a redirect is not followed. Go's
+// client re-sends a POST's body on a 307 or 308, and its Authorization
+// header too when the new host is the same or a subdomain; Pub/Sub has no
+// reason to redirect a publish. The redirect itself comes back as the
+// answer, so it fails the publish as a refusal (not retried) whose message
+// names the status.
+func pubSubHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: publishAttemptTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 const (

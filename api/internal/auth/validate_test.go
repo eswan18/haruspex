@@ -747,7 +747,10 @@ func TestKeySourceUnreachable(t *testing.T) {
 		}
 	})
 
-	t.Run("stale keys are not used when the refetch fails", func(t *testing.T) {
+	// Until decision 79 this was "stale keys are not used when the refetch
+	// fails", and the last request below was ErrKeysUnreachable. The stale
+	// set's later life is tested in jwks_test.go.
+	t.Run("stale keys are used when the refetch fails", func(t *testing.T) {
 		w := newValidatorWorld(t)
 		if _, err := w.v.ValidateSession(ctx, w.idp.sessionToken(subPat)); err != nil {
 			t.Fatal(err)
@@ -760,8 +763,11 @@ func TestKeySourceUnreachable(t *testing.T) {
 			t.Fatalf("within the cache lifetime an outage must not matter: %v", err)
 		}
 		w.clock.Advance(time.Minute)
-		if _, err := w.v.ValidateSession(ctx, w.idp.sessionToken(subPat)); !errors.Is(err, ErrKeysUnreachable) {
-			t.Fatalf("err = %v, want ErrKeysUnreachable", err)
+		if _, err := w.v.ValidateSession(ctx, w.idp.sessionToken(subPat)); err != nil {
+			t.Fatalf("past the cache lifetime the last set is kept through an outage: %v", err)
+		}
+		if got := w.idp.hits(); got != 2 {
+			t.Fatalf("JWKS fetched %d times, want 2 (the refetch was tried)", got)
 		}
 	})
 
