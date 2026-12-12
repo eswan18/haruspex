@@ -7,7 +7,11 @@ import { isBinaryForecast } from "@/lib/binary-forecast";
 import { useSearchParams } from "@/lib/navigation";
 import { loading } from "@/routes/loading";
 
-import { CompetitionGate, type GrantedAccess } from "../competition-gate";
+import {
+  CompetitionGate,
+  useCompetitionIdParam,
+  type GrantedAccess,
+} from "../competition-gate";
 
 /**
  * `/competitions/:competitionId/forecast-stats` (frontend.md §2.2, page 9; was
@@ -17,18 +21,30 @@ import { CompetitionGate, type GrantedAccess } from "../competition-gate";
  * in the browser from E20 with the old pure builder, unchanged.
  */
 export default function ForecastStatsPage() {
+  const competitionId = useCompetitionIdParam();
+  // Started beside the gate's reads (see `useCompetitionIdParam`). E20 has no
+  // id to hold back on, so an unknown one holds it back here.
+  const forecasts = useForecasts(
+    { competition_id: competitionId },
+    { enabled: competitionId !== undefined },
+  );
   return (
     <CompetitionGate>
-      {(access) => <ForecastStatsBody access={access} />}
+      {(access) => <ForecastStatsBody access={access} forecasts={forecasts} />}
     </CompetitionGate>
   );
 }
 
-function ForecastStatsBody({ access }: { access: GrantedAccess }) {
+function ForecastStatsBody({
+  access,
+  forecasts,
+}: {
+  access: GrantedAccess;
+  forecasts: ReturnType<typeof useForecasts>;
+}) {
   const { competition, user } = access;
   const view = useSearchParams().get("view");
   const tab: Tab = TAB_IDS.includes(view as Tab) ? (view as Tab) : "divisive";
-  const forecasts = useForecasts({ competition_id: competition.id });
 
   if (forecasts.error) {
     return <ApiErrorPage error={forecasts.error} notFoundAsError />;
