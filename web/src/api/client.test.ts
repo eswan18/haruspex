@@ -370,7 +370,9 @@ describe("browser session renewal", () => {
       String(input).endsWith("/session/renew"),
     );
     expect(call?.[1]?.keepalive).toBe(true);
-    expect(call?.[1]?.signal).toBeUndefined();
+    // Its own timeout signal, never the cancelled caller's.
+    expect(call?.[1]?.signal).not.toBe(controller.signal);
+    expect(call?.[1]?.signal?.aborted).toBe(false);
     expect(rotations).toBe(1);
     expect(writes).toBe(1);
   });
@@ -392,5 +394,222 @@ describe("browser session renewal", () => {
     await api.get("/me");
     await api.post("/thing");
     expect(expected).toBe("3/12");
+  });
+});
+
+const challenge = () =>
+  new HttpResponse(null, {
+    status: 428,
+    headers: { "Haruspex-Session": "renew" },
+  });
+
+/** Swaps `window.location` for one whose `reload` is a spy, for the test's duration. */
+function stubReload(): { reload: ReturnType<typeof vi.fn>; restore: () => void } {
+  const real = Object.getOwnPropertyDescriptor(window, "location");
+  if (!real) throw new Error("window.location has no descriptor");
+  const reload = vi.fn();
+  const location = window.location;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: { origin: location.origin, href: location.href, reload },
+  });
+  return {
+    reload,
+    restore: () => Object.defineProperty(window, "location", real),
+  };
+}
+
+/** Settles `promise` into a tag, or "pending" if it has not settled by the next macrotask. */
+async function state(promise: Promise<unknown>): Promise<string> {
+  const settled = promise.then(
+    () => "resolved",
+    (err: unknown) => `rejected: ${err instanceof Error ? err.message : String(err)}`,
+  );
+  const pending = new Promise<string>((resolve) =>
+    setTimeout(() => resolve("pending"), 0),
+  );
+  return Promise.race([settled, pending]);
+}
+
+describe("browser session: the account changed (409)", () => {
+  const changed = () =>
+    HttpResponse.json(
+      { error: { code: "UNAUTHORIZED", message: "The signed-in account changed" } },
+      { status: 409, headers: { "Haruspex-Session": "changed" } },
+    );
+
+  it("reloads the page and settles nothing the page would show meanwhile", async () => {
+    const { reload, restore } = stubReload();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      server.use(http.post(apiPath("/thing"), changed));
+      const call = api.post("/thing");
+      // Give the response time to arrive without letting fake time pass.
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      const tag = state(call);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await tag).toBe("pending");
+    } finally {
+      vi.useRealTimers();
+      restore();
+    }
+  });
+
+  it("still fails, with the server's message, if the reload never happens", async () => {
+    const { reload, restore } = stubReload();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      server.use(http.get(apiPath("/thing"), changed));
+      const call = failure(() => api.get("/thing"));
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(10_000);
+      const err = await call;
+      expect(err).toMatchObject({
+        status: 409,
+        code: "UNAUTHORIZED",
+        message: "The signed-in account changed",
+      });
+    } finally {
+      vi.useRealTimers();
+      restore();
+    }
+  });
+
+  it("lets the caller's own abort through while it waits for the reload", async () => {
+    const { reload, restore } = stubReload();
+    try {
+      server.use(http.get(apiPath("/thing"), changed));
+      const controller = new AbortController();
+      const call = api.get("/thing", { signal: controller.signal });
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+      controller.abort();
+      await expect(call).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("browser session renewal: failures", () => {
+  it("a refused renewal is the request's failure, with the renewal's message, and is not retried", async () => {
+    let writes = 0;
+    let rotations = 0;
+    server.use(
+      http.post(apiPath("/thing"), () => {
+        ++writes;
+        return challenge();
+      }),
+      http.post(apiPath("/session/renew"), () => {
+        ++rotations;
+        return apiError(503, "UNKNOWN_ERROR", "Sign-in is temporarily unavailable. Try again shortly.");
+      }),
+    );
+    const err = await failure(() => api.post("/thing"));
+    expect(err).toMatchObject({
+      status: 503,
+      message: "Sign-in is temporarily unavailable. Try again shortly.",
+    });
+    expect(writes).toBe(1);
+    expect(rotations).toBe(1);
+  });
+
+  it("a renewal that never got an answer is a network failure", async () => {
+    server.use(
+      http.get(apiPath("/thing"), challenge),
+      http.post(apiPath("/session/renew"), () => HttpResponse.error()),
+    );
+    const err = await failure(() => api.get("/thing"));
+    expect(err).toMatchObject({ status: 0, message: NETWORK_MESSAGE });
+  });
+
+  it("gives up on a renewal after a timeout, frees the lock, and fails as the network", async () => {
+    const timeout = new AbortController();
+    const timed = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+    let rotations = 0;
+    server.use(
+      http.get(apiPath("/thing"), challenge),
+      http.post(apiPath("/session/renew"), async () => {
+        ++rotations;
+        // Hangs until the request is aborted.
+        await new Promise(() => {});
+        return noContent();
+      }),
+    );
+    const call = failure(() => api.get("/thing"));
+    await vi.waitFor(() => expect(rotations).toBe(1));
+    expect(timed).toHaveBeenCalledWith(25_000);
+    timeout.abort(new DOMException("signal timed out", "TimeoutError"));
+    expect(await call).toMatchObject({ status: 0, message: NETWORK_MESSAGE });
+    timed.mockRestore();
+
+    // The cross-tab lock was released: sign-out, which takes it, goes through.
+    server.use(http.post(apiPath("/logout"), () => noContent()));
+    await expect(api.post("/logout")).resolves.toBeUndefined();
+  });
+
+  it("sends the renewal as a keepalive with its own timeout, never the caller's signal", async () => {
+    const seen = vi.spyOn(globalThis, "fetch");
+    let ready = false;
+    server.use(
+      http.get(apiPath("/thing"), () =>
+        ready ? HttpResponse.json({ ok: true }) : challenge(),
+      ),
+      http.post(apiPath("/session/renew"), () => {
+        ready = true;
+        return noContent();
+      }),
+    );
+    const controller = new AbortController();
+    await api.get("/thing", { signal: controller.signal });
+    const call = seen.mock.calls.find(([input]) =>
+      String(input).endsWith("/session/renew"),
+    );
+    expect(call?.[1]?.keepalive).toBe(true);
+    expect(call?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(call?.[1]?.signal).not.toBe(controller.signal);
+  });
+
+  it("retries once after a successful renewal: a second 428 is the request's failure", async () => {
+    let reads = 0;
+    let rotations = 0;
+    server.use(
+      http.get(apiPath("/thing"), () => {
+        ++reads;
+        return HttpResponse.json(
+          { error: { code: "UNAUTHORIZED", message: "Session renewal required" } },
+          { status: 428, headers: { "Haruspex-Session": "renew" } },
+        );
+      }),
+      http.post(apiPath("/session/renew"), () => {
+        ++rotations;
+        return noContent();
+      }),
+    );
+    const err = await failure(() => api.get("/thing"));
+    expect(err.status).toBe(428);
+    expect(reads).toBe(2);
+    expect(rotations).toBe(1);
+  });
+
+  it("concurrent requests share one renewal", async () => {
+    let ready = false;
+    let rotations = 0;
+    const release = gate();
+    server.use(
+      http.get(apiPath("/thing/:n"), ({ params }) =>
+        ready ? HttpResponse.json({ n: Number(params.n) }) : challenge(),
+      ),
+      http.post(apiPath("/session/renew"), async () => {
+        ++rotations;
+        await release.promise;
+        ready = true;
+        return noContent();
+      }),
+    );
+    const calls = [1, 2, 3].map((n) => api.get(`/thing/${n}`));
+    await vi.waitFor(() => expect(rotations).toBe(1));
+    release.resolve();
+    await expect(Promise.all(calls)).resolves.toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
+    expect(rotations).toBe(1);
   });
 });

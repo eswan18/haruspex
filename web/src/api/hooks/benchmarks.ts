@@ -12,12 +12,17 @@ import type {
 
 const path = (id: number) => `/competitions/${id}/benchmarks`;
 
-export function useBenchmarks(id: number, manage = false, options: QueryOptions = {}) {
+/** A competition's benchmarks; `undefined` (not yet known) holds the request back. */
+export function useBenchmarks(
+  id: number | undefined,
+  manage = false,
+  options: QueryOptions = {},
+) {
   return useQuery({
-    enabled: options.enabled ?? true,
-    queryKey: keys.competitions.benchmarks(id, manage),
+    enabled: id !== undefined && (options.enabled ?? true),
+    queryKey: keys.competitions.benchmarks(id ?? -1, manage),
     queryFn: ({ signal }) =>
-      api.get<Benchmark[]>(path(id), { signal, query: { manage } }),
+      api.get<Benchmark[]>(path(id!), { signal, query: { manage } }),
   });
 }
 

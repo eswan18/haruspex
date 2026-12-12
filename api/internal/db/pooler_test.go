@@ -21,9 +21,14 @@ import (
 //	docker run -d --name hx-pg --network hx-pooler -e POSTGRES_PASSWORD=pw postgres:17-alpine
 //	docker run -d --name hx-bouncer --network hx-pooler -p 127.0.0.1:6543:5432 \
 //	  -e DB_HOST=hx-pg -e DB_USER=postgres -e DB_PASSWORD=pw -e DB_NAME=postgres \
-//	  -e POOL_MODE=transaction -e DEFAULT_POOL_SIZE=3 -e AUTH_TYPE=md5 edoburu/pgbouncer
+//	  -e POOL_MODE=transaction -e DEFAULT_POOL_SIZE=3 -e AUTH_TYPE=scram-sha-256 edoburu/pgbouncer
 //	POOLER_DATABASE_URL='postgres://postgres:pw@127.0.0.1:6543/postgres?sslmode=disable' \
 //	  go test ./internal/db -run TestBehindATransactionPooler -v
+//
+// AUTH_TYPE must be scram-sha-256. Postgres 14 and later store passwords as
+// SCRAM, and with md5 PgBouncer cannot log in to the server ("server login
+// failed: wrong password type"), so every query fails and the test reports
+// that rather than anything about pooling.
 //
 // The pooler hands a server connection to another client as soon as the
 // server says it is ready, so a query sent in two round trips can have its

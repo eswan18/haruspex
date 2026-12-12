@@ -1,9 +1,8 @@
 module github.com/eswan18/haruspex/api
 
-go 1.26.0
+go 1.26.12
 
 require (
-	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/getsentry/sentry-go v0.50.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/jackc/pgx/v5 v5.13.0

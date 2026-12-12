@@ -363,9 +363,11 @@ function ChoiceCard({
   onDraft: (values: ChoiceEntryValues) => void;
   nav: CardNav;
 }) {
-  // Seeded once and then held while the card is up. Every save refetches the
-  // whole list, which hands this prop new options, and the hook drops an
-  // entry in progress whenever its options change.
+  // Seeded once and then held while the card is up. The copy is how the run's
+  // draft reaches the hook, which starts from `prop.options`; holding it also
+  // keeps the card's options as they were when it came up. (The hook no
+  // longer drops an entry in progress on a refetch, so holding is not what
+  // protects the reader's input now.)
   const [held] = useState(() => withChoiceValues(prop, seed));
   const choice = useChoiceForecastEntry(held, {
     showSuccessToast: false,
