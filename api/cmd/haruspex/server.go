@@ -17,6 +17,32 @@ const nonPagePolicy = "default-src 'none'; frame-ancestors 'none'; base-uri 'non
 // apiPrefix is the JSON API. The cross-site check guards exactly this.
 const apiPrefix = "/api/v1/"
 
+// mcpPath is the MCP server's one endpoint.
+const mcpPath = "/mcp"
+
+// requestTimeout is the deadline of every request to the JSON API and to
+// /mcp (httpx.WithDeadline). It bounds what a request holds, database
+// connections above all: with ten in the pool, ten requests stuck on a slow
+// or blocked query used to make every other request wait without limit.
+// Inside a transaction the database's own limits (db.DefaultLimits, 15 s a
+// statement) fire first and say why; the deadline is what ends the queries
+// on the bare pool and a wait for a free connection. It is 30 s because the
+// slowest legitimate requests are a session renewal that waits on identity
+// (bounded at 20 s by the refresh itself) and an announcement, which
+// publishes one event per reader, eight at a time, each normally answered in
+// well under a second. If Pub/Sub were slow enough for an announcement not
+// to fit, the publishes left at the deadline fail and are counted as failed
+// in its result, as they already were when the admin's browser went away.
+//
+// /mcp gets it too: it is served stateless, so every request is one POST
+// whose reply (JSON, or an event stream for older clients) ends when its
+// tool calls do, and there is no long-lived stream to cut (GET answers 405).
+//
+// Sign-in (/oauth/) does not: its callback makes two identity calls of up to
+// 15 s each, and its one database write is a single-row upsert. Nor do the
+// frontend's files, which touch no database and may be slow to download.
+const requestTimeout = 30 * time.Second
+
 // newHandler builds the whole HTTP surface: the registered routes, the
 // frontend behind them, and the middleware around both.
 func newHandler(d Deps, frontend *web.Handler) http.Handler {
@@ -36,7 +62,11 @@ func assemble(mux *http.ServeMux, d Deps, frontend http.Handler) http.Handler {
 	// is let off the same-origin half of the check (not the content type).
 	// Both sides use the one test, auth.HasAuthorization.
 	crossSite := httpx.CrossSite{AllowedOrigin: d.Config.AppBaseURL, Exempt: auth.HasAuthorization}
-	guarded := crossSite.Middleware(d.Auth.Middleware(routed))
+	// The deadline is outermost so it also bounds the session middleware's
+	// own database reads.
+	deadline := httpx.WithDeadline(requestTimeout)
+	guarded := deadline(crossSite.Middleware(d.Auth.Middleware(routed)))
+	mcp := deadline(routed)
 	top := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every response from this origin carries a content security
 		// policy. This one is for everything that is not a page: an API,
@@ -49,6 +79,10 @@ func assemble(mux *http.ServeMux, d Deps, frontend http.Handler) http.Handler {
 		// one-click POST) and /mcp are deliberately outside.
 		if strings.HasPrefix(r.URL.Path, apiPrefix) {
 			guarded.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == mcpPath {
+			mcp.ServeHTTP(w, r)
 			return
 		}
 		routed.ServeHTTP(w, r)
