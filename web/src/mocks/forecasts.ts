@@ -15,7 +15,14 @@ import {
   propWithUserForecast,
   props as propFixtures,
 } from "./builders";
-import { apiPath, noContent } from "./http";
+import { apiError, apiPath, noContent } from "./http";
+
+/** An E23 item the server accepts the shape of: both members, numbers. */
+function isOptionProbability(item: unknown): boolean {
+  if (typeof item !== "object" || item === null) return false;
+  const { option_id, probability } = item as Record<string, unknown>;
+  return typeof option_id === "number" && typeof probability === "number";
+}
 
 export interface ForecastsHandlerOptions {
   /** E20's rows before filtering. */
@@ -78,9 +85,21 @@ export function forecastsHandlers(
       HttpResponse.json({ id: options.createdId ?? 200 }),
     ),
     http.patch(apiPath("/forecasts/:id"), () => noContent()),
-    http.put(apiPath("/props/:id/choice-forecast"), () =>
-      HttpResponse.json({ id: options.createdId ?? 200 }),
-    ),
+    http.put(apiPath("/props/:id/choice-forecast"), async ({ request }) => {
+      // The server's body rule for a nested member (API.md §1.4): an item
+      // without its option id or probability, or with either null, is
+      // refused, never read as 0.
+      const body = (await request.json().catch(() => null)) as {
+        probabilities?: unknown;
+      } | null;
+      if (
+        Array.isArray(body?.probabilities) &&
+        !body.probabilities.every(isOptionProbability)
+      ) {
+        return apiError(400, "VALIDATION_ERROR", "Invalid request body");
+      }
+      return HttpResponse.json({ id: options.createdId ?? 200 });
+    }),
     http.get(apiPath("/competitions/:id/unforecasted-props"), () =>
       HttpResponse.json(options.unforecasted ?? [propFixtures.open]),
     ),

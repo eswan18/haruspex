@@ -524,3 +524,62 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     cluster), found by `golang.org/x/oauth2/google`. Transient failures are
     retried twice; a retry after a lost answer can publish an event twice,
     as the library could.
+
+## Added after the cutover (2026-12)
+
+83. **A missing or null member inside a request body is refused, as one at
+    the top is.** The decoder checked required members and nulls at the top
+    level only, so an object inside the body was decoded by `encoding/json`
+    alone, which leaves an absent or null member at its zero value. An E23
+    item `{"option_id": 5}` was saved as probability 0 (always for a
+    pick-several prop; for a pick-one prop whenever the other values summed
+    to 1), and an E27 item without `outcome` resolved that option as
+    `false`, with no error. The site's own forms always send both members;
+    API clients and bearer-token scripts were exposed. MCP was not: its input
+    schemas already refuse a missing or null `outcome`, and no tool records
+    a forecast. Now `decodeBody` holds every object in the body that is
+    decoded into a struct to the same two rules, and refuses a `null` element
+    of an array of such objects, with §1.4's 400 "Invalid request body": the
+    contract already listed these members as required ("both req"), and that
+    is the answer it gives for a missing required member. No message was
+    added and no type changed, so `types.gen.ts` is untouched. Inputs that
+    were already refused, under another message, now get the generic one: an
+    item without `option_id` in E23 or E27 ("Unknown option 0; Missing ...
+    for option N"), an E19 label without `text` (the field error "Options
+    cannot be blank") or `id` ("Options cannot be added or removed; ..."), and
+    a benchmark row without `prop_id` ("Row N (prop 0): invalid prop ID") or
+    an option without `option_id`. A benchmark option without `probability`
+    is the one exception: it keeps "Row N (prop P): missing option
+    probability", absent or `null`, because an admin pasting a long import
+    needs to be told which row is wrong (the member is `omitempty` with
+    `ts:"required"`, so the client's type is unchanged). Making the members
+    pointers was rejected: it would have made the generated TypeScript
+    nullable, or needed a tag to hide that, for each type, and left the next
+    nested type to be found the same way.
+
+84. **Removing a member and changing a role lock the competition's
+    membership first.** The last-admin guard counted the admins and then
+    wrote, in one transaction but with no lock, so two admins of a
+    two-admin private competition who both left, or both stepped down, at
+    the same moment each counted two and both succeeded, leaving a private
+    competition nobody could manage. Two admins removing (or demoting) each
+    other at once did the same without any count. E12 and E13 now take a
+    transaction-scoped advisory lock keyed on the competition
+    (`pg_advisory_xact_lock(0x48525350, competition_id)`) before reading the
+    caller's own role, so the second waits for the first to commit and then
+    reads what it wrote: it is refused as the last admin ("Cannot remove the
+    last admin from a competition", "Cannot demote the last admin") or as no
+    longer an admin ("Only competition admins can remove members" / "... can
+    update roles"). An advisory lock was chosen over `SELECT ... FOR UPDATE`
+    on the competition, which under row-level security also applies the
+    UPDATE policy and can quietly lock nothing, and over locking the admin
+    rows `FOR UPDATE`, which puts the lock under that table's UPDATE policy
+    too and needs the count rewritten (`FOR UPDATE` cannot be combined with
+    an aggregate). The advisory lock needs no table privilege and no policy,
+    and a transaction-scoped one is safe behind Neon's transaction-mode
+    pooler. The critical section
+    is two reads and one write, so a waiter waits milliseconds. Adding a
+    member takes no lock: it cannot leave a competition without an admin.
+    A forecast racing a resolution (53) is still not locked: that race lets a
+    late forecast in, while this one left a competition with no one able to
+    manage it.

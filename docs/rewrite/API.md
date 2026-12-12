@@ -153,7 +153,7 @@ so their wording is new:
 | Condition | Status | `code` | `message` |
 |---|---|---|---|
 | fails the cross-site rule | 403 | `UNAUTHORIZED` | `Cross-site request refused` |
-| body is not valid JSON, is not an object, or a member has the wrong JSON type (e.g. a string where a number is required); a **required member is missing**; or a member is `null` where its type does not include null (top-level members only; endpoints that say otherwise: E16 `text`, E17, E22); or, in the body or any object in it that has a type of §3 (every endpoint, the raw-member ones included), **two member names are equal ignoring case** (exact repeats included) or a member's name matches one of the type's members **only when case is ignored** (`Name` for `name`) | 400 | `VALIDATION_ERROR` | `Invalid request body` |
+| body is not valid JSON, is not an object, or a member has the wrong JSON type (e.g. a string where a number is required); a **required member is missing**; or a member is `null` where its type does not include null (endpoints that say otherwise: E16 `text`, E17, E22). Both rules hold **at every depth**, in the body and in every object in it that has a type of §3 (an E23 `OptionProbability`, an E27 `OptionOutcome`, an E19 `PropOptionLabel`, a benchmark's `BenchmarkPrediction` and `BenchmarkInputOption`), and such an object, as an array element, may not itself be `null` (`DECISIONS.md`, 83); or, in the body or any object in it that has a type of §3 (every endpoint, the raw-member ones included), **two member names are equal ignoring case** (exact repeats included) or a member's name matches one of the type's members **only when case is ignored** (`Name` for `name`) | 400 | `VALIDATION_ERROR` | `Invalid request body` |
 | a path id, or a query parameter, is not of the stated type; a path id is outside the int4 range; a required query parameter is missing; or a query parameter that is not repeatable is given twice | 400 | `VALIDATION_ERROR` | `Invalid request parameters` |
 | unknown `sort` key or `order` value (§1.6) | 400 | `VALIDATION_ERROR` | `Unknown sort key` |
 | no such route under `/api/v1` | 404 | `NOT_FOUND` | `Not found` |
@@ -584,7 +584,7 @@ sent).
 
 **`PropOptionsUpdate`** (request, E19) `{ options: PropOptionLabel[] }` (req)
 
-**`PropOptionLabel`** `{ id: int, text: string }` — both req.
+**`PropOptionLabel`** `{ id: int, text: string }` — both req, neither nullable (§1.4).
 
 ### 3.5 Forecasts
 
@@ -637,7 +637,7 @@ No `user_id`: the forecast is always the caller's.
 
 **`ChoiceForecastSave`** (request, E23) `{ probabilities: OptionProbability[] }` (req)
 
-**`OptionProbability`** `{ option_id: int, probability: number }` — both req (old name `optionId`).
+**`OptionProbability`** `{ option_id: int, probability: number }` — both req, neither nullable (§1.4: an item without either, or with either `null`, is 400 "Invalid request body"; it is never read as 0) (old name `optionId`).
 
 ### 3.6 Resolutions
 
@@ -651,7 +651,7 @@ No `user_id`: the forecast is always the caller's.
 | `notes` | string \| null | opt | absent ≠ null, see E27 |
 | `overwrite` | boolean | opt | default `false` |
 
-**`OptionOutcome`** `{ option_id: int, outcome: boolean }` — both req.
+**`OptionOutcome`** `{ option_id: int, outcome: boolean }` — both req, neither nullable (§1.4: an item without either, or with either `null`, is 400 "Invalid request body"; it is never read as `false`).
 
 ### 3.7 Categories
 
@@ -1088,6 +1088,12 @@ this."**
   one or fewer ⇒ refuse. TRAP (SURPRISE S7): the last-admin guard applies only
   to self-removal; an admin may remove any other admin. Then delete; zero rows
   ⇒ 404. The removed member's forecasts are untouched.
+- **Concurrency:** the competition's membership is locked (a
+  transaction-scoped advisory lock) before the caller's role is read, and E13
+  takes the same lock, so two of these on one competition run one after the
+  other. Of two admins who leave at once, the second gets the last-admin 400;
+  of two who remove each other, the second gets the 403, being no longer an
+  admin (`DECISIONS.md`, 84).
 - **Success:** 204.
 - **Errors:**
   - 401 `UNAUTHORIZED` — "You must be logged in"
@@ -1106,6 +1112,7 @@ this."**
 - **Behaviour:** load the target's current role (404 if not a member). If the
   target is `admin` and the new role is not `admin`: count admins; one or
   fewer ⇒ refuse. Then set `role` and `updated_at = now`.
+- **Concurrency:** as E12, under the same lock.
 - **Success:** 204.
 - **Errors:**
   - 401 `UNAUTHORIZED` — "You must be logged in"
@@ -1427,6 +1434,12 @@ the prop's own refusals (deadline, settled, kind) and before the write.
     closed" — the prop has a resolution (an answer or a void)
   - 400 `VALIDATION_ERROR` — the joined validator messages (no `fields`)
   - 500 `DATABASE_ERROR` — "Failed to save forecast"
+- Before any of these, §1.4's 400 `VALIDATION_ERROR` — "Invalid request
+  body" — answers an item of `probabilities` that leaves out `option_id` or
+  `probability`, gives either as `null`, or is itself `null`. (Until
+  2026-12 the decoder checked only the top level, so `{"option_id": 5}` was
+  saved as probability 0: always for `any_of`, and for `one_of` whenever the
+  other values summed to 1.)
 - **Invalidates:** E15, E20, E24, E25, E35, E46.
 
 #### E24 `GET /competitions/{competition_id}/unforecasted-props` — props a user has not forecasted
@@ -1535,6 +1548,11 @@ the prop's owner, a competition admin or a site admin can {verb} it", with
   - 400 `VALIDATION_ERROR` — "Proposition {prop_id} already has a resolution"
     (the number is the id, e.g. "Proposition 12 already has a resolution")
   - 500 `DATABASE_ERROR` — "Failed to resolve prop"
+- Before any of these, §1.4's 400 `VALIDATION_ERROR` — "Invalid request
+  body" — answers an item of `outcomes` that leaves out `option_id` or
+  `outcome`, gives either as `null`, or is itself `null`. (Until 2026-12 an
+  item without `outcome` resolved that option as `false`.) A `null`
+  `outcomes` list is still "not supplied".
 - **Not checked** (TRAP): deadlines — a prop may be settled while still open.
 - **Invalidates:** E14, E15, E20, E24, E25, E26, E46, E47.
 

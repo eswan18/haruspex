@@ -234,7 +234,9 @@ Add `register<Domain>(mux, h)` to `api.Register`. `route` does the rest:
 - `decodeBody(w, r, &in)`: `httpx`'s rules (one JSON object, 1 MiB, wrong
   type → 400 "Invalid request body"), plus: a required member missing → the
   same 400; `null` for a member whose type does not include null → the same
-  400. Top-level members only. Before any of that, `httpx.DecodeJSONBody`
+  400. At every depth: the same two rules hold in every object of the body
+  decoded into a struct, and such an object may not be a `null` array
+  element (DECISIONS.md, 83). Before any of that, `httpx.DecodeJSONBody`
   (behind `DecodeJSON` and `DecodeJSONMembers` too) refuses with the same
   400 a body, or an object in it decoded into a struct, with two member
   names equal ignoring case or a name that matches a field only ignoring
