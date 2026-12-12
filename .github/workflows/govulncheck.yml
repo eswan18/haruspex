@@ -1,0 +1,79 @@
+name: Vulnerability Scan
+
+# Reports known vulnerabilities that the Go server's code can actually reach,
+# in its modules and in the standard library of the Go it is built with
+# (api/go.mod's `go` line, which is also what the image builds with: see the
+# Dockerfile's server stage).
+#
+# It is a workflow of its own, and not a job in PR Checks, on purpose. Its
+# result changes when an advisory is published, not only when the code does,
+# so as a required check it would fail every unrelated pull request on the
+# day one appeared, the factory's included, and the factory would send its
+# agent to "repair" code that had not changed. Here it fails on its own and
+# blocks nothing. The factory's workflows follow PR Checks by name; nothing
+# follows this one, so do not rename it to anything they wait on ("PR
+# Checks"), and do not name its job after a required check ("PR Checks",
+# "Smoke", "Guard").
+#
+# When it fails on the standard library, raise api/go.mod's `go` line to the
+# patch release govulncheck names (the image's golang tag already floats to
+# it). Dependabot does not keep that line current, so this is what notices a
+# stale Go. When it fails on a module, bump the module.
+#
+# It runs every week, on demand, after every merge (a change to the code can
+# make an advisory reachable that was not), and on pull requests that change
+# the Go module's dependencies.
+on:
+  schedule:
+    # Mondays, before Dependabot's 09:00 Chicago run.
+    - cron: "0 13 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - api/go.mod
+      - api/go.sum
+      - .github/workflows/govulncheck.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: govulncheck-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned, like everything else that runs here. Raise it by hand; Dependabot
+  # does not read versions out of a `run` step.
+  GOVULNCHECK_VERSION: v1.10.0
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: api/go.mod
+          # No cache, on purpose. setup-go keeps one cache per go.sum, shared
+          # by every workflow, and the first job to finish fills it. This job
+          # compiles almost nothing, so on a push to main it would finish
+          # before PR Checks' Go job and save a cache without the compiled
+          # test packages, and every pull request would then start cold.
+          cache: false
+
+      - name: Install govulncheck
+        run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+
+      # Prints the Go version it scanned against, then each reachable
+      # vulnerability with the version that fixes it. Exits non-zero if there
+      # are any.
+      - name: Scan the Go server
+        working-directory: api
+        run: govulncheck ./...

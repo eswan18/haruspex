@@ -63,7 +63,6 @@ between the two halves is `docs/rewrite/API.md`.
 | `internal/notify` | Pub/Sub publishing, the notification registry, preferences, unsubscribe tokens and their two endpoints |
 | `internal/web` | Serves the built frontend and the page's content security policy |
 | `internal/testdb` | Test only: Postgres in Docker, the schema snapshot `schema.sql`, the non-owner role, factories |
-| `internal/deps` | A file behind a build tag that is never set; the only importer of `go-oidc` and `oauth2`, which keeps them in `go.mod` |
 
 Import rules: `rules` imports nothing from this module; `store` imports `db`
 only; `ops` may import `rules`, `store`, `db`, `notify`; `api` and `mcp`
@@ -684,9 +683,6 @@ when no timezone is passed. Prefer the `LocalDate` component
   in `EXTRA_DATE_KEYS`). Components receive real `Date`s. Never parse a date
   above the client.
 - The date pickers on the competition and prop forms show and take UTC.
-- `LocalDate` still carries `suppressHydrationWarning` from the Next app,
-  where the server rendered UTC before the browser re-rendered. Nothing
-  renders on a server now, so it is inert.
 - **There is deliberately no per-user timezone preference.** A DB-backed
   version (a `timezone` column on `users`, a settings UI, a
   timezone-constants file) was designed and rejected in favour of browser

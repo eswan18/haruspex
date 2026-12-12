@@ -1,12 +1,19 @@
 // Package web serves the built frontend (Vite's output directory) from the
 // same origin as the API.
 //
-// Three kinds of request reach it, because it is mounted last, on "/":
+// It is not mounted in the mux. The server's router (cmd/haruspex/server.go)
+// hands it any request that no registered route matches, so three kinds of
+// request reach it:
 //
 //   - a file that exists in the directory is served as a static file;
 //   - an unknown path under an API prefix gets a JSON 404, never the HTML
-//     page, so an API client with a wrong URL is told so in its own format;
+//     page, so an API client with a wrong URL is told so in its own format
+//     (the router answers those itself; this is the same answer, should one
+//     reach here);
 //   - anything else is a client-side route and gets index.html.
+//
+// It serves only GET and HEAD, and a missing file under assets/ is a plain
+// 404 rather than the page.
 package web
 
 import (

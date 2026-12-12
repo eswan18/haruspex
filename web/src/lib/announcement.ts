@@ -12,20 +12,6 @@ export { BODY_MAX_LENGTH, SUBJECT_MAX_LENGTH };
 export const BUTTON_LABEL_MAX_LENGTH = 60;
 export const BUTTON_LINK_MAX_LENGTH = 2_000;
 
-export interface AnnouncementInput {
-  subject: string;
-  body: string;
-  buttonLabel?: string;
-  buttonLink?: string;
-}
-
-export interface Announcement {
-  subject: string;
-  body: string;
-  /** Absent when the admin added no button. */
-  button?: { label: string; url: string };
-}
-
 /**
  * Turns what the admin typed into the absolute URL a button points at, or
  * null if it cannot be one.
@@ -49,65 +35,4 @@ export function resolveButtonLink(
   } catch {
     return null;
   }
-}
-
-/**
- * Checks an announcement and trims it, or says what is wrong with it.
- *
- * The button is both halves or neither: a label with nowhere to go, or a link
- * with nothing to click, is a mistake rather than a choice.
- */
-export function validateAnnouncement(
-  input: AnnouncementInput,
-  baseUrl: string,
-): { ok: true; announcement: Announcement } | { ok: false; error: string } {
-  const subject = input.subject.trim();
-  const body = input.body.trim();
-  const label = input.buttonLabel?.trim() ?? "";
-  const link = input.buttonLink?.trim() ?? "";
-
-  if (!subject || !body) {
-    return { ok: false, error: "Subject and body are both required" };
-  }
-  if (subject.length > SUBJECT_MAX_LENGTH) {
-    return {
-      ok: false,
-      error: `Subject must be ${SUBJECT_MAX_LENGTH} characters or fewer`,
-    };
-  }
-  if (body.length > BODY_MAX_LENGTH) {
-    return {
-      ok: false,
-      error: `Body must be ${BODY_MAX_LENGTH} characters or fewer`,
-    };
-  }
-
-  if (!label && !link) return { ok: true, announcement: { subject, body } };
-
-  if (!label || !link) {
-    return {
-      ok: false,
-      error: "A button needs both a label and a link, or neither",
-    };
-  }
-  if (label.length > BUTTON_LABEL_MAX_LENGTH) {
-    return {
-      ok: false,
-      error: `Button label must be ${BUTTON_LABEL_MAX_LENGTH} characters or fewer`,
-    };
-  }
-  if (link.length > BUTTON_LINK_MAX_LENGTH) {
-    return {
-      ok: false,
-      error: `Button link must be ${BUTTON_LINK_MAX_LENGTH} characters or fewer`,
-    };
-  }
-  const url = resolveButtonLink(link, baseUrl);
-  if (!url) {
-    return {
-      ok: false,
-      error: "Button link must be a path like /props/suggest or an https:// URL",
-    };
-  }
-  return { ok: true, announcement: { subject, body, button: { label, url } } };
 }
