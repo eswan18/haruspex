@@ -6,31 +6,50 @@ import { Standings } from "@/components/standings/standings";
 import { useSearchParams } from "@/lib/navigation";
 import { loading } from "@/routes/loading";
 
-import { CompetitionGate, type GrantedAccess } from "../competition-gate";
+import {
+  CompetitionGate,
+  useCompetitionIdParam,
+  type GrantedAccess,
+} from "../competition-gate";
 
 /**
  * `/competitions/[competitionId]/standings` (frontend.md §2.2, page 8; was
  * `app/competitions/[competitionId]/standings/page.tsx`).
  */
 export default function StandingsPage() {
+  const reads = useStandingsReads(useCompetitionIdParam());
   return (
     <CompetitionGate>
-      {(access) => <StandingsBody access={access} />}
+      {(access) => <StandingsBody access={access} reads={reads} />}
     </CompetitionGate>
   );
 }
 
-function StandingsBody({ access }: { access: GrantedAccess }) {
+/** Started beside the gate's reads (see `useCompetitionIdParam`). */
+function useStandingsReads(competitionId: number | undefined) {
+  const hideBenchmarks = useSearchParams().get("hideBenchmarks") === "1";
+  return {
+    scores: useCompetitionScores(competitionId),
+    categories: useCategories(),
+    benchmarks: useBenchmarks(competitionId, false, {
+      enabled: !hideBenchmarks,
+    }),
+  };
+}
+
+function StandingsBody({
+  access,
+  reads,
+}: {
+  access: GrantedAccess;
+  reads: ReturnType<typeof useStandingsReads>;
+}) {
   const { competition, user } = access;
-  const scores = useCompetitionScores(competition.id);
-  const categories = useCategories();
+  const { scores, categories, benchmarks } = reads;
   const searchParams = useSearchParams();
 
   const showIncomplete = searchParams.get("showIncomplete") === "1";
   const hideBenchmarks = searchParams.get("hideBenchmarks") === "1";
-  const benchmarks = useBenchmarks(competition.id, false, {
-    enabled: !hideBenchmarks,
-  });
 
   if (scores.error) return <ApiErrorPage error={scores.error} notFoundAsError />;
   if (categories.error) {

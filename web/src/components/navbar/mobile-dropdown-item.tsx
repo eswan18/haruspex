@@ -1,5 +1,3 @@
-"use client";
-
 import Link from "@/components/link";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";

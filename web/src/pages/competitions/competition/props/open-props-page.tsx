@@ -1,12 +1,17 @@
 import { useCurrentUserRole } from "@/api/hooks/competition-members";
 import { usePropsWithUserForecasts } from "@/api/hooks/forecasts";
+import { useMe } from "@/api/hooks/session";
 import { OpenProps } from "@/components/open-props/open-props";
 import { ApiErrorPage } from "@/components/pages/api-error-page";
 import { isOpenInCompetition } from "@/lib/prop-status";
 import { canCreateProps } from "@/lib/prop-write-access";
 import { loading } from "@/routes/loading";
 
-import { CompetitionGate, type GrantedAccess } from "../../competition-gate";
+import {
+  CompetitionGate,
+  useCompetitionIdParam,
+  type GrantedAccess,
+} from "../../competition-gate";
 
 /**
  * `/competitions/[competitionId]/props/open` (frontend.md §2.2, page 11; was
@@ -16,19 +21,37 @@ import { CompetitionGate, type GrantedAccess } from "../../competition-gate";
  * save now invalidates the queries that hold the list, so it is gone.
  */
 export default function OpenPropsPage() {
+  const { user } = useMe();
+  const reads = useOpenPropsReads(useCompetitionIdParam(), user?.id);
   return (
     <CompetitionGate>
-      {(access) => <OpenPropsBody access={access} />}
+      {(access) => <OpenPropsBody access={access} reads={reads} />}
     </CompetitionGate>
   );
 }
 
-function OpenPropsBody({ access }: { access: GrantedAccess }) {
+/** Started beside the gate's reads (see `useCompetitionIdParam`). */
+function useOpenPropsReads(
+  competitionId: number | undefined,
+  userId: number | undefined,
+) {
+  return {
+    props: usePropsWithUserForecasts(userId, competitionId),
+    // `access.isAdmin` only consults the membership role for private
+    // competitions; editing a prop is a competition-admin power in both.
+    role: useCurrentUserRole(competitionId),
+  };
+}
+
+function OpenPropsBody({
+  access,
+  reads,
+}: {
+  access: GrantedAccess;
+  reads: ReturnType<typeof useOpenPropsReads>;
+}) {
   const { competition, user } = access;
-  const props = usePropsWithUserForecasts(user.id, competition.id);
-  // `access.isAdmin` only consults the membership role for private
-  // competitions; editing a prop is a competition-admin power in both.
-  const role = useCurrentUserRole(competition.id);
+  const { props, role } = reads;
 
   if (props.error) return <ApiErrorPage error={props.error} notFoundAsError />;
   if (props.isPending || role.isPending) return loading.competition;

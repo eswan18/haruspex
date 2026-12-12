@@ -1,5 +1,3 @@
-"use client";
-
 import { Bug } from "lucide-react";
 import { useState } from "react";
 

@@ -8,14 +8,12 @@ substitutions:
 
 availableSecrets:
   secretManager:
+    # Still named for the service's old name, forecasting: the one resource
+    # the Sept 2026 rename left behind, because this file reads it by name
+    # (renaming it means a new secret in infra/__main__.py and a change here,
+    # together). It is the build's only secret.
     - versionName: projects/ethans-services/secrets/forecasting_sentry_auth_token/versions/latest
       env: 'SENTRY_AUTH_TOKEN'
-    # The Next app also read haruspex_server_actions_encryption_key here, to pin
-    # server action IDs across builds. The Go server has no server actions, so
-    # this build no longer asks for it. The Secret Manager secret itself (and
-    # its declaration and IAM grant in infra/__main__.py) can be deleted once
-    # the cutover is done and rolling back to a Next image is off the table;
-    # an old image already built does not need it at run time.
 
 steps:
   # Single environment-agnostic image, consumed by both staging and prod: the
@@ -36,13 +34,13 @@ steps:
   # BuildKit layer cache persists to a `buildcache` tag (mode=max) since Cloud
   # Build workers are ephemeral and would otherwise start cold every time.
   #
-  # TRIAL (2026-11-30): the cache is written zstd-compressed. Most of a warm
-  # build is spent downloading and unpacking cached layers (the frontend's
-  # node_modules, Go's compiled dependencies), and zstd unpacks several times
-  # faster than gzip. force-compression rewrites layers already in the cache,
-  # or only new ones would change. Baseline before this: 76 to 97 s for a
-  # warm build. If the next few builds are not at least 10 s better, remove
-  # `compression=zstd,force-compression=true` again.
+  # The cache is written zstd-compressed. Most of a warm build is spent
+  # downloading and unpacking cached layers (the frontend's node_modules, Go's
+  # compiled dependencies), and zstd unpacks several times faster than gzip;
+  # force-compression rewrites layers already in the cache, or only new ones
+  # would change. Tried from 2026-11-30 (#312) against a baseline of 76 to
+  # 97 s for a warm build, and kept: the 32 builds from then to 2026-12-10
+  # took 57 to 126 s, with a median of 72 s.
   - name: gcr.io/cloud-builders/docker
     entrypoint: bash
     args:

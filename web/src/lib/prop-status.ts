@@ -130,23 +130,3 @@ export function isOpenInCompetition(
   const due = forecastDeadline(prop, isPrivate);
   return due === null || new Date(due) > now;
 }
-
-/**
- * Get human-readable label for a prop status
- */
-export function getPropStatusLabel(status: PropStatus): string {
-  switch (status) {
-    case "open":
-      return "Open";
-    case "unresolved":
-      return "Unresolved";
-    case "resolved-yes":
-      return "Yes";
-    case "resolved-no":
-      return "No";
-    case "resolved":
-      return "Resolved";
-    case "voided":
-      return "Voided";
-  }
-}

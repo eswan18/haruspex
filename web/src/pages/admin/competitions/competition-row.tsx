@@ -99,9 +99,7 @@ export default function CompetitionRow({
           </Link>
           <CompetitionStatusBadge status={status} />
         </span>
-        {/* suppressHydrationWarning: the title is written in the browser's
-            timezone, so the server's UTC markup legitimately differs. */}
-        <span className="cell due" title={schedule} suppressHydrationWarning>
+        <span className="cell due" title={schedule}>
           {competition.forecasts_close_date ? (
             <LocalDate date={competition.forecasts_close_date} />
           ) : competition.is_private ? (
@@ -110,7 +108,7 @@ export default function CompetitionRow({
             <span className="none">—</span>
           )}
         </span>
-        <span className="cell ends" title={schedule} suppressHydrationWarning>
+        <span className="cell ends" title={schedule}>
           {competition.end_date ? (
             <LocalDate date={competition.end_date} />
           ) : (

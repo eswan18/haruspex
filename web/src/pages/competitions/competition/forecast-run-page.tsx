@@ -1,9 +1,14 @@
 import { usePropsWithUserForecasts } from "@/api/hooks/forecasts";
+import { useMe } from "@/api/hooks/session";
 import { ForecastRun } from "@/components/forecast-run/forecast-run";
 import { ApiErrorPage } from "@/components/pages/api-error-page";
 import { loading } from "@/routes/loading";
 
-import { CompetitionGate, type GrantedAccess } from "../competition-gate";
+import {
+  CompetitionGate,
+  useCompetitionIdParam,
+  type GrantedAccess,
+} from "../competition-gate";
 
 /**
  * `/competitions/[competitionId]/forecast`: the forecasting run, the
@@ -12,16 +17,24 @@ import { CompetitionGate, type GrantedAccess } from "../competition-gate";
  * open-props page's.
  */
 export default function ForecastRunPage() {
+  const { user } = useMe();
+  // Started beside the gate's reads (see `useCompetitionIdParam`).
+  const props = usePropsWithUserForecasts(user?.id, useCompetitionIdParam());
   return (
     <CompetitionGate>
-      {(access) => <ForecastRunBody access={access} />}
+      {(access) => <ForecastRunBody access={access} props={props} />}
     </CompetitionGate>
   );
 }
 
-function ForecastRunBody({ access }: { access: GrantedAccess }) {
-  const { competition, user } = access;
-  const props = usePropsWithUserForecasts(user.id, competition.id);
+function ForecastRunBody({
+  access,
+  props,
+}: {
+  access: GrantedAccess;
+  props: ReturnType<typeof usePropsWithUserForecasts>;
+}) {
+  const { competition } = access;
 
   if (props.error) return <ApiErrorPage error={props.error} notFoundAsError />;
   if (props.isPending) return loading.competition;
