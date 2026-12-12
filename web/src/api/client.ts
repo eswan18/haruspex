@@ -141,6 +141,31 @@ function sessionLock<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
+/**
+ * How long a renewal may take before this page gives up on it. The server
+ * bounds a renewal at about 20 s (identity's 15 s plus its claim's margin), so
+ * anything slower is a request that is not coming back; and it runs while
+ * holding the cross-tab lock, so without a limit one hung renewal would stall
+ * every tab's renewals and sign-out for as long as the browser let it hang.
+ */
+export const RENEWAL_TIMEOUT_MS = 25_000;
+
+/**
+ * Rotates the session once for every request that is waiting on it, holding
+ * the cross-tab lock while it does.
+ *
+ * It is a keepalive request, so it outlives a navigation away from this page
+ * and its new cookies still land (the old refresh token is single-use, so a
+ * renewal cut off after identity rotated it would sign the reader out). Its own
+ * timeout signal, not any caller's: one caller giving up must not cancel the
+ * rotation the others share. A keepalive request still honours its signal
+ * while the page lives; when the page goes, the timer goes with it and the
+ * request carries on, which is the point of keepalive.
+ *
+ * A timeout rejects like any renewal that got no answer, so the waiting
+ * requests fail with the network message; the rejection is rewrapped so that
+ * an abort here can never be taken for a caller's own cancellation.
+ */
 function renewSession(): Promise<Response> {
   renewal ??= sessionLock(() =>
     fetch(buildUrl("/session/renew"), {
@@ -149,11 +174,39 @@ function renewSession(): Promise<Response> {
       cache: "no-store",
       keepalive: true,
       headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(RENEWAL_TIMEOUT_MS),
     }),
-  ).finally(() => {
-    renewal = undefined;
-  });
+  )
+    .catch((err: unknown) => {
+      throw new Error("Session renewal failed", { cause: err });
+    })
+    .finally(() => {
+      renewal = undefined;
+    });
   return renewal;
+}
+
+/**
+ * How long a request answered "the account changed" waits for the reload it
+ * started before failing after all. A reload normally replaces the page well
+ * within this, so the caller never renders an error that would flash before
+ * the page goes; if the reload does not happen (a browser that blocks it, or
+ * a test environment), the request still fails rather than hanging forever.
+ */
+export const RELOAD_GRACE_MS = 10_000;
+
+/** Waits `RELOAD_GRACE_MS`, or until `signal` aborts, whichever is first. */
+function awaitReload(signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, RELOAD_GRACE_MS);
+    signal?.addEventListener("abort", done, { once: true });
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+  });
 }
 
 export async function request<T>(
@@ -214,7 +267,13 @@ export async function request<T>(
     response.status === 409 &&
     response.headers.get("Haruspex-Session") === "changed"
   ) {
+    // Another tab signed in or out, or started or stopped impersonating:
+    // this page belongs to the old account. Reload it, and hold this request
+    // until the reload takes the page away, so no caller shows an error toast
+    // or sheet for the moment before it goes.
     window.location.reload();
+    await awaitReload(options.signal);
+    options.signal?.throwIfAborted();
   }
   if (response.status === 204) {
     if (write && (path === "/logout" || path === "/impersonation")) {
