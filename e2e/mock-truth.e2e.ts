@@ -385,6 +385,19 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
           ],
         },
       },
+      {
+        // API.md §1.4: a nested required member is required too. Refused
+        // by the decoder, so nothing is written.
+        name: "an item without its probability (the mock's modelled 400)",
+        as: "mockTruth",
+        params: { prop_id: split(rows.choiceToForecast.prop.id, mockProp.choice) },
+        body: {
+          probabilities: [
+            { option_id: split(rows.choiceToForecast.options[0].id, mockOption(0)), probability: 1 },
+            { option_id: split(rows.choiceToForecast.options[1].id, mockOption(1)) },
+          ],
+        },
+      },
     ],
     // E24
     "GET /competitions/{competition_id}/unforecasted-props": [
@@ -426,6 +439,19 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
         as: "mockTruth",
         params: { prop_id: split(rows.propToResolve.id, mockProp.open) },
         body: { resolution: true },
+      },
+      {
+        // API.md §1.4, as for E23. Refused by the decoder, so nothing is
+        // resolved.
+        name: "an outcome without its value (the mock's modelled 400)",
+        as: "mockTruth",
+        params: { prop_id: split(rows.choiceToForecast.prop.id, mockProp.choice) },
+        body: {
+          outcomes: [
+            { option_id: split(rows.choiceToForecast.options[0].id, mockOption(0)), outcome: true },
+            { option_id: split(rows.choiceToForecast.options[1].id, mockOption(1)) },
+          ],
+        },
       },
     ],
     // E28

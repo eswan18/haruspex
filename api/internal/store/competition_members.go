@@ -81,6 +81,30 @@ func InsertCompetitionMember(ctx context.Context, q db.Querier, competitionID, u
 	return m, nil
 }
 
+// membershipLockSpace is the first key of the advisory lock that
+// LockCompetitionMembership takes; the competition's id is the second. It is
+// "HRSP" in ASCII, so it can be recognised in pg_locks (classid). The
+// two-key form of an advisory lock is a key space of its own, apart from the
+// one-key form kysely's migration lock uses, and nothing else in the
+// application takes an advisory lock.
+const membershipLockSpace int32 = 0x48525350
+
+// LockCompetitionMembership takes a transaction-scoped advisory lock on one
+// competition's membership, waiting for any other transaction that holds it,
+// and keeps it until this transaction ends. Every operation that can take
+// an admin away from a competition (removing a member, changing a role)
+// takes it before its first read of the competition's members, so two such
+// operations on the same competition run one after the other and the second
+// reads what the first wrote (DECISIONS.md, 84). It needs no table privilege and is not subject
+// to row-level security; being transaction-scoped, it is safe behind a
+// transaction-mode pooler.
+func LockCompetitionMembership(ctx context.Context, q db.Querier, competitionID int64) error {
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int4, $2::int4)`, membershipLockSpace, competitionID); err != nil {
+		return fmt.Errorf("locking competition membership: %w", err)
+	}
+	return nil
+}
+
 // CountCompetitionMembers counts the membership rows the current actor can
 // see: zero for anyone who is not a member or a site admin.
 func CountCompetitionMembers(ctx context.Context, q db.Querier, competitionID int64) (int64, error) {
