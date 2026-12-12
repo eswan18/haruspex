@@ -35,7 +35,7 @@ func (s *Service) unknownFailure(ctx context.Context, operation, message string,
 	if errors.As(err, &opErr) {
 		return opErr
 	}
-	s.log.ErrorContext(ctx, message, "operation", operation, "error", err)
+	s.logFailure(ctx, operation, message, err)
 	return Unknown(message).WithCause(err)
 }
 

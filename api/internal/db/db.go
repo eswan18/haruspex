@@ -56,8 +56,82 @@ type Querier interface {
 // Pool is the application's connection pool. Its own Query/QueryRow/Exec are
 // anonymous (trap 2 in the package comment).
 type Pool struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	limits Limits
 }
+
+// Limits are the bounds every transaction WithRLS opens runs under. They are
+// set with set_config(..., true) in the transaction's first statement, so
+// they are transaction-local: production reaches Postgres through Neon's
+// pooler (PgBouncer in transaction mode), which neither keeps session state
+// between transactions nor passes arbitrary startup parameters on, so a
+// connection-level setting would not hold. Statements on the bare pool have
+// no transaction to carry them; the request deadline (the server's) is what
+// bounds those.
+type Limits struct {
+	// Statement is statement_timeout: the longest one statement may run,
+	// COMMIT (and the deferred constraints it fires) included. Postgres
+	// cancels it with SQLSTATE 57014.
+	Statement time.Duration
+	// IdleInTransaction is idle_in_transaction_session_timeout: the longest
+	// the server waits for the next statement of an open transaction.
+	// Postgres ends the whole session with SQLSTATE 25P03, releasing its
+	// locks.
+	IdleInTransaction time.Duration
+	// LockWait is lock_timeout: the longest one statement waits for a lock.
+	// Postgres cancels it with SQLSTATE 55P03.
+	LockWait time.Duration
+}
+
+// DefaultLimits are the limits Open gives the pool. Why these values:
+//
+//   - Statement, 15 s. The heaviest reads (the leaderboards and calibration
+//     over v_forecasts) take milliseconds at today's size once JIT is held
+//     back (jitAboveCost); every write is a handful of rows. The longest
+//     transaction is a benchmark import, which runs a few short statements
+//     per row, so the limit is per statement and never adds up. 15 s is
+//     hundreds of times what anything legitimate takes, and well inside the
+//     server's request deadline, so a runaway statement is ended by
+//     Postgres, on the server too, before the request gives up on it.
+//   - IdleInTransaction, 10 s. Nothing the code does inside a transaction
+//     waits on anything but Postgres: notifications are published after the
+//     commit (ops' after, and the announcement reads its audience in one
+//     transaction and publishes outside it), and the session refresh calls
+//     identity with no transaction open. So the legitimate gap between two
+//     statements is microseconds of Go; anything idle for seconds is stuck,
+//     and holds a connection and its row locks while it is.
+//   - LockWait, 5 s. Transactions here are short, so a lock is normally
+//     released within milliseconds. A statement still waiting after five
+//     seconds is queued behind something abnormal (a stuck transaction, a
+//     migration's ACCESS EXCLUSIVE lock), and failing it frees the
+//     connection instead of letting every request pile up behind it.
+var DefaultLimits = Limits{
+	Statement:         15 * time.Second,
+	IdleInTransaction: 10 * time.Second,
+	LockWait:          5 * time.Second,
+}
+
+// jitAboveCost is jit_above_cost for every transaction. Postgres JIT-compiles
+// a query whose estimated cost passes it (default 100,000), and the planner's
+// estimate for a sorted read of v_forecasts grows with the number of
+// forecasts, mostly from the choice-prop scoring subquery it prices for every
+// row: about 41,000 at 1,467 forecasts, so the default would be crossed near
+// 3,500 and a millisecond query would spend a second being compiled. Raised
+// tenfold, JIT is still there for a genuinely huge query. It used to be set
+// only by hand on the role (ALTER ROLE app_user SET jit_above_cost), which a
+// rebuilt database would not have had. The test databases run with jit=off,
+// which this does not turn back on.
+const jitAboveCost = 1_000_000
+
+// WithLimits returns a pool that shares p's connections and runs its
+// transactions under l instead. Tests use it to shorten a limit rather than
+// wait out the real one.
+func (p *Pool) WithLimits(l Limits) *Pool {
+	return &Pool{pool: p.pool, limits: l}
+}
+
+// Limits returns the limits p's transactions run under.
+func (p *Pool) Limits() Limits { return p.limits }
 
 var _ Querier = (*Pool)(nil)
 
@@ -90,7 +164,10 @@ func (a Actor) settingValue() *string {
 
 // Pool settings, matching lib/database-factory.ts and the pg driver's
 // defaults it left alone: at most ten connections, opened lazily, idle ones
-// closed after ten seconds, no connect or statement timeout.
+// closed after ten seconds. Unlike the old pool, opening a connection is
+// bounded (connectTimeout), and so is every statement in a transaction
+// (Limits, set by WithRLS); a statement on the bare pool is bounded by the
+// caller's context, which the server gives a deadline.
 const (
 	maxConns        = 10
 	maxConnIdleTime = 10 * time.Second
@@ -119,7 +196,7 @@ func Open(ctx context.Context, connString string) (*Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening database pool: %w", err)
 	}
-	return &Pool{pool: pool}, nil
+	return &Pool{pool: pool, limits: DefaultLimits}, nil
 }
 
 // parseConfig is Open without the pool: the connection string with the TLS
@@ -439,9 +516,32 @@ func (p *Pool) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 // a context detached from the (possibly already cancelled) request.
 const rollbackTimeout = 5 * time.Second
 
-// WithRLS runs fn in a transaction acting as actor. The first statement is
-// SELECT set_config('app.current_user_id', $1, true): transaction-local, so
-// it cannot leak to the next user of the pooled connection.
+// openTransaction is the first statement of every WithRLS transaction: the
+// acting user, the limits and the JIT threshold, all transaction-local
+// (set_config's third argument), so none can leak to the next user of the
+// pooled connection, and all in one round trip.
+const openTransaction = `SELECT set_config('app.current_user_id', $1, true),
+       set_config('statement_timeout', $2, true),
+       set_config('idle_in_transaction_session_timeout', $3, true),
+       set_config('lock_timeout', $4, true),
+       set_config('jit_above_cost', $5, true)`
+
+// milliseconds is a duration as a Postgres time setting with no unit (which
+// Postgres reads as milliseconds). Zero turns the limit off, as it does in
+// Postgres; a positive duration under a millisecond rounds up, so it never
+// becomes "off" by accident.
+func milliseconds(d time.Duration) string {
+	ms := d.Milliseconds()
+	if d > 0 && ms == 0 {
+		ms = 1
+	}
+	return strconv.FormatInt(ms, 10)
+}
+
+// WithRLS runs fn in a transaction acting as actor. The first statement
+// (openTransaction) sets app.current_user_id, the pool's Limits and
+// jit_above_cost, each transaction-local, so none can leak to the next user
+// of the pooled connection.
 //
 // If fn returns nil the transaction commits, and a commit error (the deferred
 // constraints fire here) is returned. If fn returns an error or panics, the
@@ -473,8 +573,10 @@ func (p *Pool) WithRLS(ctx context.Context, actor Actor, fn func(tx pgx.Tx) erro
 		}
 	}()
 
-	if _, err = tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, actor.settingValue()); err != nil {
-		return fmt.Errorf("setting current user: %w", err)
+	if _, err = tx.Exec(ctx, openTransaction, actor.settingValue(),
+		milliseconds(p.limits.Statement), milliseconds(p.limits.IdleInTransaction),
+		milliseconds(p.limits.LockWait), strconv.Itoa(jitAboveCost)); err != nil {
+		return fmt.Errorf("setting current user and limits: %w", err)
 	}
 	if err = fn(tx); err != nil {
 		return err

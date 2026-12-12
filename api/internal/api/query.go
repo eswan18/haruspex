@@ -68,8 +68,8 @@ func queryIntRequired(r *http.Request, name string) (int64, error) {
 }
 
 // queryPositiveInt reads an optional integer parameter that must be at
-// least 1; fallback when absent.
-func queryPositiveInt(r *http.Request, name string, fallback int64) (int64, error) {
+// least 1 and at most max; fallback when absent.
+func queryPositiveInt(r *http.Request, name string, fallback, max int64) (int64, error) {
 	v, err := queryInt(r, name)
 	if err != nil {
 		return 0, err
@@ -77,7 +77,7 @@ func queryPositiveInt(r *http.Request, name string, fallback int64) (int64, erro
 	if v == nil {
 		return fallback, nil
 	}
-	if *v < 1 {
+	if *v < 1 || *v > max {
 		return 0, invalidParameters()
 	}
 	return *v, nil
