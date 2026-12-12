@@ -31,6 +31,10 @@ import { loading } from "@/routes/loading";
  * admin's read). Seeding is a convenience: a bad id, or a read that fails
  * (anyone but a site admin cannot read suggestions), just gives an empty
  * form. The categories read is the same: a failure is an empty list.
+ *
+ * All four reads start together, since none needs another's answer; the
+ * decisions above are still taken in that order, so a failed role read is
+ * not shown before the competition read has succeeded.
  */
 export default function NewCompetitionPropPage() {
   const { competitionId: raw = "" } = useParams();
@@ -40,21 +44,20 @@ export default function NewCompetitionPropPage() {
   const valid = !isNaN(competitionId);
 
   const competition = useCompetition(valid ? competitionId : undefined);
-  const role = useCurrentUserRole(valid ? competitionId : undefined, {
-    enabled: competition.isSuccess,
-  });
-  const categories = useCategories({ enabled: role.isSuccess });
+  const role = useCurrentUserRole(valid ? competitionId : undefined);
+  const categories = useCategories({ enabled: valid });
   const from = params.get("from");
   const fromId = from ? Number(from) : NaN;
   const suggestion = useSuggestedProp(
     Number.isInteger(fromId) ? fromId : undefined,
-    { enabled: role.isSuccess },
+    { enabled: valid },
   );
 
   if (!valid) return <ErrorPage title={`Invalid competition ID '${raw}'`} />;
   if (competition.error) {
     return <ApiErrorPage error={competition.error} notFoundAsError />;
   }
+  if (!competition.data) return loading.competition;
   if (role.error) return <ApiErrorPage error={role.error} notFoundAsError />;
   if (!competition.data || !role.data || !user) return loading.competition;
 

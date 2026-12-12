@@ -9,6 +9,22 @@ import {
   type CompetitionAccess,
 } from "./competition-access";
 
+/**
+ * The competition id in the URL, read as the gate reads it (`parseInt`, so
+ * "12abc" is 12), or `undefined` when it is not a number.
+ *
+ * For a page to start the reads its body will need at the same time as the
+ * gate's own, rather than after the gate has decided: none of them depends on
+ * the competition row, only on its id. The page hands the results to its body;
+ * nothing is drawn from them until the gate lets the reader through, and a
+ * read given `undefined` holds back.
+ */
+export function useCompetitionIdParam(): number | undefined {
+  const { competitionId } = useParams();
+  const parsed = parseInt(competitionId ?? "", 10);
+  return isNaN(parsed) ? undefined : parsed;
+}
+
 /** What a page gets once the gate has let it through. */
 export type GrantedAccess = Extract<CompetitionAccess, { ok: true }>;
 
