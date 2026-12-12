@@ -680,3 +680,52 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     attacker holds, each account needing a real sign-in. An attacker who
     spends the allowance also starves real lone-cookie readers, who get 503s
     until it refills.
+
+82. **An announcement, once publishing, runs to the end, says who it
+    missed, and gives every event an id.** The fan-out (one publish per
+    recipient, eight at a time) used to run on the request's context, so a
+    browser that went away, or a request deadline, cancelled the publishes
+    not yet made, and the log kept only counts. The one retry was to send
+    the announcement again to everyone. Now:
+    - It publishes on a context detached from the request
+      (`context.WithoutCancel`) under a deadline of its own: a publish's
+      worst case (three ten-second attempts and the waits between, 31
+      seconds) for each round of eight, capped at two minutes. The request
+      still waits for it, so the counts the admin sees are always the final
+      ones and the response is unchanged; a request that ends first is
+      noted on the summary line (`requestEnded`), which is then the only
+      record of the counts.
+    - The HTTP server's graceful shutdown waits for it as for any request in
+      flight (up to twenty seconds). After that `ops.Service.Wait` calls
+      `notify.Notifier.Drain`, which allows five seconds more and then
+      cancels it, so every recipient not reached is logged as a failure
+      rather than lost with the process. Only a kill the process cannot
+      see (the pod's thirty seconds running out, the node going) loses
+      the tail, and then the start line below says who was meant to get it.
+    - The log says who: a start line listing every recipient's user id,
+      one error line per failed publish with the user id, correlation id
+      and event id, a success line per publish with the user id and event
+      id, and a summary with the counts (a warning when any failed). Never
+      an address, a subject or a body. The same failure line, with user id
+      and event id, now comes from `competition.prop_added`,
+      `competition.member_added` and `admin.manual_email`, whose timing is
+      unchanged: the two competition notices already ran detached, under
+      `ops.Service.after`'s ten seconds.
+    - Every event carries `event_id`, a version-5 UUID of the correlation
+      id and the recipient's user id: the same action's mail to the same
+      reader always has the same id, so a consumer can recognise a second
+      copy. It is a new member of the message's JSON (the goldens in
+      `notify/testdata` changed by that member only). comms on `main`
+      ignores it: its `BaseEvent` is a TypeScript interface over
+      `JSON.parse`, with no runtime validation, so an unknown member is
+      neither refused nor read. Deduplication needs comms to pass it to
+      Resend as the send's idempotency key.
+
+    To find who an announcement missed: filter the server's log on its
+    `correlationId` and take the `userId` of each "Failed to publish
+    admin.announcement event" line; if the summary line ("Announcement
+    queued") is absent, the process died mid-send, and the missed are the
+    start line's `userIds` less those of the "Published event" lines.
+    Re-sending to just those is not built: it needs either a record of who
+    was queued (a table) or comms deduplicating on `event_id`, plus a way
+    to ask for it in the request.

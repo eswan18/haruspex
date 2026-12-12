@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha1"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -50,8 +52,21 @@ type Event struct {
 	// CorrelationID ties the event to the action that caused it; comms logs
 	// it beside the Resend id. Always present on the wire: a publisher mints
 	// one when the event has none.
-	CorrelationID string   `json:"correlation_id"`
-	Notify        []Target `json:"notify"`
+	CorrelationID string `json:"correlation_id"`
+	// EventID names this one event: EventID(CorrelationID, RecipientID), so
+	// the same action's mail to the same reader always has the same id, and a
+	// second copy (a publish retried after its answer was lost, or a
+	// redelivery) can be recognised as one.
+	// Always present on the wire: a publisher fills it in when it is empty.
+	// comms on main does not read it (its BaseEvent is a TypeScript
+	// interface over JSON.parse, so an unknown member is ignored, not
+	// refused); see DECISIONS.md, 82.
+	EventID string   `json:"event_id,omitempty"`
+	Notify  []Target `json:"notify"`
+	// RecipientID is the user the event is for, 0 when there is none. It is
+	// never sent: it is here so a failed publish can be logged by user id
+	// rather than by address.
+	RecipientID int64 `json:"-"`
 	// NotifyLink is the email's button. ManageLink is the footer's "Manage
 	// notifications", set only for mail the reader can turn off.
 	NotifyLink string `json:"notify_link,omitempty"`
@@ -88,6 +103,42 @@ func NewCorrelationID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// eventIDNamespace is the namespace of EventID's name-based UUIDs. It was
+// minted once at random and must never change: changing it changes every id,
+// and a dedupe on ids would then let a repeat through.
+var eventIDNamespace = [16]byte{
+	0x34, 0x8a, 0xaf, 0x8b, 0x55, 0x9f, 0x43, 0x7b,
+	0xa8, 0x03, 0x0c, 0xeb, 0x62, 0x55, 0xb6, 0xfc,
+}
+
+// EventID is the id of the event for one recipient of one action: a
+// version-5 (name-based, SHA-1) UUID of the correlation id and the user id.
+// The same pair always gives the same id and different pairs give different
+// ids, so it is a key a consumer can deduplicate on. Neither input can be
+// read off it. userID is 0 for an event with no user behind it.
+func EventID(correlationID string, userID int64) string {
+	h := sha1.New()
+	h.Write(eventIDNamespace[:])
+	h.Write([]byte(correlationID + "/" + strconv.FormatInt(userID, 10)))
+	var b [16]byte
+	copy(b[:], h.Sum(nil))
+	b[6] = b[6]&0x0f | 0x50
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// stamp gives an event the ids every event on the wire carries: a correlation
+// id when it has none, then its event id.
+func stamp(e Event) Event {
+	if e.CorrelationID == "" {
+		e.CorrelationID = NewCorrelationID()
+	}
+	if e.EventID == "" {
+		e.EventID = EventID(e.CorrelationID, e.RecipientID)
+	}
+	return e
+}
+
 // Publisher puts one event on the topic.
 //
 // The two calling styles the old code has are built on it:
@@ -100,7 +151,7 @@ func NewCorrelationID() string {
 //     member and creating a prop (BestEffort, and the Notifier methods).
 type Publisher interface {
 	// Publish returns the Pub/Sub message id. An event with no correlation
-	// id is given one first.
+	// id is given one first, and then an event id if it has none.
 	Publish(ctx context.Context, e Event) (messageID string, err error)
 }
 
@@ -111,20 +162,39 @@ type BatchResult struct {
 	Failed []error
 }
 
+// publishWidth is how many publishes PublishAll runs at once for a publisher
+// that allows it.
+const publishWidth = 8
+
+// widthFor is how many publishes PublishAll will run at once through p.
+func widthFor(p Publisher) int {
+	if c, ok := p.(interface{ Concurrent() bool }); ok && c.Concurrent() {
+		return publishWidth
+	}
+	return 1
+}
+
 // PublishAll publishes every event and reports how many were queued and which
-// failed, never stopping early (Promise.allSettled). Failures are logged
-// with the event type and correlation id, never the body. A cancelled
-// context fails the remaining publishes like any other error.
+// failed, never stopping early (Promise.allSettled). Each failure is logged
+// with the event type, the correlation id, the event id and the recipient's
+// user id, never the address or the body, so the log says exactly who was
+// missed. A cancelled context fails the remaining publishes like any other
+// error; an event not yet started when it is cancelled is not attempted, and
+// fails with the context's cause.
 func PublishAll(ctx context.Context, p Publisher, log *slog.Logger, events []Event) BatchResult {
 	errs := make([]error, len(events))
 	publishOne := func(i int) {
+		if ctx.Err() != nil {
+			errs[i] = context.Cause(ctx)
+			return
+		}
 		if _, err := p.Publish(ctx, events[i]); err != nil {
 			errs[i] = err
 		}
 	}
-	if c, ok := p.(interface{ Concurrent() bool }); ok && c.Concurrent() && len(events) > 1 {
+	if width := widthFor(p); width > 1 && len(events) > 1 {
 		var wg sync.WaitGroup
-		sem := make(chan struct{}, 8)
+		sem := make(chan struct{}, width)
 		for i := range events {
 			wg.Add(1)
 			sem <- struct{}{}
@@ -148,8 +218,15 @@ func PublishAll(ctx context.Context, p Publisher, log *slog.Logger, events []Eve
 		}
 		res.Failed = append(res.Failed, err)
 		if log != nil {
-			log.ErrorContext(ctx, "Failed to publish "+string(events[i].EventType)+" event",
-				"error", err, "correlationId", events[i].CorrelationID)
+			e := events[i]
+			eventID := e.EventID
+			if eventID == "" && e.CorrelationID != "" {
+				// As it would have gone out: the publisher fills it in so.
+				eventID = EventID(e.CorrelationID, e.RecipientID)
+			}
+			log.ErrorContext(ctx, "Failed to publish "+string(e.EventType)+" event",
+				"error", err, "correlationId", e.CorrelationID,
+				"eventId", eventID, "userId", e.RecipientID)
 		}
 	}
 	return res
@@ -211,9 +288,7 @@ func (p *PubSubPublisher) Publish(ctx context.Context, e Event) (string, error) 
 	if p.topic == "" {
 		return "", ErrMissingConfig{"PUBSUB_TOPIC"}
 	}
-	if e.CorrelationID == "" {
-		e.CorrelationID = NewCorrelationID()
-	}
+	e = stamp(e)
 	data, err := Marshal(e)
 	if err != nil {
 		return "", err
@@ -226,9 +301,12 @@ func (p *PubSubPublisher) Publish(ctx context.Context, e Event) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("publishing %s event: %w", e.EventType, err)
 	}
-	// The old line, minus nothing: ids and types only, never the body.
+	// The old line, minus nothing: ids and types only, never the body. The
+	// event id and user id ride along as attributes, so the reader each
+	// message is for can be told from the log (and so who an interrupted
+	// fan-out missed: its start line lists every user id).
 	p.log.InfoContext(ctx, fmt.Sprintf("Published event %s (message %s, correlation_id %s)",
-		e.EventType, id, e.CorrelationID))
+		e.EventType, id, e.CorrelationID), "eventId", e.EventID, "userId", e.RecipientID)
 	return id, nil
 }
 
@@ -468,7 +546,8 @@ type Recording struct {
 var _ Publisher = (*Recording)(nil)
 
 // Publish implements Publisher. Like the real one it mints a correlation id
-// for an event without one, so what is recorded is what would be sent.
+// and an event id for an event without them, so what is recorded is what
+// would be sent.
 func (r *Recording) Publish(_ context.Context, e Event) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -480,9 +559,7 @@ func (r *Recording) Publish(_ context.Context, e Event) (string, error) {
 			return "", err
 		}
 	}
-	if e.CorrelationID == "" {
-		e.CorrelationID = NewCorrelationID()
-	}
+	e = stamp(e)
 	r.events = append(r.events, e)
 	return fmt.Sprintf("msg-%d", len(r.events)), nil
 }

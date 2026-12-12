@@ -88,7 +88,24 @@ func New(o Options) *Service {
 // Wait blocks until every side effect started by an operation that has
 // already returned is finished. Call it at shutdown before closing the
 // publisher, and in tests before asserting on what was sent.
-func (s *Service) Wait() { s.background.Wait() }
+//
+// It then gives announcements still publishing (notify.Notifier.Drain) a
+// few seconds more and stops them, each logging who it did not reach: by
+// the time main calls this, the HTTP server has already waited for them as
+// requests in flight, and the pod's grace period is nearly spent.
+func (s *Service) Wait() {
+	s.background.Wait()
+	if d, ok := s.notifier.(interface{ Drain(context.Context) }); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), drainGrace)
+		defer cancel()
+		d.Drain(ctx)
+	}
+}
+
+// drainGrace is how long Wait lets announcements still publishing carry on.
+// main's server shutdown has already taken up to twenty of the pod's thirty
+// seconds.
+const drainGrace = 5 * time.Second
 
 // after runs fn once the operation has returned, as the old code did with a
 // promise it did not await. fn gets a context that outlives the request. A
