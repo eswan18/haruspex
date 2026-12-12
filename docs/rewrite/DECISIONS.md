@@ -527,6 +527,40 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
 
 ## Added after the cutover (2026-12)
 
+74. **Every request and every query has a time limit.** Decision 70 bounded
+    connections but nothing bounded the work: with ten connections in the
+    pool, ten slow or lock-blocked queries made every other request wait
+    without limit, while `/api/health`, which touches no database, stayed
+    green. Now every transaction `WithRLS` opens sets, in the same first
+    statement as the acting user and transaction-local (Neon's pooler keeps
+    no session state), `statement_timeout` 15 s,
+    `idle_in_transaction_session_timeout` 10 s, `lock_timeout` 5 s and
+    `jit_above_cost` 1,000,000, the last until now set only by hand on the
+    role (`db.DefaultLimits`, `api/internal/db/db.go`, says why each). Every
+    request to `/api/v1` and to `/mcp` gets a 30 s context deadline
+    (`requestTimeout`, `api/cmd/haruspex/server.go`), which also ends
+    queries on the bare pool, where no transaction carries a
+    `statement_timeout`, and waits for a free connection. `/mcp` is served
+    stateless, so it has no long-lived stream to cut. Sign-in (`/oauth/`),
+    the one-click unsubscribe and the frontend's files get no deadline. A
+    timeout is the operation's ordinary 500 with its existing message; only
+    the log line differs, saying it timed out and which limit did it
+    (`db.TimeoutOf`). The session refresh still runs detached from the
+    request, as before. **`WriteTimeout` stays unset**: the deadline already
+    bounds the handlers that do work, and a write timeout would also cut a
+    slow download of the frontend's files and drop a late response without
+    a word instead of the 500. *If wrong:* a legitimate request that takes
+    longer than these (a very large benchmark import over a slow link to
+    the database, an announcement to many readers while Pub/Sub is slow)
+    fails with its usual 500, and the log says it timed out; raise the one
+    limit named.
+
+75. **E26's `limit` is at most 100.** It had no upper bound, so
+    `GET /forecasts/recently-resolved?limit=2147483647` was accepted. The
+    site asks for 4; a larger value is the generic 400 "Invalid request
+    parameters", as a non-positive one already was. The mock models the
+    refusal and the mock-truth check asks for it.
+
 78. **Sign-in uses neither `go-oidc` nor `oauth2`, and `go-oidc` is gone
     from `go.mod`.** Decision 3 named both for
     sign-in, but `internal/auth` was written on `net/http` and `go-jose`

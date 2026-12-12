@@ -125,13 +125,14 @@ func (h *Handlers) listPropsWithUserForecasts(_ http.ResponseWriter, r *http.Req
 	return h.svc.ListPropsWithUserForecasts(r.Context(), caller, userID, competition)
 }
 
-// E26 GET /forecasts/recently-resolved?user_id=&limit=.
+// E26 GET /forecasts/recently-resolved?user_id=&limit=. limit is 1 to
+// ops.MaxRecentlyResolvedLimit.
 func (h *Handlers) listRecentlyResolvedForecasts(_ http.ResponseWriter, r *http.Request, caller *ops.Caller) (any, error) {
 	userID, err := queryIntRequired(r, "user_id")
 	if err != nil {
 		return nil, err
 	}
-	limit, err := queryPositiveInt(r, "limit", ops.DefaultRecentlyResolvedLimit)
+	limit, err := queryPositiveInt(r, "limit", ops.DefaultRecentlyResolvedLimit, ops.MaxRecentlyResolvedLimit)
 	if err != nil {
 		return nil, err
 	}

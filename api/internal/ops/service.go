@@ -158,6 +158,20 @@ func (s *Service) failure(ctx context.Context, operation, message string, err er
 	if errors.As(err, &opErr) {
 		return opErr
 	}
-	s.log.ErrorContext(ctx, message, "operation", operation, "error", err)
+	s.logFailure(ctx, operation, message, err)
 	return Database(message).WithCause(err)
+}
+
+// logFailure logs an operation's unexpected error under its message. When a
+// time limit ended it (db.TimeoutOf: a statement, lock or idle-transaction
+// timeout, or the request's deadline), the line says so in its text and in
+// a "timeout" attribute naming the limit, so a slow database is not mistaken
+// for a broken query. What the client is sent does not change.
+func (s *Service) logFailure(ctx context.Context, operation, message string, err error) {
+	if limit, ok := db.TimeoutOf(err); ok {
+		s.log.ErrorContext(ctx, message+" (timed out: "+string(limit)+")",
+			"operation", operation, "timeout", string(limit), "error", err)
+		return
+	}
+	s.log.ErrorContext(ctx, message, "operation", operation, "error", err)
 }

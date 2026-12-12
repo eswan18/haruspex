@@ -53,7 +53,7 @@ that always deploy together, so they are never out of step.
 | Package | Job |
 |---|---|
 | `config` | Environment variables, validated at start. Same names as today. |
-| `db` | The pool, and `WithRLS(ctx, userID, fn)`: a transaction whose first statement is `SELECT set_config('app.current_user_id', $1, true)`. Also `WithoutUser` for the few deliberate anonymous reads. |
+| `db` | The pool, and `WithRLS(ctx, userID, fn)`: a transaction whose first statement is `SELECT set_config('app.current_user_id', $1, true)` (with the transaction's time limits and JIT threshold, DECISIONS.md 74). Also `WithoutUser` for the few deliberate anonymous reads. |
 | `schema` | The startup check: `kysely_migration.name` must equal the build's manifest exactly, or the process exits non-zero. |
 | `auth` | Session cookies, IdP token validation (ES256, issuer, audience), refresh, impersonation, the OAuth routes. |
 | `httpx` | Routing helpers, JSON in and out, the error envelope, request logging, CSRF check. |
