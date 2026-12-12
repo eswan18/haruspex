@@ -512,6 +512,16 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
   requests presenting the same pair. A failed exchange backs off for 30 seconds.
   A valid access JWT continues to work during backoff. An expired JWT during
   an outage gets a 503 so the browser can try again with its existing cookies.
+- **A renewal must be earned** (`renewal_guard.go`, DECISIONS.md 81). Only a
+  `token` cookie identity signed for this app, expired by at most 30 days,
+  may start one; a forged or unreadable one is judged as it stands and never
+  renewed. Until 2027-01-15 a `refresh_token` with no `token` cookie still
+  renews, from a small shared allowance, for browsers last served before
+  #347. Each process also caps exchanges in flight (16), distinct refresh
+  tokens per subject (6 per 10 minutes), and remembers a refused refresh
+  token for 15 minutes. A request over a limit is treated as a failed
+  exchange: backoff, and a 503 only if its token has expired. If identity's
+  keys are unreachable the renewal goes ahead, from the shared allowance.
 - The browser pins requests to the real and effective account from `/me`.
   A mismatched account receives a 409 before the endpoint can change data.
 - **Impersonation**: a site admin starts it with `POST /api/v1/impersonation`

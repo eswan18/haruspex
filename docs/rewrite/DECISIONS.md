@@ -588,3 +588,69 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     set. That file is deleted. `golang.org/x/oauth2` stays, for a different
     job: `golang.org/x/oauth2/google` finds the Pub/Sub credentials (73).
     *If wrong:* `go get github.com/coreos/go-oidc/v3` brings it back.
+
+81. **A renewal must be earned, and there are only so many of them.** Any
+    visitor could make the server renew a session: a `refresh_token` cookie
+    with a missing or unreadable `token` cookie counted as near expiry, and
+    every distinct made-up value started a new exchange, each a write to
+    `browser_refresh_claims`, a call to identity's token endpoint with the
+    client secret, and a second write, on a ten-connection pool. The
+    `refresh_backoff` cookie that spaces out failures lives in the client, so
+    an attacker never sends it. Now (`api/internal/auth/renewal_guard.go`,
+    `refresh.go`):
+
+    - **A renewal needs a token identity signed.** The `token` cookie must
+      carry identity's ES256 signature for this app's audience (issuer,
+      audience, not an MCP token, a subject, as `ValidateSession` checks),
+      ignoring its expiry, provided it expired no more than 30 days ago: the
+      two cookies are written together for 30 days, so a real session always
+      has one. That costs no database call and no call to identity beyond
+      the cached key set. A token that is not a JWT, forged, unsigned, for
+      another app, or signed by a key identity no longer publishes is not
+      renewed; the request is judged on the token as it stands, which means
+      anonymous, and the web client is not sent a 428. This reverses the
+      ported quirk "a `token` cookie that is not a JWT at all triggers a
+      refresh" (its test in `refresh_test.go` now says the opposite).
+    - **A `refresh_token` cookie alone still renews, until 2027-01-15, from a
+      small allowance.** Before #347 (merged 2026-12-09 UTC) the `token`
+      cookie lived only as long as the access token, an hour, beside a
+      30-day `refresh_token` cookie. Every reader not seen since #347 reached
+      prod holds a refresh token alone, and being strict would sign each of
+      them out once on their return. #347 began renewing those, so for now
+      they still are, from a per-process allowance of 30 at once, refilled at
+      one every two seconds. Nothing written since leaves a refresh token
+      alone; by 2027-01-15 every such cookie, and the refresh token in it,
+      has expired, **provided #347 reached prod by 2026-12-16**. If it went
+      later, move `lonePairsAcceptedUntil` (`refresh.go`) to 30 days after
+      the promotion. After the date a lone refresh token is never renewed.
+    - **Keys unreachable: renewal goes ahead,** from the same allowance, as
+      it did before this check existed. An outage at identity must not sign
+      everyone out.
+    - **A ceiling, whatever proves itself.** Each process runs at most 16
+      exchanges at once (requests joining one already running are not
+      counted); a verified subject may start exchanges for at most 6
+      distinct refresh tokens in 10 minutes (one browser presents one per
+      access token); and a refresh token identity refused is answered
+      "rejected" from memory for 15 minutes, whatever access token comes with
+      it, since a refused grant never comes back. A request a limit turns
+      away is treated as a failed exchange: the backoff cookie is set, a
+      still-valid token keeps working, and an expired one gets the 503 that
+      tells the browser to retry. No new message. Refusals are logged at
+      most once a minute, with a count. The bookkeeping expires entries from
+      a heap instead of scanning every remembered exchange on each call.
+    - **No limit per client address:** behind Cloudflare Tunnel and the
+      ingress the server has no address it can trust.
+
+    *Who loses:* anyone whose `token` cookie is gone or unreadable while the
+    refresh cookie lives, after 2027-01-15 (no legitimate way to get there
+    is known since #347); everyone with an expired token on the day identity
+    changes its signing key, since identity publishes only the current key
+    (they sign in again, one click while identity's own session lives); and
+    a reader whose subject has used up its 6 refresh tokens in 10 minutes,
+    which takes holding one of their access tokens.
+
+    *Still open:* before 2027-01-15, about 30 exchanges a minute per replica
+    for anyone, plus 30 at once; after it, 6 per 10 minutes per account an
+    attacker holds, each account needing a real sign-in. An attacker who
+    spends the allowance also starves real lone-cookie readers, who get 503s
+    until it refills.
