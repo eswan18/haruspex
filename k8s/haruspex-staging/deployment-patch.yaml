@@ -24,14 +24,24 @@ spec:
         - name: migrate
           image: us-central1-docker.pkg.dev/ethans-services/containers/haruspex:override-required
           command: ["node", "/app/migrate/index.js"]
+          # Measured locally with `docker run` (December 2026): a run with
+          # nothing to apply peaked near 30Mi, one whose first migration
+          # failed near 100Mi. So this is generous; as for the app container,
+          # memory only and no CPU limit. An OOM kill here would hold the new
+          # pod in Init while the old pods keep serving.
           resources:
             requests:
               memory: "64Mi"
               cpu: "5m"
+            limits:
+              memory: "512Mi"
+          # Read-only root as for the app container: the runner writes only to
+          # stdout and stderr. Seccomp is set for the whole pod in the base.
           securityContext:
             runAsNonRoot: true
             runAsUser: 1001
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
