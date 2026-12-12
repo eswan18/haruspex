@@ -43,6 +43,27 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: writeSourceMaps ? "hidden" : false,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // The libraries the first page needs (React, the router, TanStack
+            // Query, Radix, the Sentry core) in a chunk of their own. It is
+            // most of what a first visit downloads and changes only when a
+            // dependency does, so a deploy of the app's own code leaves it
+            // cached and returning readers fetch just the small entry chunk.
+            // "$initial" keeps it to what the entry imports statically:
+            // libraries only lazy pages use (the calendar, markdown, zod)
+            // stay in those pages' chunks.
+            {
+              name: "vendor",
+              test: /[\\/]node_modules[\\/]/,
+              tags: ["$initial"],
+            },
+          ],
+        },
+      },
+    },
   },
   test: {
     name: "web",
