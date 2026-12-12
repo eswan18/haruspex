@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -1238,6 +1239,19 @@ func TestForecastOptionsRowLevelSecurity(t *testing.T) {
 		}))
 		return n
 	}
+	// The server never updates forecast_options (a save deletes and
+	// reinserts), so app_user holds no UPDATE on it: refused for everyone,
+	// before any policy is consulted.
+	noUpdate := func(t *testing.T, userID, forecastID int64) {
+		t.Helper()
+		err := as(t, userID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE forecast_options SET probability = 1 WHERE forecast_id = $1`, forecastID)
+			return err
+		})
+		if !db.IsRLSRefusal(err) || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("update by %d: %v, want permission denied", userID, err)
+		}
+	}
 
 	t.Run("refuses forecast_options writes onto another user's forecast", func(t *testing.T) {
 		owner := d.CreateUser(t, testdb.UserOpts{})
@@ -1258,10 +1272,9 @@ func TestForecastOptionsRowLevelSecurity(t *testing.T) {
 		if !db.IsRLSRefusal(err) {
 			t.Fatalf("insert error = %v, want a row-level security refusal", err)
 		}
-		// Nor update or delete one: no row satisfies the USING clause.
-		if n := affected(t, other.ID, `UPDATE forecast_options SET probability = 1 WHERE forecast_id = $1`, forecast.ID); n != 0 {
-			t.Errorf("update touched %d rows", n)
-		}
+		// Nor update one (no privilege at all) or delete one (no row
+		// satisfies the USING clause).
+		noUpdate(t, other.ID, forecast.ID)
 		if n := affected(t, other.ID, `DELETE FROM forecast_options WHERE forecast_id = $1`, forecast.ID); n != 0 {
 			t.Errorf("delete touched %d rows", n)
 		}
@@ -1308,8 +1321,9 @@ func TestForecastOptionsRowLevelSecurity(t *testing.T) {
 		// Reading another member's forecast is not permission to edit it,
 		// not even for the competition admin, whose reach stops at the prop.
 		for _, actor := range []testdb.User{otherMember, compAdmin} {
-			if n := affected(t, actor.ID, `UPDATE forecast_options SET probability = 0 WHERE forecast_id = $1`, forecast.ID); n != 0 {
-				t.Errorf("update by %d touched %d rows", actor.ID, n)
+			noUpdate(t, actor.ID, forecast.ID)
+			if n := affected(t, actor.ID, `DELETE FROM forecast_options WHERE forecast_id = $1`, forecast.ID); n != 0 {
+				t.Errorf("delete by %d touched %d rows", actor.ID, n)
 			}
 		}
 		if got := fcStoredOptions(t, d, forecast.ID); !fcSameOptions(got, options, 0.25, 0.75) {

@@ -5,15 +5,24 @@ services:
       POSTGRES_USER: admin
       POSTGRES_PASSWORD: admin_pw
       POSTGRES_DB: forecasting
-    restart: always
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U admin -d forecasting"]
       interval: 3s
       timeout: 4s
       retries: 5
+    # A copy of prod: this machine only.
     ports:
-      - 2345:5432
+      - 127.0.0.1:2345:5432
 
+  # Copies prod in, then gives app_user its grants. The dump is --no-acl, so
+  # it carries prod's kysely_migration rows (the grants migration counts as
+  # applied) but none of the grants themselves. They are replayed from the
+  # GRANT lines of api/internal/testdb/schema.sql, the dump of a database built
+  # by the migrations, so this file holds no list of its own to drift: the
+  # role is created as db/sql_scripts/create_app_user.sql does, and the rest
+  # is what the migrations grant. A GRANT naming a table this checkout has
+  # and prod does not yet fails on its own line and the rest still apply;
+  # `npm exec kysely migrate up` then grants it with its migration.
   cloner:
     image: postgres:17
     environment:
@@ -21,20 +30,17 @@ services:
       POSTGRES_PASSWORD: def
       POSTGRES_DB: nonsense
       LOCAL_DB_URI: "postgresql://admin:admin_pw@host.docker.internal:2345/forecasting"
+    volumes:
+      - ./api/internal/testdb/schema.sql:/grants/schema.sql:ro
     depends_on:
       postgres:
         condition: service_healthy
     command: >
       bash -c "
         set -eo pipefail
-        echo 'Starting pg_dump from remote database...'
+        psql 'postgresql://admin:admin_pw@host.docker.internal:2345/forecasting' -v ON_ERROR_STOP=1 -c \"CREATE ROLE app_user WITH LOGIN PASSWORD 'app_user_pw';\" &&
+        echo 'Starting pg_dump from remote database...' &&
         pg_dump --no-owner --no-acl $ADMIN_DATABASE_URL | psql 'postgresql://admin:admin_pw@host.docker.internal:2345/forecasting' &&
-        psql 'postgresql://admin:admin_pw@host.docker.internal:2345/forecasting' -c \"
-          CREATE ROLE app_user WITH LOGIN PASSWORD 'app_user_pw';
-          GRANT USAGE ON SCHEMA public TO app_user;
-          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
-          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO app_user;
-        \"
+        echo 'Granting app_user what the migrations grant it...' &&
+        grep -E '^GRANT .* TO app_user;$$' /grants/schema.sql | psql 'postgresql://admin:admin_pw@host.docker.internal:2345/forecasting'
       "

@@ -30,8 +30,9 @@ how the two halves are kept in step.
 You need Go (the version in `api/go.mod`), Node 24 (`.nvmrc`) and Docker.
 
 ```bash
-# A local copy of prod's database on port 2345. Needs ADMIN_DATABASE_URL,
-# a connection string that can pg_dump prod, in .env.prod.
+# A local copy of prod's database on 127.0.0.1:2345, with app_user and the
+# grants the migrations give it. Needs ADMIN_DATABASE_URL, a connection string
+# that can pg_dump prod, in .env.prod.
 docker compose --env-file .env.prod -f local-pg-container.yaml up
 
 # Bring it up to the migrations in db/migrations, as the owner.
@@ -127,6 +128,11 @@ node db/scripts/generate-migration-manifest.ts   # db/runner/manifest.ts, for th
 (cd api && go generate ./internal/schema)        # api/internal/schema/manifest_gen.go, for the server
 node db/scripts/dump-test-schema.ts              # api/internal/testdb/schema.sql, the Go tests' database (needs Docker)
 ```
+
+A migration that creates a table or view must also grant `app_user` what the
+server needs on it, guarded on the role existing; nothing is granted to it by
+default. `CLAUDE.md` ("Adding a migration") has the pattern, and
+`TestEveryRelationIsGrantedToAppUser` fails when the grant is missing.
 
 If you forget one, CI fails: `db/runner/manifest.test.ts` and
 `npm run build:migrate` for the runner's manifest, `TestManifestIsCurrent` for
@@ -284,7 +290,10 @@ manual step:
   and never a newer one. A build promoted to prod migrates prod when its first
   pod starts.
 - **As the database owner.** The server runs as `app_user`, which cannot
-  create or alter anything. The initContainer reads `DATABASE_URL` from
+  create or alter anything, and holds only the privileges the migrations
+  grant it. A new database needs the role created first, by hand, with
+  `db/sql_scripts/create_app_user.sql` (only `CREATE ROLE`); the migrations
+  do the rest. The initContainer reads `DATABASE_URL` from
   `haruspex-{env}-migrate-secrets`, backed by the Secret Manager secret
   `haruspex_{env}_migrate_database_url`: the `neondb_owner` connection string
   on Neon's **direct** host. kysely holds a session-level advisory lock for

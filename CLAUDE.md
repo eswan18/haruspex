@@ -159,8 +159,9 @@ belongs in the Go and Vitest suites. `e2e/routes.e2e.ts` reads
 ### Running it locally
 
 1. **Postgres.** `local-pg-container.yaml` copies prod into a local Postgres
-   17 on port 2345 (database `forecasting`, owner `admin` / `admin_pw`) and
-   creates `app_user` (password `app_user_pw`). It needs
+   17 on `127.0.0.1:2345` (database `forecasting`, owner `admin` /
+   `admin_pw`), creates `app_user` (password `app_user_pw`) and gives it the
+   grants the migrations give it. It needs
    `ADMIN_DATABASE_URL`, a connection string that can `pg_dump` prod, in
    `.env.prod`:
 
@@ -226,7 +227,8 @@ at start with every problem listed at once.
 ## Database
 
 PostgreSQL. The application connects as `app_user`; only migrations connect
-as the owner.
+as the owner. What `app_user` may do is decided by the migrations alone (see
+"What app_user may do" below).
 
 - **Tables**: users, forecasts, props, competitions, categories, resolutions,
   feature_flags, competition_members (roles: `admin`/`forecaster`),
@@ -253,6 +255,45 @@ as the owner.
   audience. They are gated on the `personal-props` feature flag (the `/props`
   pages and creation). A personal prop's deadline lives on the prop, so prop
   status falls back to it when there is no competition.
+
+### What app_user may do
+
+Exactly what the server's SQL needs, granted by the migrations and nothing
+else: `db/migrations/1796860800000_least-privilege-app-user.ts` revoked the
+old blanket grants (DML on every table, and default privileges handing every
+future table over) and granted table by table, and each later table's own
+migration grants for itself. UPDATE is always per column. So `app_user`
+cannot write `users.is_admin` or delete a user, cannot write
+`kysely_migration` (it may read it, for the startup check) or touch
+`kysely_migration_lock`, and cannot move a forecast to another prop or user
+(`update_own_forecasts` checks only `user_id`; the grant covers `forecast`
+alone). Sequences get `USAGE` only, and only where the server inserts. The
+snapshot `api/internal/testdb/schema.sql` shows the result as `GRANT` lines.
+
+- **The role is created by hand, before the migrations run**:
+  `db/sql_scripts/create_app_user.sql`, which is only `CREATE ROLE`. A
+  migration that grants is guarded on the role existing, so on a database
+  where the role came later the grants were skipped; that script says how to
+  replay them.
+- **Nothing is granted implicitly.** There are no default privileges for
+  `app_user`, so a new table is invisible to the server until its migration
+  grants it (see "Adding a migration").
+- **The tests run under the real grants.** The test databases create
+  `app_user` before migrating and grant it nothing themselves
+  (`db/testing/globalSetup.ts`), so the Go suite and the smoke suite exercise
+  every operation with production's privileges. `testdb_test.go` pins the
+  refusals (`TestAppRoleLacksWhatTheServerNeverDoes`) and that nothing is
+  implicit (`TestAppRoleHasNothingImplicit`).
+- **Not yet taken away**: `INSERT (is_admin)` on `users`, because the sign-up
+  INSERT names the column with a literal `false`. Removing it needs the
+  column's default confirmed as `false` on prod, the INSERT changed to leave
+  the column out, that image fully deployed, and only then a migration
+  revoking it (deploys are rolling, so the previous image's SQL must keep
+  working while the migration runs).
+- **The local copy** (`local-pg-container.yaml`) restores prod with
+  `--no-acl` and replays the snapshot's `GRANT` lines, so it holds no list of
+  its own; `db/sql_scripts/app-user-grants.test.ts` keeps that replay
+  complete.
 
 ### Time limits and the JIT threshold
 
@@ -308,10 +349,12 @@ would be compiled; the transaction-local threshold does not turn it back on.
 
 ### Row-level security and `db.WithRLS`
 
-Authorization lives in the database. Eleven tables have row-level security,
-with policies that read the transaction-local setting `app.current_user_id`;
-`users` is not one of them (nor `categories`, `feature_flags` or
-`kysely_migration`). `Pool.WithRLS(ctx,
+Authorization lives in the database. Fourteen tables have row-level
+security, with policies that read the transaction-local setting
+`app.current_user_id`; `users` is not one of them (nor `categories`,
+`feature_flags`, `browser_refresh_claims`, `kysely_migration` or
+`kysely_migration_lock`). On those, the grants are the only control (see
+"What app_user may do"). `Pool.WithRLS(ctx,
 actor, fn)` opens a transaction whose first statement is `SELECT
 set_config('app.current_user_id', $1, true)` (plus the time limits and JIT
 threshold above, in the same statement) and runs `fn` inside it
@@ -367,6 +410,28 @@ node db/scripts/generate-migration-manifest.ts           # db/runner/manifest.ts
 (cd api && go generate ./internal/schema)                # api/internal/schema/manifest_gen.go
 node db/scripts/dump-test-schema.ts                      # api/internal/testdb/schema.sql (needs Docker)
 ```
+
+**A new table or view needs an explicit `GRANT` to `app_user` in the
+migration that creates it**: only the commands the server uses, UPDATE per
+column, and `USAGE` on its sequence if the server inserts. Guard it on the
+role existing, as the benchmarks migration does:
+
+```sql
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user') THEN
+    GRANT SELECT, INSERT, DELETE ON new_table TO app_user;
+    GRANT UPDATE (some_column) ON new_table TO app_user;
+    GRANT USAGE ON SEQUENCE new_table_id_seq TO app_user;
+  END IF;
+END $$;
+```
+
+Nothing is granted by default, so a forgotten grant fails
+`TestEveryRelationIsGrantedToAppUser` (`internal/testdb`) once `schema.sql` is
+regenerated, and every test that reaches the table as `app_user` fails with
+"permission denied". A new UPDATE or a new column the server writes in an
+existing table needs its grant in a migration too. Never grant in
+`db/testing/`, the snapshot or by hand.
 
 Commit all four. Each output has a check that fails when it is stale:
 `db/runner/manifest.test.ts` and `npm run build:migrate` for the Node
