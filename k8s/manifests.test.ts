@@ -37,6 +37,70 @@ describe("the base", () => {
   });
 });
 
+/** A Kubernetes memory quantity in Mi or Gi, as these manifests write them. */
+const mebibytes = (quantity: string): number => {
+  const match = /^(\d+)(Mi|Gi)$/.exec(quantity);
+  if (!match) throw new Error(`unexpected memory quantity ${quantity}`);
+  return Number(match[1]) * (match[2] === "Gi" ? 1024 : 1);
+};
+
+/**
+ * A container's resources: a memory limit at least its request, and no CPU
+ * limit (the fleet's convention: requests of a few millicores, never a
+ * ceiling, so a burst is not throttled).
+ */
+const expectMemoryLimitOnly = (container: Doc) => {
+  const { requests, limits } = container.resources;
+  expect(Object.keys(limits)).toEqual(["memory"]);
+  expect(mebibytes(limits.memory)).toBeGreaterThanOrEqual(
+    mebibytes(requests.memory),
+  );
+};
+
+describe("the base's pod hardening", () => {
+  it("runs every container under the runtime's default seccomp profile", () => {
+    // Pod-level, so it reaches the overlays' initContainer and the one
+    // bifrost adds to previews, which has no securityContext of its own.
+    expect(baseSpec.securityContext.seccompProfile).toEqual({
+      type: "RuntimeDefault",
+    });
+  });
+
+  it("gives the server a read-only root filesystem", () => {
+    expect(baseApp.securityContext.readOnlyRootFilesystem).toBe(true);
+  });
+
+  it("limits the server's memory and not its CPU", () => {
+    expectMemoryLimitOnly(baseApp);
+  });
+
+  it("drains before SIGTERM, inside the grace period", () => {
+    // The native sleep action, not an exec of `sleep`: it needs nothing in
+    // the image.
+    const seconds = baseApp.lifecycle.preStop.sleep.seconds;
+    expect(seconds).toBeGreaterThan(0);
+
+    // The sleep, the server's own graceful shutdown, and the background work
+    // it waits for after that (bounded at 10 s: ops.Service's after() and
+    // auth's activeDayTimeout) run back to back and must all fit before the
+    // kubelet's SIGKILL.
+    const backgroundSeconds = 10;
+    const main = readFileSync(
+      path.join(process.cwd(), "api", "cmd", "haruspex", "main.go"),
+      "utf8",
+    );
+    const shutdown = /shutdownTimeout\s*=\s*(\d+)\s*\*\s*time\.Second/.exec(
+      main,
+    );
+    expect(shutdown, "shutdownTimeout in api/cmd/haruspex/main.go").not.toBe(
+      null,
+    );
+    expect(
+      seconds + Number(shutdown![1]) + backgroundSeconds,
+    ).toBeLessThanOrEqual(baseSpec.terminationGracePeriodSeconds);
+  });
+});
+
 describe.each(ENVS)("%s", (env) => {
   const secret = `haruspex-${env}-migrate-secrets`;
   const patch = load(`haruspex-${env}`, "deployment-patch.yaml");
@@ -49,6 +113,7 @@ describe.each(ENVS)("%s", (env) => {
     expect(migrate.image).toBe(baseApp.image);
     expect(migrate.command).toEqual(RUNNER);
     expect(migrate.securityContext).toEqual(baseApp.securityContext);
+    expectMemoryLimitOnly(migrate);
     expect(named(migrate.volumeMounts, "migrate-secrets")).toEqual({
       name: "migrate-secrets",
       mountPath: "/mnt/migrate",
