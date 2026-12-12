@@ -15,7 +15,7 @@ import {
   propWithUserForecast,
   props as propFixtures,
 } from "./builders";
-import { apiPath, noContent } from "./http";
+import { apiError, apiPath, noContent } from "./http";
 
 export interface ForecastsHandlerOptions {
   /** E20's rows before filtering. */
@@ -43,9 +43,13 @@ const defaultWithForecasts: PropWithUserForecast[] = propList.map((p) =>
   }),
 );
 
+/** E26's largest `limit`, the server's `ops.MaxRecentlyResolvedLimit`. */
+const maxRecentlyResolvedLimit = 100;
+
 /**
  * E20-E26. E20 filters on `user_id`, `competition_id` (`null` literal
- * honoured) and `prop_id`; E26 honours `limit` (default 3). Other filters are
+ * honoured) and `prop_id`; E26 honours `limit` (default 3) and refuses one
+ * that is not an integer from 1 to 100, as the server does. Other filters are
  * not applied.
  */
 export function forecastsHandlers(
@@ -91,6 +95,13 @@ export function forecastsHandlers(
       const limit = Number(
         new URL(request.url).searchParams.get("limit") ?? 3,
       );
+      if (
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > maxRecentlyResolvedLimit
+      ) {
+        return apiError(400, "VALIDATION_ERROR", "Invalid request parameters");
+      }
       return HttpResponse.json(recently.slice(0, limit));
     }),
   ];
