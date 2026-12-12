@@ -546,6 +546,13 @@ what it costs the build before adding one.
   competition notices are sent after the operation commits, and a failure is
   only logged, never the operation's. The announcement and the one-to-one
   email are themselves the operation, so they report a failure to publish.
+- **An announcement's publishing is detached from its request**
+  (`notify/fanout.go`): a disconnect or request deadline does not cut it
+  short; its own deadline (31 s per round of eight, at most two minutes)
+  and `Drain` at shutdown do. Every event carries `event_id`, derived from
+  the correlation id and the recipient's user id, and every failed publish
+  is logged with the user id, never the address. To find who an
+  announcement missed, see DECISIONS.md, 82.
 - The two admin-written emails (announcement, one-to-one) are markdown,
   previewed in the browser by `web/src/lib/email-markdown.ts` (`marked`) and
   rendered by comms with the same parser and options; keep the two in step.

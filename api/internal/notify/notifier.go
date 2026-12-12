@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 )
 
 // Notifier is what ops calls. It offers the two calling styles the old code
@@ -24,13 +25,19 @@ import (
 // admin's refusal message ("Failed to send email", "Failed to queue the
 // announcement", "Failed to send the announcement").
 //
-// Nothing here logs a subject, a body or a token.
+// Nothing here logs a subject, a body, an address or a token. A failed
+// publish is logged with the recipient's user id and the event's ids.
 type Notifier struct {
 	Store     Store
 	Prefs     *Preferences
 	Publisher Publisher
 	Builder   *Builder
 	Log       *slog.Logger
+
+	// running is the announcement fan-outs in progress, for Drain.
+	running fanOuts
+	// fanOutTimeout replaces the package's fanOutTimeout; tests set it.
+	fanOutTimeout func(events, width int) time.Duration
 }
 
 // NewNotifier wires a Notifier. log may be nil.
@@ -83,7 +90,8 @@ func (n *Notifier) MemberAdded(ctx context.Context, in MemberAddedNotice) {
 		return
 	}
 	if _, err := n.Publisher.Publish(ctx, ev); err != nil {
-		n.Log.ErrorContext(ctx, "Failed to publish competition.member_added event", append(logAttrs, "error", err)...)
+		n.Log.ErrorContext(ctx, "Failed to publish competition.member_added event", append(logAttrs,
+			"error", err, "correlationId", ev.CorrelationID, "eventId", ev.EventID)...)
 	}
 }
 
@@ -100,7 +108,11 @@ type PropAddedNotice struct {
 // style: it never fails and never panics. The audience (members bar the
 // author, active, not opted out, by user id) is read as the author. One event
 // per recipient, all sharing one correlation id; each failed publish is
-// logged and the others still go. Ends with an info line carrying the counts.
+// logged with the recipient's user id and the others still go. Ends with an
+// info line carrying the counts.
+//
+// It runs on the context ops.Service.after gives it, which is already
+// detached from the request and has its own ten-second limit.
 func (n *Notifier) PropAdded(ctx context.Context, in PropAddedNotice) {
 	correlationID := n.Builder.NewCorrelation()
 	logAttrs := []any{"correlationId", correlationID, "competitionId", in.CompetitionID, "propId", in.PropID, "audience", "members"}
@@ -117,7 +129,7 @@ func (n *Notifier) PropAdded(ctx context.Context, in PropAddedNotice) {
 	}
 	res := PublishAll(ctx, n.Publisher, n.Log, events)
 	n.Log.InfoContext(ctx, "New prop announced",
-		append(logAttrs, "recipients", len(recipients), "failed", len(res.Failed))...)
+		append(logAttrs, "recipients", len(recipients), "queued", res.Queued, "failed", len(res.Failed))...)
 }
 
 // ManualEmailNotice is the one-to-one email. Validation (non-empty,
@@ -132,13 +144,16 @@ type ManualEmailNotice struct {
 // returned (wrapped) and the admin's action fails. It returns the correlation
 // id, which is also logged with lengths only.
 func (n *Notifier) ManualEmail(ctx context.Context, in ManualEmailNotice) (correlationID string, err error) {
-	ev := n.Builder.ManualEmail(ManualEmailInput{Email: in.Email, Name: in.Name, Subject: in.Subject, Body: in.Body})
+	ev := n.Builder.ManualEmail(ManualEmailInput{
+		RecipientID: in.TargetUserID, Email: in.Email, Name: in.Name, Subject: in.Subject, Body: in.Body,
+	})
 	if _, err := n.Publisher.Publish(ctx, ev); err != nil {
 		n.Log.ErrorContext(ctx, "Failed to queue manual email", "error", err,
-			"senderId", in.SenderID, "targetUserId", in.TargetUserID, "correlationId", ev.CorrelationID)
+			"senderId", in.SenderID, "targetUserId", in.TargetUserID, "correlationId", ev.CorrelationID,
+			"eventId", ev.EventID)
 		return ev.CorrelationID, fmt.Errorf("queueing manual email: %w", err)
 	}
-	n.Log.InfoContext(ctx, "Manual email queued", "correlationId", ev.CorrelationID,
+	n.Log.InfoContext(ctx, "Manual email queued", "correlationId", ev.CorrelationID, "eventId", ev.EventID,
 		"senderId", in.SenderID, "targetUserId", in.TargetUserID,
 		"subjectLength", JSLen(in.Subject), "bodyLength", JSLen(in.Body))
 	return ev.CorrelationID, nil
@@ -176,7 +191,16 @@ type AnnounceResult struct {
 // out; ErrNoTestAddress for a test with no address; any other error is a
 // failure to resolve the audience or build the events.
 //
-// One correlation id for the whole send; one event per recipient.
+// One correlation id for the whole send; one event per recipient, each with
+// its own event id.
+//
+// The publishing runs to the end even if ctx is cancelled or its deadline
+// passes first (startFanOut): it is bounded by a deadline of its own sized to
+// the audience, and by Drain at shutdown. Announce waits for it either way,
+// so the counts are always the final ones. The log says who was missed: a
+// start line with every recipient's user id, one error line per failed
+// publish with its user id, and a summary line with the counts. None carries
+// an address, a subject or a body.
 func (n *Notifier) Announce(ctx context.Context, in AnnounceInput) (AnnounceResult, error) {
 	res := AnnounceResult{CorrelationID: n.Builder.NewCorrelation()}
 	logAttrs := []any{"correlationId", res.CorrelationID, "senderId", in.Admin.ID, "test", in.Test}
@@ -202,12 +226,38 @@ func (n *Notifier) Announce(ctx context.Context, in AnnounceInput) (AnnounceResu
 		n.Log.ErrorContext(ctx, "Failed to send announcement", append(logAttrs, "error", err)...)
 		return res, fmt.Errorf("building announcement events: %w", err)
 	}
-	batch := PublishAll(ctx, n.Publisher, n.Log, events)
-	res.Queued, res.Failed = batch.Queued, len(batch.Failed)
+	summary := append([]any(nil), logAttrs...)
+	if len(events) > 0 {
+		fctx, limit, finish := n.startFanOut(ctx, len(events))
+		// finish runs after the summary line below, so Drain does not return
+		// before it is written.
+		defer finish()
+		userIDs := make([]int64, len(events))
+		for i, e := range events {
+			userIDs[i] = e.RecipientID
+		}
+		n.Log.InfoContext(ctx, "Announcement publishing started", append(logAttrs,
+			"recipients", res.Recipients, "userIds", userIDs, "deadline", limit.String())...)
 
-	n.Log.InfoContext(ctx, "Announcement queued", append(logAttrs,
+		batch := PublishAll(fctx, n.Publisher, n.Log, events)
+		res.Queued, res.Failed = batch.Queued, len(batch.Failed)
+		if fctx.Err() != nil && res.Failed > 0 {
+			// The fan-out's deadline or the shutdown, not Pub/Sub, ended
+			// some of them.
+			summary = append(summary, "stoppedBy", context.Cause(fctx).Error())
+		}
+	}
+
+	level := slog.LevelInfo
+	if res.Failed > 0 {
+		level = slog.LevelWarn
+	}
+	n.Log.Log(ctx, level, "Announcement queued", append(summary,
 		"recipients", res.Recipients, "queued", res.Queued, "failed", res.Failed,
-		"hasButton", in.Announcement.Button != nil)...)
+		"hasButton", in.Announcement.Button != nil,
+		// The admin's request ended first: they may not have seen these
+		// counts, and this line is then the only record of them.
+		"requestEnded", ctx.Err() != nil)...)
 
 	if res.Recipients > 0 && res.Queued == 0 {
 		return res, ErrNoneQueued
