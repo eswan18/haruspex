@@ -581,10 +581,9 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     refuses to finish if a key refusal still does not hold (a grant to
     PUBLIC or through another role), which stalls the deploy with the old
     pods serving rather than reporting success. `INSERT (is_admin)` on
-    `users` is kept for now: the running image's sign-up names the column,
-    and prod's default for it is unverified (`database.md` calls the
-    baseline uncertain), so leaving it out of the INSERT could break
-    sign-up. *If wrong:* an operation fails with "permission denied" in
+    `users` was kept until the sign-up INSERT stopped naming the column and
+    prod ran that image; `1797033600000_revoke-is-admin-insert` then took it
+    away and set the column's default to `false`. *If wrong:* an operation fails with "permission denied" in
     staging; the fix is a migration granting the missing privilege.
 
 77. **The server refuses to start as a role that row-level security does

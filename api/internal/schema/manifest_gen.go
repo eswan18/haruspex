@@ -61,4 +61,5 @@ var Manifest = []string{
 	"1796601600000_competition-benchmarks",
 	"1796774400000_browser-refresh-claims",
 	"1796860800000_least-privilege-app-user",
+	"1797033600000_revoke-is-admin-insert",
 }

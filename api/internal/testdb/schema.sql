@@ -1087,6 +1087,7 @@ INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796188995308_p
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796601600000_competition-benchmarks', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796774400000_browser-refresh-claims', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796860800000_least-privilege-app-user', '2000-01-01T00:00:00.000Z');
+INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1797033600000_revoke-is-admin-insert', '2000-01-01T00:00:00.000Z');
 
 --
 -- Data for Name: kysely_migration_lock; Type: TABLE DATA; Schema: public; Owner: -
@@ -2501,12 +2502,6 @@ GRANT INSERT(name),UPDATE(name) ON TABLE public.users TO app_user;
 --
 
 GRANT INSERT(email),UPDATE(email) ON TABLE public.users TO app_user;
-
---
--- Name: COLUMN users.is_admin; Type: ACL; Schema: public; Owner: -
---
-
-GRANT INSERT(is_admin) ON TABLE public.users TO app_user;
 
 --
 -- Name: COLUMN users.deactivated_at; Type: ACL; Schema: public; Owner: -
