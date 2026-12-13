@@ -162,12 +162,11 @@ func (a Actor) settingValue() *string {
 	return &s
 }
 
-// Pool settings, matching lib/database-factory.ts and the pg driver's
-// defaults it left alone: at most ten connections, opened lazily, idle ones
-// closed after ten seconds. Unlike the old pool, opening a connection is
-// bounded (connectTimeout), and so is every statement in a transaction
-// (Limits, set by WithRLS); a statement on the bare pool is bounded by the
-// caller's context, which the server gives a deadline.
+// Pool settings: at most ten connections, opened lazily, idle ones closed
+// after ten seconds. Opening a connection is bounded by connectTimeout and
+// every statement in a transaction by Limits (set by WithRLS); a statement on
+// the bare pool is bounded by the caller's context, which the server gives a
+// deadline.
 const (
 	maxConns        = 10
 	maxConnIdleTime = 10 * time.Second
@@ -568,7 +567,10 @@ func (p *Pool) WithRLS(ctx context.Context, actor Actor, fn func(tx pgx.Tx) erro
 		// rollback does not use it.
 		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
 		defer cancel()
-		if rbErr := tx.Rollback(rbCtx); rbErr != nil && err != nil {
+		// ErrTxClosed is not a failure: a COMMIT that Postgres refused (the
+		// deferred constraints fire there) has already ended the
+		// transaction, and there is nothing left to roll back.
+		if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) && err != nil {
 			err = fmt.Errorf("%w (and rolling back failed: %v)", err, rbErr)
 		}
 	}()

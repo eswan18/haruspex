@@ -455,7 +455,7 @@ func (t *tools) resolveProp(ctx context.Context, args map[string]any) outcome {
 
 	if err := t.h.ops.ResolveProp(ctx, t.caller, propID, in); err != nil {
 		text := errorText(err, "Failed to resolve prop")
-		if strings.Contains(text, "already has a resolution") {
+		if errors.Is(err, ops.ErrAlreadyResolved) {
 			text += ". Pass overwrite: true to replace it."
 		}
 		return fail(text)

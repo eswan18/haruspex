@@ -33,12 +33,13 @@ type VSuggestedProp struct {
 
 const vSuggestedPropColumns = `id, prop_text, notes, created_at, user_id, user_name, user_email, status, decided_at, decided_by_name`
 
-func scanVSuggestedProp(row pgx.Row) (VSuggestedProp, error) {
-	var s VSuggestedProp
-	err := row.Scan(&s.ID, &s.PropText, &s.Notes, &s.CreatedAt, &s.UserID, &s.UserName, &s.UserEmail,
-		&s.Status, &s.DecidedAt, &s.DecidedByName)
+func scanVSuggestedProp(row pgx.CollectableRow) (VSuggestedProp, error) {
+	s, err := pgx.RowToStructByName[VSuggestedProp](row)
+	if err != nil {
+		return VSuggestedProp{}, err
+	}
 	s.CreatedAt, s.DecidedAt = utc(s.CreatedAt), utcPtr(s.DecidedAt)
-	return s, err
+	return s, nil
 }
 
 // ListSuggestedProps returns every suggestion the actor can see, pending and
@@ -48,7 +49,7 @@ func ListSuggestedProps(ctx context.Context, q db.Querier) ([]VSuggestedProp, er
 	if err != nil {
 		return nil, fmt.Errorf("listing suggested props: %w", err)
 	}
-	out, err := collect(rows, scanVSuggestedProp)
+	out, err := pgx.CollectRows(rows, scanVSuggestedProp)
 	if err != nil {
 		return nil, fmt.Errorf("listing suggested props: %w", err)
 	}
@@ -58,12 +59,9 @@ func ListSuggestedProps(ctx context.Context, q db.Querier) ([]VSuggestedProp, er
 // GetSuggestedProp returns one suggestion, or nil when there is none the
 // actor can see.
 func GetSuggestedProp(ctx context.Context, q db.Querier, id int64) (*VSuggestedProp, error) {
-	s, err := scanVSuggestedProp(q.QueryRow(ctx, `SELECT `+vSuggestedPropColumns+` FROM v_suggested_props WHERE id = $1`, id))
-	if none(err) {
-		return nil, nil
-	}
+	s, err := getOne(ctx, q, scanVSuggestedProp, `SELECT `+vSuggestedPropColumns+` FROM v_suggested_props WHERE id = $1`, id)
 	if err != nil {
 		return nil, fmt.Errorf("getting suggested prop %d: %w", id, err)
 	}
-	return &s, nil
+	return s, nil
 }

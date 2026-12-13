@@ -32,12 +32,13 @@ type VUser struct {
 
 const vUserColumns = `id, name, email, is_admin, deactivated_at, created_at, updated_at, idp_user_id::text, username, picture_url`
 
-func scanVUser(row pgx.Row) (VUser, error) {
-	var u VUser
-	err := row.Scan(&u.ID, &u.Name, &u.Email, &u.IsAdmin, &u.DeactivatedAt, &u.CreatedAt, &u.UpdatedAt,
-		&u.IDPUserID, &u.Username, &u.PictureURL)
+func scanVUser(row pgx.CollectableRow) (VUser, error) {
+	u, err := pgx.RowToStructByName[VUser](row)
+	if err != nil {
+		return VUser{}, err
+	}
 	u.DeactivatedAt, u.CreatedAt, u.UpdatedAt = utcPtr(u.DeactivatedAt), utc(u.CreatedAt), utc(u.UpdatedAt)
-	return u, err
+	return u, nil
 }
 
 // userSortColumns is the allow-list of ORDER BY keys ListUsers offers
@@ -94,7 +95,7 @@ func ListUsers(ctx context.Context, q db.Querier, order UserOrder) ([]VUser, err
 	if err != nil {
 		return nil, fmt.Errorf("listing users: %w", err)
 	}
-	out, err := collect(rows, scanVUser)
+	out, err := pgx.CollectRows(rows, scanVUser)
 	if err != nil {
 		return nil, fmt.Errorf("listing users: %w", err)
 	}
@@ -103,12 +104,9 @@ func ListUsers(ctx context.Context, q db.Querier, order UserOrder) ([]VUser, err
 
 // GetUser returns one user, deactivated or not, or nil when there is none.
 func GetUser(ctx context.Context, q db.Querier, id int64) (*VUser, error) {
-	u, err := scanVUser(q.QueryRow(ctx, `SELECT `+vUserColumns+` FROM v_users WHERE id = $1`, id))
-	if none(err) {
-		return nil, nil
-	}
+	u, err := getOne(ctx, q, scanVUser, `SELECT `+vUserColumns+` FROM v_users WHERE id = $1`, id)
 	if err != nil {
 		return nil, fmt.Errorf("getting user %d: %w", id, err)
 	}
-	return &u, nil
+	return u, nil
 }

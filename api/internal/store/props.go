@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/eswan18/haruspex/api/internal/db"
@@ -63,28 +62,18 @@ type PropUpdate struct {
 // zero for an unknown id and for a prop the actor may not edit. With nothing
 // Set it returns ErrNoColumns without querying.
 func UpdateProp(ctx context.Context, q db.Querier, id int64, in PropUpdate) (int64, error) {
-	var sets []string
-	args := []any{id}
-	add := func(column string, set bool, value any) {
-		if set {
-			args = append(args, value)
-			sets = append(sets, fmt.Sprintf("%s = $%d", column, len(args)))
-		}
-	}
-	add("text", in.Text.Set, in.Text.Value)
-	add("notes", in.Notes.Set, in.Notes.Value)
-	add("category_id", in.CategoryID.Set, in.CategoryID.Value)
-	add("competition_id", in.CompetitionID.Set, in.CompetitionID.Value)
-	add("forecasts_due_date", in.ForecastsDueDate.Set, in.ForecastsDueDate.Value)
-	add("resolution_due_date", in.ResolutionDueDate.Set, in.ResolutionDueDate.Value)
-	if len(sets) == 0 {
-		return 0, ErrNoColumns
-	}
-	tag, err := q.Exec(ctx, `UPDATE props SET `+strings.Join(sets, ", ")+` WHERE id = $1`, args...)
+	var u partialUpdate
+	setIf(&u, "text", in.Text)
+	setIf(&u, "notes", in.Notes)
+	setIf(&u, "category_id", in.CategoryID)
+	setIf(&u, "competition_id", in.CompetitionID)
+	setIf(&u, "forecasts_due_date", in.ForecastsDueDate)
+	setIf(&u, "resolution_due_date", in.ResolutionDueDate)
+	n, err := u.byID(ctx, q, "props", id)
 	if err != nil {
 		return 0, fmt.Errorf("updating prop %d: %w", id, err)
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }
 
 // DeleteProp deletes a prop and returns how many rows went: zero for an

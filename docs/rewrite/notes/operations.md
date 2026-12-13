@@ -851,8 +851,7 @@ RETURNING), `SetSuggestedPropStatus`; `ListUsers`, `GetUser`,
     notify's own check (`TrimJS`) also strips U+0085, which only matters for
     an address made of that one character. Validation uses
     `rules.ValidateAnnouncement` (WHATWG URL parsing: `https:host` resolves to
-    `https://host/` as `new URL` did), not `notify.ValidateAnnouncement`, which
-    refuses it.
+    `https://host/` as `new URL` did).
 27. **E34 no longer changes email** (security fix after review). The old
     `updateUser` let a user set `users.email` to any address, unverified.
     That column is where notification mail goes (comms sends to it) and is

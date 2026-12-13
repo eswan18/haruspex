@@ -18,13 +18,21 @@
 //   - A write returns the number of rows it changed; under row-level security
 //     a refused UPDATE or DELETE is "zero rows", not an error.
 //   - Lists are never nil: an empty result is an empty slice.
+//   - A wide row (a view's, or competitions') is read into its struct by
+//     column name (pgx.RowToStructByName: the field's name is the column's
+//     without its underscores), never by position, so two columns of one type
+//     cannot be swapped. A column with no field, and a field with no column,
+//     is an error.
 package store
 
 import (
+	"context"
 	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/eswan18/haruspex/api/internal/db"
 )
 
 // Column is one column of a partial INSERT or UPDATE. Set false leaves the
@@ -65,7 +73,24 @@ func utcPtr(t *time.Time) *time.Time {
 	return &u
 }
 
-// collect reads every row with scan. The result is never nil.
+// getOne returns the first row of a query, or nil when there is none.
+func getOne[T any](ctx context.Context, q db.Querier, scan pgx.RowToFunc[T], sql string, args ...any) (*T, error) {
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	v, err := pgx.CollectOneRow(rows, scan)
+	if none(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+// collect reads every row with a scan written out by hand, which suits a few
+// columns named beside it. The result is never nil.
 func collect[T any](rows pgx.Rows, scan func(pgx.Row) (T, error)) ([]T, error) {
 	defer rows.Close()
 	out := []T{}

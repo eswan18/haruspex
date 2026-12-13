@@ -59,12 +59,9 @@ func TestGoldenPropAdded(t *testing.T) {
 }
 
 func TestGoldenAnnouncement(t *testing.T) {
-	a, err := ValidateAnnouncement(AnnouncementInput{
-		Subject: " Ideas for next season ", Body: "Hello <fellow> forecasters & friends,\n\nSend ideas.",
-		ButtonLabel: "Suggest a prop", ButtonLink: "/props/suggest",
-	}, testBase+"/")
-	if err != nil {
-		t.Fatal(err)
+	a := AnnouncementContent{
+		Subject: "Ideas for next season", Body: "Hello <fellow> forecasters & friends,\n\nSend ideas.",
+		Button: &Button{Label: "Suggest a prop", URL: testBase + "/props/suggest"},
 	}
 	r := Recipient{ID: 7, Email: "alice@example.com", Name: "Alice"}
 	evs, err := testBuilder().AnnouncementEvents([]Recipient{r}, a, "")
@@ -74,7 +71,7 @@ func TestGoldenAnnouncement(t *testing.T) {
 	assertGolden(t, "announcement.json", evs[0])
 
 	// No button: notify_link and data.button_label are absent.
-	a, _ = ValidateAnnouncement(AnnouncementInput{Subject: "Ideas for next season", Body: "Hello <fellow> forecasters & friends,\n\nSend ideas."}, testBase)
+	a.Button = nil
 	evs, _ = testBuilder().AnnouncementEvents([]Recipient{r}, a, "")
 	assertGolden(t, "announcement_no_button.json", evs[0])
 }

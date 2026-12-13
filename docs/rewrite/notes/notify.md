@@ -38,7 +38,6 @@ type AudienceStore interface { PropAddedAudience; AnnouncementAudience; Announce
 type Store interface { PreferenceStore; AudienceStore }
 func NewPreferences(PreferenceStore) *Preferences
 func (*Preferences) Enabled(ctx, userID int64, Type) (bool, error)
-func (*Preferences) Filter(ctx, []Recipient, Type) ([]Recipient, error)
 func (*Preferences) Effective(ctx, userID int64) (map[Type]bool, error)   // E44
 func (*Preferences) Set(ctx, userID int64, Type, enabled bool) error      // E45; ErrNotOptional
 func NewPGStore(*db.Pool) *PGStore; type MemStore struct{...}
@@ -58,10 +57,10 @@ func (*Builder) PropAdded([]Recipient, PropAddedInput, correlationID string) ([]
 func (*Builder) AnnouncementEvents([]Recipient, AnnouncementContent, correlationID string) ([]Event, error)
 func (*Builder) ManualEmail(ManualEmailInput) Event
 
-// announcement.go
-func ValidateAnnouncement(AnnouncementInput, baseURL string) (AnnouncementContent, error) // *ValidationError
-func ResolveButtonLink(link, baseURL string) (string, bool)
-func TrimJS, JSLen; consts SubjectMaxLength...
+// announcement.go (checking an announcement is rules.ValidateAnnouncement's job)
+type AnnouncementContent struct { Subject, Body string; Button *Button }
+type Button struct { Label, URL string }
+func TrimJS, JSLen
 
 // notifier.go
 func NewNotifier(Store, Publisher, *Builder, *slog.Logger) *Notifier
