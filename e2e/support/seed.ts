@@ -521,6 +521,13 @@ async function seedMockTruth(
     { optionId: openChoice.options[1].id, probability: 0.3 },
     { optionId: openChoice.options[2].id, probability: 0.2 },
   ]);
+  // Somebody else's forecasts, one on a prop still open and one on a settled
+  // prop: the first is held back from `mockTruth`, the second is not.
+  await factory.createChoiceForecast(memberToPromote.id, openChoice.prop.id, [
+    { optionId: openChoice.options[0].id, probability: 0.1 },
+    { optionId: openChoice.options[1].id, probability: 0.1 },
+    { optionId: openChoice.options[2].id, probability: 0.8 },
+  ]);
 
   const resolvedBinary = await factory.createCompetitionProp(competition.id, {
     text: "E2E mock-truth resolved binary",
@@ -529,6 +536,7 @@ async function seedMockTruth(
     ...due,
   });
   await factory.createForecast(mockTruth.id, resolvedBinary.id, { forecast: 0.8 });
+  await factory.createForecast(memberToPromote.id, resolvedBinary.id, { forecast: 0.4 });
   await factory.createResolution(resolvedBinary.id, {
     resolution: true,
     user_id: admin.id,

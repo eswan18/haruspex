@@ -126,12 +126,20 @@ func CountUnvoidedProps(ctx context.Context, q db.Querier, vis Visibility, compe
 // UnvoidedForecastCounts returns, per forecaster, how many distinct
 // non-voided props of the competition they have forecast. A forecaster whose
 // only forecasts are on voided props has no entry.
+//
+// It asks unvoided_forecast_counts and not v_forecasts, where row-level
+// security hides other people's forecasts on props still open and would make
+// everyone but the caller look incomplete. The function gives counts alone,
+// and none for a competition the actor may not see.
 func UnvoidedForecastCounts(ctx context.Context, q db.Querier, vis Visibility, competitionID int64) (map[int64]int64, error) {
 	var args sqlArgs
+	idParam := args.add(competitionID)
+	var conditions []string
+	if vis.MemberView {
+		conditions = append(conditions, competitionInMemberView(&args, idParam, vis))
+	}
 	rows, err := q.Query(ctx,
-		`SELECT user_id, COUNT(DISTINCT prop_id) FROM v_forecasts`+
-			scoreConditions(&args, vis, competitionID, nil, "resolution_voided IS NOT TRUE")+
-			` GROUP BY user_id`, args.values...)
+		`SELECT user_id, forecasts FROM unvoided_forecast_counts(`+idParam+`::int4)`+where(conditions), args.values...)
 	if err != nil {
 		return nil, fmt.Errorf("counting forecasts per user: %w", err)
 	}

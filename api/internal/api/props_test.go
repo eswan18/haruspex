@@ -255,8 +255,18 @@ func TestE15GetProp(t *testing.T) {
 		if first["text"] != "Alpha" || first["position"] != float64(0) || first["outcome"] != nil {
 			t.Errorf("first = %v", first)
 		}
+		// The average is held back while the prop is open, even from someone
+		// whose own forecast is the only one in it.
+		if wantNumber(t, first, "user_forecast") != 0.5 || first["community_average"] != nil {
+			t.Errorf("first, while open = %v", first)
+		}
+		if _, err := d.Owner.Exec(ctx, `UPDATE props SET forecasts_due_date = now() - interval '1 day' WHERE id = $1`, choice.ID); err != nil {
+			t.Fatal(err)
+		}
+		p = object(t, h.do(session(w.forecaster), "GET", "/props/"+id(choice.ID), ""))
+		first = p["options"].([]any)[0].(map[string]any)
 		if wantNumber(t, first, "user_forecast") != 0.5 || wantNumber(t, first, "community_average") != 0.5 {
-			t.Errorf("first = %v", first)
+			t.Errorf("first, once closed = %v", first)
 		}
 		// Someone who has not forecast: null, not absent.
 		asAdmin := object(t, h.do(session(w.admin), "GET", "/props/"+id(choice.ID), ""))

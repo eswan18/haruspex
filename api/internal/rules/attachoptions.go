@@ -13,8 +13,8 @@ type PropOptionRow struct {
 	Outcome *bool
 }
 
-// OptionAverage is an option's community average: AVG(probability) over the
-// forecast_options rows the caller may see.
+// OptionAverage is an option's community average: AVG(probability) over
+// every forecast on the prop. There is none while those are held back.
 type OptionAverage struct {
 	OptionID         int64
 	CommunityAverage float64

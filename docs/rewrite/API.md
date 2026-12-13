@@ -195,6 +195,18 @@ answer is differs per endpoint (an empty list, `null`, `0`, a silent 204, a
 403, a 404 or a 500) and is stated in each entry of §4.1–§4.6 under
 **View**.
 
+**Held-back forecasts.** In both views, other people's forecasts on a prop,
+and every average of them, are held back until the prop's effective deadline
+passes or it is settled (an answer or a void). A prop with no deadline holds
+them back until it is settled, and un-resolving a prop, or moving its deadline
+later, holds them back again. The caller's own forecasts are always given. A
+site admin (by cookie or by bearer token; not while impersonating) is given
+everything on the props in their view; a private competition's admins are not
+an exception. A held-back forecast answers as one that does not exist, and a
+held-back average is `null`. *That* somebody has forecast, and how many have,
+is not held back: E24, and the completeness in E46, count every forecast.
+Enforced by row-level security (DECISIONS.md, 87).
+
 The two views differ only for a site admin: row-level security already
 hides from everyone else what the member view hides. A site admin's bearer
 token keeps its site-admin powers over what the view shows (public
@@ -537,7 +549,7 @@ which is what the old code did on purpose (SURPRISE S5).
 | `position` | int | 0-based; arrays of options are always in `position` order |
 | `outcome` | boolean \| null | null until resolved (and for a void) |
 | `user_forecast` | number \| null | the probability given by "the user" — which user is stated per endpoint |
-| `community_average` | number \| null | mean probability over the forecasts **the caller can see** under row-level security |
+| `community_average` | number \| null | mean probability over everyone's forecasts; null with none, and while they are held back (§1.5) |
 
 **`PropWithOptions`** (E15) = `VProp` + `options: PropOptionSummary[]` (`[]` for a binary prop).
 
@@ -547,7 +559,7 @@ which is what the old code did on purpose (SURPRISE S5).
 |---|---|---|
 | `user_forecast` | number \| null | binary props only; null for choice props and when not forecasted |
 | `user_forecast_id` | int \| null | set for both kinds; **the** "has this user forecasted" test |
-| `community_average` | number \| null | binary props only: mean of `forecast` over forecasts the caller can see, including the user's own; null for choice props and for props with no forecasts |
+| `community_average` | number \| null | binary props only: mean of `forecast` over everyone's forecasts, the user's own included; null for choice props, for props with no forecasts and while they are held back (§1.5) |
 | `options` | `PropOptionSummary[]` | `[]` for binary props |
 
 **`PropCreate`** (request, E16)
@@ -1325,8 +1337,9 @@ the prop's own refusals (deadline, settled, kind) and before the write.
 #### E20 `GET /forecasts` — list forecasts
 
 - **Implements:** `A/getForecasts`.
-- **Who:** anyone. **RLS:** caller (or nobody): every forecast on a prop the
-  caller can see is readable, whoever made it. **View:** §1.5 — a bearer
+- **Who:** anyone. **RLS:** caller (or nobody): their own forecasts, and
+  anyone's on a prop they can see once it is closed or settled (§1.5,
+  "Held-back forecasts"). **View:** §1.5 — a bearer
   caller gets no forecast on a prop outside the member view, whatever the
   filters.
 - **Query** (ANDed; **at least one of `user_id`, `competition_id` and
@@ -1392,9 +1405,10 @@ the prop's own refusals (deadline, settled, kind) and before the write.
   apply here.)
 - **Behaviour:** read `prop_kind`, the effective deadline and the resolution
   from `v_forecasts` by id; a non-null `forecast` must be a finite number
-  from 0 to 1; then `UPDATE forecasts SET forecast WHERE id`. TRAP:
-  the row count is not checked — a caller who can *see* someone else's
-  forecast gets 204 and nothing changes.
+  from 0 to 1; then `UPDATE forecasts SET forecast WHERE id`. The row count
+  is not checked, but nobody can reach that: someone else's forecast is held
+  back (§1.5), so "Forecast not found", until its prop is closed or settled,
+  which refuses the change itself.
 - **Success:** 204.
 - **Errors, in order:**
   - 401 `UNAUTHORIZED` — "You've been signed out. Sign in again to send this."
@@ -1458,7 +1472,8 @@ the prop's own refusals (deadline, settled, kind) and before the write.
 - **Query:** `user_id` (int, **required**) — any user.
 - **Success:** 200 `VProp[]`, **order unspecified**: the competition's props
   that are not voided (`resolution_voided IS NOT TRUE`) and have no forecast
-  row by that user (a choice prop's header row counts as forecasted).
+  row by that user (a choice prop's header row counts as forecasted). This
+  is answered truly for another user on a prop still open, too.
 - **Errors:** 500 `DATABASE_ERROR` — "Failed to retrieve unforecasted props".
 
 #### E25 `GET /props/with-forecasts` — props with one user's forecasts and the community average
@@ -1476,7 +1491,9 @@ the prop's own refusals (deadline, settled, kind) and before the write.
 
 - **Success:** 200 `PropWithUserForecast[]`, **order unspecified**. In
   `options`, `user_forecast` is the probability of the **requested**
-  `user_id`, not the caller.
+  `user_id`, not the caller. While forecasts on a prop are held back (§1.5)
+  its averages are null, and so are another user's `user_forecast` and
+  `user_forecast_id`: use E24 to ask whether they have forecast.
 - **Errors:** 500 `DATABASE_ERROR` — "Failed to retrieve props with user
   forecasts".
 

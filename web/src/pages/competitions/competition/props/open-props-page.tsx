@@ -3,6 +3,7 @@ import { usePropsWithUserForecasts } from "@/api/hooks/forecasts";
 import { useMe } from "@/api/hooks/session";
 import { OpenProps } from "@/components/open-props/open-props";
 import { ApiErrorPage } from "@/components/pages/api-error-page";
+import { forecastsHeldBack } from "@/lib/held-back";
 import { isOpenInCompetition } from "@/lib/prop-status";
 import { canCreateProps } from "@/lib/prop-write-access";
 import { loading } from "@/routes/loading";
@@ -79,6 +80,7 @@ function OpenPropsBody({
           : undefined
       }
       isAdmin={user.is_admin || membershipRole === "admin"}
+      heldBack={open.some((p) => forecastsHeldBack(p, user, now))}
     />
   );
 }

@@ -48,12 +48,12 @@ func scanOptionValue(row pgx.Row) (OptionValue, error) {
 }
 
 // OptionAverages returns, per option of the given props, the mean
-// probability over the forecast_options rows the current actor can see.
-// Options nobody (visible) has forecast have no entry.
+// probability over every forecast on it. Options nobody has forecast, and those
+// of a prop whose forecasts are held back (averageReadable), have no entry.
 func OptionAverages(ctx context.Context, q db.Querier, propIDs []int64) ([]OptionValue, error) {
 	rows, err := q.Query(ctx,
 		`SELECT option_id, AVG(probability)::float8 FROM forecast_options
-		 WHERE prop_id = ANY($1::int4[]) GROUP BY option_id`, propIDs)
+		 WHERE prop_id = ANY($1::int4[]) AND `+averageReadable("prop_id")+` GROUP BY option_id`, propIDs)
 	if err != nil {
 		return nil, fmt.Errorf("averaging option forecasts: %w", err)
 	}

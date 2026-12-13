@@ -285,5 +285,6 @@ And on the Go side, with one route removed from `routes.json`:
 - Data-dependent answers other than `apiError` refusals (E15/E32/E33/E37's
   `null` for an unknown id) are compared because cases ask for them, not
   because the check discovers them.
-- Values are not compared (beyond error codes and messages): dates are
+- Values are not compared (beyond error codes and messages, and what a case's
+  `same` projects, such as whether a held-back average is given): dates are
   strings on both sides, but their format is the business of the Go tests.

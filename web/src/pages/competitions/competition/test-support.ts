@@ -28,6 +28,7 @@ export const doneBinary = propWithUserForecast({
   prop_text: "The bridge will reopen on time",
   user_forecast: 0.6,
   user_forecast_id: forecastFixtures.open.forecast_id,
+  // The mock API sends it to a site admin only, as the prop is open.
   community_average: 0.55,
 });
 

@@ -68,6 +68,8 @@ const ownCss = `
 .hxp .filters .find:focus { border-bottom-color: var(--ink); }
 .hxp .filters .find::placeholder { color: var(--ink-faint); }
 
+.hxp .held { color: var(--ink-muted); font-size: 0.8125rem; padding-top: 1rem; }
+
 /* the category filter is styled in globals.css as .riso-pick */
 
 /* One prop per block: the claim, then the rule it is set on. */
@@ -367,8 +369,8 @@ function EntryRow({
  *
  * The page is the same sheet as the settled lists, except the mark on each
  * rule is yours to move: you forecast straight down the page rather than
- * opening a card per prop. The rule carries the field's average as a hash, so
- * you can see the crowd at the moment you disagree with it.
+ * opening a card per prop. The rule carries the field's average as a hash when
+ * the server gives one: to a site admin, and on a prop that has closed.
  */
 export function OpenProps({
   props,
@@ -378,6 +380,7 @@ export function OpenProps({
   backHref,
   newHref,
   isAdmin = false,
+  heldBack = false,
 }: {
   props: PropWithUserForecast[];
   /** The masthead: a competition's name, or whose props these are. */
@@ -390,6 +393,8 @@ export function OpenProps({
   /** Where to write another prop, for the readers allowed to. */
   newHref?: string;
   isAdmin?: boolean;
+  /** Say that the averages are held back until forecasting closes. */
+  heldBack?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
@@ -515,6 +520,12 @@ export function OpenProps({
             ))}
           </span>
         </div>
+
+        {heldBack && (
+          <p className="held">
+            The field average shows on each prop once forecasting closes.
+          </p>
+        )}
 
         {shown.length === 0 ? (
           <p className="lede">

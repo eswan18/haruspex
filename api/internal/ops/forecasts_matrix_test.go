@@ -118,8 +118,39 @@ func TestCallerMatrixForecasts(t *testing.T) {
 	withPrivate := "ok:public=1 private=1 personal=0"
 	everything := "ok:public=1 private=1 personal=1"
 	// Readable by: everyone the public rows; members the private
-	// competition's; a site admin everything.
+	// competition's; a site admin everything. That is once the props are
+	// settled (or closed): until then a site admin alone reads another
+	// user's forecasts (TestForecastsAreHeldBackUntilForecastingCloses).
 	reads := [5]string{publicOnly, publicOnly, withPrivate, withPrivate, everything}
+	nothing := "ok:public=0 private=0 personal=0"
+	heldBack := [5]string{nothing, nothing, nothing, nothing, everything}
+
+	listOthers := func(t *testing.T, f *fcFixture) string {
+		list, err := f.svc.ListForecasts(ctx, f.caller, ops.ForecastFilter{UserID: &f.other.ID})
+		if err != nil {
+			return outcome("", err)
+		}
+		ids := make([]int64, len(list))
+		for i, r := range list {
+			ids[i] = r.PropID
+		}
+		return fcWhere(f, ids)
+	}
+	columnOfOthers := func(t *testing.T, f *fcFixture) string {
+		var ids []int64
+		for _, competition := range []ops.NullableID{ops.ID(f.open.ID), ops.ID(f.private.ID), ops.NullID} {
+			list, err := f.svc.ListPropsWithUserForecasts(ctx, f.caller, f.other.ID, competition)
+			if err != nil {
+				return outcome("", err)
+			}
+			for _, p := range list {
+				if p.UserForecast != nil && *p.UserForecast == 0.25 {
+					ids = append(ids, p.PropID)
+				}
+			}
+		}
+		return fcWhere(f, ids)
+	}
 
 	createOn := func(prop func(f *fcFixture) testdb.Prop) func(t *testing.T, f *fcFixture) string {
 		return func(t *testing.T, f *fcFixture) string {
@@ -154,19 +185,17 @@ func TestCallerMatrixForecasts(t *testing.T) {
 		want      [5]string
 	}{
 		{
-			"getForecasts (another user's id)",
+			"getForecasts (another user's id, settled props)",
 			func(t *testing.T, f *fcFixture) string {
-				list, err := f.svc.ListForecasts(ctx, f.caller, ops.ForecastFilter{UserID: &f.other.ID})
-				if err != nil {
-					return outcome("", err)
-				}
-				ids := make([]int64, len(list))
-				for i, r := range list {
-					ids[i] = r.PropID
-				}
-				return fcWhere(f, ids)
+				f.settle(t)
+				return listOthers(t, f)
 			},
 			reads,
+		},
+		{
+			"getForecasts (another user's id, open props)",
+			listOthers,
+			heldBack,
 		},
 		{
 			"getRecentlyResolvedForecasts (another user's id)",
@@ -185,23 +214,17 @@ func TestCallerMatrixForecasts(t *testing.T) {
 			reads,
 		},
 		{
-			"getPropsWithUserForecasts (another user's id; public, private, personal)",
+			"getPropsWithUserForecasts (another user's id, settled props; public, private, personal)",
 			func(t *testing.T, f *fcFixture) string {
-				var ids []int64
-				for _, competition := range []ops.NullableID{ops.ID(f.open.ID), ops.ID(f.private.ID), ops.NullID} {
-					list, err := f.svc.ListPropsWithUserForecasts(ctx, f.caller, f.other.ID, competition)
-					if err != nil {
-						return outcome("", err)
-					}
-					for _, p := range list {
-						if p.UserForecast != nil && *p.UserForecast == 0.25 {
-							ids = append(ids, p.PropID)
-						}
-					}
-				}
-				return fcWhere(f, ids)
+				f.settle(t)
+				return columnOfOthers(t, f)
 			},
 			reads,
+		},
+		{
+			"getPropsWithUserForecasts (another user's id, open props; public, private, personal)",
+			columnOfOthers,
+			heldBack,
 		},
 		{
 			"getUnforecastedProps (another user's id; public, private)",
@@ -271,13 +294,15 @@ func TestCallerMatrixForecasts(t *testing.T) {
 		},
 		{
 			"updateForecast (someone else's, on a public prop)",
+			// Held back while the prop is open, so "Forecast not found" like
+			// any other a caller cannot see (it was a silent no-op).
 			func(t *testing.T, f *fcFixture) string { return fcUpdateCell(t, f, f.onPublic) },
-			[5]string{fcU, "noop", "noop", "noop", "ok:updated"},
+			[5]string{fcU, fcVE, fcVE, fcVE, "ok:updated"},
 		},
 		{
 			"updateForecast (someone else's, on a private-competition prop)",
 			func(t *testing.T, f *fcFixture) string { return fcUpdateCell(t, f, f.onPrivate) },
-			[5]string{fcU, fcVE, "noop", "noop", "ok:updated"},
+			[5]string{fcU, fcVE, fcVE, fcVE, "ok:updated"},
 		},
 		{
 			"updateForecast (someone else's, on their personal prop)",

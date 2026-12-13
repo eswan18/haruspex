@@ -64,4 +64,5 @@ export const MIGRATION_MANIFEST: readonly string[] = [
   "1796774400000_browser-refresh-claims",
   "1796860800000_least-privilege-app-user",
   "1797033600000_revoke-is-admin-insert",
+  "1797120000000_hold-back-open-forecasts",
 ];

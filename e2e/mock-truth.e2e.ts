@@ -100,6 +100,34 @@ function mockNumber(mocks: Mocks, path: string): number {
   return value;
 }
 
+/** A prop as far as the averages on it go. */
+interface AveragedProp {
+  resolution_id: number | null;
+  community_average: number | null;
+  options: { community_average: number | null }[];
+}
+
+/** The mock fixtures' own builders, as far as these cases use them. */
+interface Builders {
+  propWithOptionsFor: (propId: number) => object;
+  choiceOptions: object[];
+  vForecast: (overrides: object) => { forecast_id: number };
+  forecasts: { open: object; scored: object };
+}
+const builders = (mocks: Mocks) => mocks.modules.builders as unknown as Builders;
+
+/** The reader's forecast and somebody else's, on an open and on a settled prop. */
+function forecastsOfTwo(mocks: Mocks): object[] {
+  const { vForecast, forecasts } = builders(mocks);
+  const theirs = { user_id: mockNumber(mocks, "fixtures.users.other.id"), user_name: "Olu Other" };
+  return [
+    forecasts.open,
+    vForecast({ ...forecasts.open, ...theirs, forecast_id: 901 }),
+    forecasts.scored,
+    vForecast({ ...forecasts.scored, ...theirs, forecast_id: 902 }),
+  ];
+}
+
 /** An unsubscribe token as the app signs one (integrations.md §5). */
 function unsubscribeToken(userId: number, type: string): string {
   const data = `${userId}:${type}`;
@@ -293,9 +321,22 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
         params: { prop_id: split(rows.resolvedBinary.id, mockProp.resolved) },
       },
       {
+        // Others have forecast it too; their average is held back (DECISIONS
+        // 87), from a competition admin as well.
         name: "an open choice prop the reader forecast",
         as: "mockTruth",
         params: { prop_id: split(rows.openChoice.prop.id, mockProp.choice) },
+        world: (m) =>
+          m.call("propsHandlers", {
+            byId: () => ({
+              ...builders(m).propWithOptionsFor(mockProp.choice),
+              options: builders(m).choiceOptions.map((o) => ({ ...o, community_average: 0.4 })),
+            }),
+          }),
+        same: {
+          what: "which options have an average",
+          of: (prop: AveragedProp) => prop.options.map((o) => o.community_average !== null),
+        },
       },
       { name: "no such prop (null)", as: "mockTruth", params: { prop_id: UNKNOWN_ID } },
     ],
@@ -351,6 +392,20 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
         name: "one forecaster's forecasts",
         as: "mockTruth",
         query: { user_id: split(me, mockUser.member) },
+      },
+      {
+        name: "everyone's forecasts on an open prop: only the reader's own",
+        as: "mockTruth",
+        query: { prop_id: split(rows.openChoice.prop.id, mockProp.open) },
+        world: (m) => m.call("forecastsHandlers", { list: forecastsOfTwo(m) }),
+        same: { what: "how many forecasts", of: (list: unknown[]) => list.length },
+      },
+      {
+        name: "everyone's forecasts on a settled prop",
+        as: "mockTruth",
+        query: { prop_id: split(rows.resolvedBinary.id, mockProp.resolved) },
+        world: (m) => m.call("forecastsHandlers", { list: forecastsOfTwo(m) }),
+        same: { what: "how many forecasts", of: (list: unknown[]) => list.length },
       },
       {
         name: "none of user_id, competition_id and prop_id (the mock's modelled 400)",
@@ -421,6 +476,13 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
         query: {
           user_id: split(me, mockUser.member),
           competition_id: split(competition, mockCompetition.private),
+        },
+        same: {
+          what: "whether any open prop has an average",
+          of: (props: AveragedProp[]) =>
+            props
+              .filter((p) => p.resolution_id === null)
+              .some((p) => [p, ...p.options].some((x) => x.community_average !== null)),
         },
       },
     ],
@@ -831,7 +893,7 @@ for (const route of routes) {
           });
           continue;
         }
-        const result = compareAnswers(real, mockAnswer, declarations, ignore);
+        const result = compareAnswers(real, mockAnswer, declarations, ignore, kase.same);
         const state = perHandler.get(handler.id) ?? { handler, compared: new Set<string>(), gaps: [] };
         perHandler.set(handler.id, state);
         result.compared.forEach((path) => state.compared.add(path));

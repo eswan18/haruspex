@@ -65,8 +65,8 @@ func idFilter(ids []NullableID) store.IDFilter {
 }
 
 // attachOptions is the old lib/attach-options.ts: for the choice props
-// among refs it loads the options, the community averages (over the
-// forecasts the current actor can see) and userID's own probabilities, and
+// among refs it loads the options, the community averages (none for a
+// prop whose forecasts are held back from the actor) and userID's own probabilities, and
 // groups them by prop. Binary props get no entry. With no choice prop it
 // runs no query.
 func attachOptions(ctx context.Context, tx pgx.Tx, refs []rules.PropRef, userID *int64) (map[int64][]rules.PropOptionSummary, error) {

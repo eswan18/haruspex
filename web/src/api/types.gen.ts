@@ -284,7 +284,10 @@ export interface PropOptionSummary {
   /** `outcome` is null until the prop is resolved, and for a void. */
   outcome: boolean | null;
   user_forecast: number | null;
-  /** `community_average` is the mean over the forecasts the caller can see. */
+  /**
+   * `community_average` is the mean over everyone's forecasts. Except for a
+   * site admin it is null until forecasting closes or the prop is settled.
+   */
   community_average: number | null;
 }
 
@@ -300,8 +303,15 @@ export interface PropWithOptions extends VProp {
 export interface PropWithUserForecast extends VProp {
   /** `user_forecast` is null for a choice prop and when not forecast. */
   user_forecast: number | null;
-  /** `user_forecast_id` is set for both kinds: the "has forecast" test. */
+  /**
+   * `user_forecast_id` is set for both kinds: the "has forecast" test. For
+   * another user both are null while their forecast is held back.
+   */
   user_forecast_id: number | null;
+  /**
+   * `community_average` is null for a choice prop, and held back as the
+   * options' averages are.
+   */
   community_average: number | null;
   options: PropOptionSummary[];
 }

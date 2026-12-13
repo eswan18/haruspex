@@ -4,14 +4,27 @@ import { describe, expect, it } from "vitest";
 
 import { competitionMembersHandlers } from "@/mocks/competition-members";
 import { forecastsHandlers } from "@/mocks/forecasts";
-import { vForecast } from "@/mocks/builders";
+import { vForecast, vProp } from "@/mocks/builders";
 import { users } from "@/mocks/fixtures";
 import { failEndpoint, sessionHandlers } from "@/mocks/handlers";
+import { propsHandlers } from "@/mocks/props";
 import { renderApp } from "@/test/render";
 
 const sheet = () => ({
   code: document.querySelector(".hxstop .top-ink")?.textContent,
   title: document.querySelector(".hxstop h1")?.textContent,
+});
+
+/** Forecasting has closed, so everyone's forecasts are there to read. */
+const past = { competition_forecasts_close_date: new Date("2021-01-01T00:00:00Z") };
+const closedProp = vProp({ prop_id: 11, ...past });
+const openProp = vProp({ prop_id: 15, prop_text: "The bridge will reopen on time" });
+const mineOnOpen = vForecast({ forecast_id: 700, prop_id: 15, prop_text: openProp.prop_text });
+const theirsOnOpen = vForecast({
+  ...mineOnOpen,
+  forecast_id: 701,
+  user_id: users.other.id,
+  user_name: users.other.name,
 });
 
 /** Five forecasters on prop 11 and one choice-prop forecast, which is ignored. */
@@ -25,6 +38,7 @@ const crowd = [
       user_id: i + 2,
       user_name: ["Mel Member", "Pat", "Quinn", "Rae", "Sam"][i],
       competition_id: 1,
+      ...past,
     }),
   ),
   vForecast({
@@ -37,9 +51,10 @@ const crowd = [
   }),
 ];
 
-const world = (list = crowd, user = users.member) => [
+const world = (list = crowd, user = users.member, props = [closedProp]) => [
   ...sessionHandlers({ user }),
-  ...forecastsHandlers({ list }),
+  ...forecastsHandlers({ list, user }),
+  ...propsHandlers({ list: props }),
 ];
 
 describe("/competitions/[competitionId]/forecast-stats", () => {
@@ -83,6 +98,42 @@ describe("/competitions/[competitionId]/forecast-stats", () => {
       await screen.findByText("Nobody has forecasted a binary prop in this competition yet."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+  });
+
+  describe("while a prop is open", () => {
+    it("shows nothing but that the forecasts come later, not the reader's own as a crowd", async () => {
+      renderApp("/competitions/1/forecast-stats", {
+        handlers: world([mineOnOpen, theirsOnOpen], users.member, [openProp]),
+      });
+      expect(
+        await screen.findByText(
+          "Nothing to read yet. The forecasts on a prop show once its forecasting closes.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/forecasts from/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+      expect(screen.queryByText(openProp.prop_text)).not.toBeInTheDocument();
+    });
+
+    it("builds the stats from the closed props and says how many are left out", async () => {
+      renderApp("/competitions/1/forecast-stats", {
+        handlers: world([...crowd, mineOnOpen, theirsOnOpen], users.member, [closedProp, openProp]),
+      });
+      expect(
+        await screen.findByText("One binary prop is still open and is left out until its forecasting closes."),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/5 forecasts from 5/)).toBeInTheDocument();
+      expect(screen.queryByText(openProp.prop_text)).not.toBeInTheDocument();
+    });
+
+    it("shows a site admin everything", async () => {
+      renderApp("/competitions/1/forecast-stats", {
+        handlers: world([...crowd, mineOnOpen, theirsOnOpen], users.admin, [closedProp, openProp]),
+      });
+      expect(await screen.findByText(/7 forecasts from 5/)).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: openProp.prop_text })).toBeInTheDocument();
+      expect(screen.queryByText(/left out/)).not.toBeInTheDocument();
+    });
   });
 
   describe("when access is refused", () => {

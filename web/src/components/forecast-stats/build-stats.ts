@@ -44,11 +44,14 @@ export const MIN_FOR_BOLD = 3;
  */
 export function buildForecastStats({
   forecasts,
+  heldBackCount,
   competitionId,
   competitionName,
   currentUserId,
 }: {
+  /** None on a prop whose forecasts are held back from the reader. */
   forecasts: BinaryForecast[];
+  heldBackCount: number;
   competitionId: number;
   competitionName: string;
   currentUserId: number;
@@ -133,6 +136,7 @@ export function buildForecastStats({
     competitionName,
     forecastCount: forecasts.length,
     forecasterCount: byUser.size,
+    heldBackCount,
     spreads,
     boldest,
     certainties,

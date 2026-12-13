@@ -13,7 +13,8 @@ import (
 // GetCompetitionScores returns a competition's leaderboard feed (E46,
 // A/getCompetitionScores): each forecaster's mean score overall and per
 // category, and who is "incomplete" (has a score but has not forecast every
-// non-voided prop). The caller must be signed in; row-level security decides
+// non-voided prop, open ones included: that someone has forecast is not held
+// back, only what). The caller must be signed in; row-level security decides
 // what is averaged. One transaction, four queries.
 //
 // It reads in the caller's view: a bearer caller (the member view) gets a

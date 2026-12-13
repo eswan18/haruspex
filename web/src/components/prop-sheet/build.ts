@@ -67,11 +67,15 @@ export function summariseField(field: FieldEntry[]): FieldSummary {
  * The competition route gets these fields from `getPropsWithUserForecasts`,
  * but the standalone route has only the prop and the forecasts on it — so the
  * sheet takes one type and this fills it in from whichever the caller has.
+ *
+ * While the field is held back (`lib/held-back.ts`) the only forecast here is
+ * the reader's own, so there is no average to take.
  */
 export function toPropWithUserForecast(
   prop: VProp & { options: PropOptionSummary[] },
   forecasts: VForecast[],
   currentUserId: number,
+  heldBack: boolean,
 ): PropWithUserForecast {
   const own = forecasts.find((f) => f.user_id === currentUserId) ?? null;
   const binary = forecasts.filter(isBinaryForecast);
@@ -80,7 +84,7 @@ export function toPropWithUserForecast(
     user_forecast: own && own.forecast !== null ? own.forecast : null,
     user_forecast_id: own?.forecast_id ?? null,
     community_average:
-      binary.length > 0
+      binary.length > 0 && !heldBack
         ? binary.reduce((sum, f) => sum + f.forecast, 0) / binary.length
         : null,
   };

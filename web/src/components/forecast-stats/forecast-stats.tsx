@@ -397,10 +397,13 @@ export function ForecastStats({
           </h1>
           <div className="meta">
             <span className="mono ink2">
-              Forecast stats{" "}
-              <span className="muted num">
-                · {data.forecastCount} forecasts from {data.forecasterCount}
-              </span>
+              Forecast stats
+              {(data.forecastCount > 0 || data.heldBackCount === 0) && (
+                <span className="muted num">
+                  {" "}
+                  · {data.forecastCount} forecasts from {data.forecasterCount}
+                </span>
+              )}
             </span>
             <Link className="mono muted back" href={backHref}>
               ← Overview
@@ -409,11 +412,20 @@ export function ForecastStats({
         </header>
 
         {data.forecastCount === 0 ? (
-          <p className="empty">
-            Nobody has forecasted a binary prop in this competition yet.
+          <p className="lede">
+            {data.heldBackCount > 0
+              ? "Nothing to read yet. The forecasts on a prop show once its forecasting closes."
+              : "Nobody has forecasted a binary prop in this competition yet."}
           </p>
         ) : (
           <>
+            {data.heldBackCount > 0 && (
+              <p className="lede">
+                {data.heldBackCount === 1
+                  ? "One binary prop is still open and is left out until its forecasting closes."
+                  : `${data.heldBackCount} binary props are still open and are left out until their forecasting closes.`}
+              </p>
+            )}
             <nav className="tabs" role="tablist">
               {TABS.map((t) => (
                 <Link

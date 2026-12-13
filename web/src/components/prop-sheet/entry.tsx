@@ -51,7 +51,7 @@ export const entryCss = `
   background: var(--red);
   transform: translate(-50%, -50%);
 }
-/* where the field sits, so a reader can see the crowd while setting their own */
+/* where the field sits, for a reader it is not held back from */
 .hxp .gauge .crowd {
   position: absolute;
   top: 50%;
@@ -169,7 +169,7 @@ export function Gauge({
   value: number | null;
   onChange: (v: number) => void;
   disabled?: boolean;
-  /** The field's average, marked but not settable. */
+  /** The field's average, marked but not settable; null while held back. */
   crowd?: number | null;
   /** Shown above the rule when nothing is set yet. */
   hint?: string;

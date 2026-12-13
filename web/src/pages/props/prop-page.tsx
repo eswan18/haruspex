@@ -11,6 +11,7 @@ import {
   toPropWithUserForecast,
 } from "@/components/prop-sheet/build";
 import { PropSheet } from "@/components/prop-sheet/prop-sheet";
+import { forecastsHeldBack } from "@/lib/held-back";
 import { getPropStatusFromProp } from "@/lib/prop-status";
 import { canResolveProp } from "@/lib/prop-write-access";
 import { loading } from "@/routes/loading";
@@ -61,12 +62,17 @@ export default function PropPage() {
   const forecasts = forecastsQuery.data;
   const isCompetitionAdmin = needsRole && role.data?.role === "admin";
 
-  const prop = toPropWithUserForecast(propRow, forecasts, user.id);
+  // Nobody but its owner forecasts a personal prop, so its field is whole.
+  const heldBack =
+    propRow.prop_user_id !== user.id &&
+    forecastsHeldBack(propRow, user, forecastsQuery.dataUpdatedAt);
+  const prop = toPropWithUserForecast(propRow, forecasts, user.id, heldBack);
   return (
     <PropSheet
       prop={prop}
       field={buildField(forecasts, user.id)}
       forecasterCount={new Set(forecasts.map((f) => f.user_id)).size}
+      heldBack={heldBack}
       canForecast={getPropStatusFromProp(prop) === "open"}
       canEdit={
         user.is_admin || isCompetitionAdmin || prop.prop_user_id === user.id
