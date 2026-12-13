@@ -70,12 +70,14 @@ func (s *PGUserStore) FindByID(ctx context.Context, id int64) (*ops.User, error)
 }
 
 // CreateFromClaims inserts into users and reads the row back through
-// v_users, as two statements with no transaction, like the original.
+// v_users, as two statements with no transaction, like the original. It does
+// not name is_admin: the column's default is false, and leaving it out is
+// what lets app_user's INSERT privilege on that column be revoked.
 func (s *PGUserStore) CreateFromClaims(ctx context.Context, n NewUser) (*ops.User, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO users (name, email, is_admin, idp_user_id, username, picture_url)
-		 VALUES ($1, $2, false, $3::text::uuid, $4, $5)
+		`INSERT INTO users (name, email, idp_user_id, username, picture_url)
+		 VALUES ($1, $2, $3::text::uuid, $4, $5)
 		 RETURNING id`,
 		n.Name, n.Email, n.IDPUserID, n.Username, n.PictureURL).Scan(&id)
 	if err != nil {

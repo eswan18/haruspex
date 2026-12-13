@@ -284,12 +284,11 @@ snapshot `api/internal/testdb/schema.sql` shows the result as `GRANT` lines.
   every operation with production's privileges. `testdb_test.go` pins the
   refusals (`TestAppRoleLacksWhatTheServerNeverDoes`) and that nothing is
   implicit (`TestAppRoleHasNothingImplicit`).
-- **Not yet taken away**: `INSERT (is_admin)` on `users`, because the sign-up
-  INSERT names the column with a literal `false`. Removing it needs the
-  column's default confirmed as `false` on prod, the INSERT changed to leave
-  the column out, that image fully deployed, and only then a migration
-  revoking it (deploys are rolling, so the previous image's SQL must keep
-  working while the migration runs).
+- **Not yet taken away**: `INSERT (is_admin)` on `users`. The sign-up INSERT
+  no longer names the column (its default is `false`), so a migration can
+  revoke it, but only once an image with that INSERT is what prod runs:
+  deploys are rolling, so the previous image's SQL must keep working while
+  the migration runs.
 - **The local copy** (`local-pg-container.yaml`) restores prod with
   `--no-acl` and replays the snapshot's `GRANT` lines, so it holds no list of
   its own; `db/sql_scripts/app-user-grants.test.ts` keeps that replay
