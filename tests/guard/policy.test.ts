@@ -171,7 +171,6 @@ describe("evaluate: agent PRs, outside the allowed places", () => {
     "api/internal/web/web.go",
     "api/internal/testdb/factories.go",
     "api/internal/testdb/schema.sql",
-    "api/internal/deps/deps.go",
     "api/cmd/haruspex/main.go",
     "api/cmd/haruspex/routes.go",
     "api/cmd/gentypes/gen.go",

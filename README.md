@@ -271,7 +271,9 @@ without migrating would let a broken server start:
 - `0`: every migration applied (or already applied) *and* the database then
   passes the same check the server makes. The runner re-uses
   `verifyMigrations` (`db/runner/check.ts`) as a post-condition, so "the runner
-  succeeded" and "the server will boot" cannot come apart. Nothing to do logs
+  succeeded" and "the server's schema check will pass" cannot come apart. (The
+  server makes other checks at start, of its configuration and its database
+  role, which the runner does not.) Nothing to do logs
   `Already up to date (<n> migrations).`
 - `1`: `DATABASE_URL` unset or on Neon's pooled host, database unreachable, a
   migration failed or waited too long for a lock, the database is ahead of the

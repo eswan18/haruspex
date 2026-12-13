@@ -406,10 +406,13 @@ Migrations are TypeScript files run by kysely (`docs/rewrite/DECISIONS.md`,
 
 ```bash
 npm exec kysely migrate make <description-with-dashes>   # new file in db/migrations/
-node db/scripts/generate-migration-manifest.ts           # db/runner/manifest.ts
-(cd api && go generate ./internal/schema)                # api/internal/schema/manifest_gen.go
-node db/scripts/dump-test-schema.ts                      # api/internal/testdb/schema.sql (needs Docker)
+make migration-artifacts                                 # regenerates the three files below; needs Docker
 ```
+
+It writes `db/runner/manifest.ts`, `api/internal/schema/manifest_gen.go` and
+`api/internal/testdb/schema.sql`, in that order; the Makefile has the three
+commands, for running one alone. Under OrbStack, export `DOCKER_HOST` first
+(the target says so if it is missing).
 
 **A new table or view needs an explicit `GRANT` to `app_user` in the
 migration that creates it**: only the commands the server uses, UPDATE per
