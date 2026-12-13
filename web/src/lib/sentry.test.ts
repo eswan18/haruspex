@@ -7,10 +7,11 @@ import {
   isReportingEnabled,
   resetErrorReporter,
 } from "./monitoring";
-import { initSentry } from "./sentry";
+import { initSentry, loadReplay } from "./sentry";
 
 vi.mock("@sentry/react", () => ({
   init: vi.fn(),
+  addIntegration: vi.fn(),
   captureException: vi.fn(),
   sendFeedback: vi.fn().mockResolvedValue("id"),
   replayIntegration: vi.fn(() => ({ name: "Replay" })),
@@ -56,8 +57,9 @@ describe("initSentry", () => {
       replaysOnErrorSampleRate: 1,
       debug: false,
     });
-    expect(opts.integrations).toHaveLength(2);
-    expect(Sentry.replayIntegration).toHaveBeenCalled();
+    // Router tracing only: replay arrives later, from loadReplay.
+    expect(opts.integrations).toHaveLength(1);
+    expect(Sentry.replayIntegration).not.toHaveBeenCalled();
   });
 
   it("defaults to full tracing and debug outside production, omits an unset release, clamps bad rates", () => {
@@ -104,5 +106,14 @@ describe("initSentry", () => {
         message: "m", name: "n", email: "e", url: "u", source: "s", userId: 1,
       }),
     ).rejects.toThrow("no client");
+  });
+});
+
+describe("loadReplay", () => {
+  it("adds the replay integration to the running client", async () => {
+    initSentry({ VITE_SENTRY_DSN: DSN }, "haruspex.fyi");
+    await loadReplay();
+    expect(Sentry.replayIntegration).toHaveBeenCalledTimes(1);
+    expect(Sentry.addIntegration).toHaveBeenCalledWith({ name: "Replay" });
   });
 });
