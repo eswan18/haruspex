@@ -28,7 +28,7 @@ const sheet = () => ({
 
 const world = (user = users.member) => [
   ...sessionHandlers({ user }),
-  ...forecastsHandlers({ withForecasts: allProps }),
+  ...forecastsHandlers({ withForecasts: allProps, user }),
 ];
 
 /** The row (entryrow) holding a prop's claim. */
@@ -62,6 +62,21 @@ describe("/competitions/[competitionId]/props/open", () => {
     expect(screen.queryByText("The vote passes by a wide margin")).not.toBeInTheDocument();
     expect(screen.queryByText("The event takes place as announced")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "← Overview" })).toHaveAttribute("href", "/competitions/1");
+  });
+
+  it("says the averages are held back, and marks none", async () => {
+    renderApp("/competitions/1/props/open?tab=all", { handlers: world() });
+    expect(
+      await screen.findByText("The field average shows on each prop once forecasting closes."),
+    ).toBeInTheDocument();
+    expect(document.querySelectorAll(".gauge .crowd")).toHaveLength(0);
+  });
+
+  it("marks them for a site admin", async () => {
+    renderApp("/competitions/1/props/open?tab=all", { handlers: world(users.admin) });
+    await screen.findByRole("link", { name: doneBinary.prop_text });
+    expect(document.querySelectorAll(".gauge .crowd")).toHaveLength(1);
+    expect(screen.queryByText(/The field average shows/)).not.toBeInTheDocument();
   });
 
   it("starts on To do and keeps the filter in ?tab=", async () => {

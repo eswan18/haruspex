@@ -7,6 +7,7 @@ import ErrorPage from "@/components/pages/error-page";
 import { ApiErrorPage } from "@/components/pages/api-error-page";
 import { buildField, toPropWithUserForecast } from "@/components/prop-sheet/build";
 import { PropSheet } from "@/components/prop-sheet/prop-sheet";
+import { forecastsHeldBack } from "@/lib/held-back";
 import { getPropStatusFromProp } from "@/lib/prop-status";
 import { canResolveProp } from "@/lib/prop-write-access";
 import { loading } from "@/routes/loading";
@@ -87,12 +88,18 @@ function PropBody({
   // competitions; editing a prop is a competition-admin power in both.
   const isAdmin = user.is_admin || membershipRole === "admin";
 
-  const prop = toPropWithUserForecast(propRow, forecasts, user.id);
+  const heldBack = forecastsHeldBack(
+    propRow,
+    user,
+    forecastsQuery.dataUpdatedAt,
+  );
+  const prop = toPropWithUserForecast(propRow, forecasts, user.id, heldBack);
   return (
     <PropSheet
       prop={prop}
       field={buildField(forecasts, user.id)}
       forecasterCount={new Set(forecasts.map((f) => f.user_id)).size}
+      heldBack={heldBack}
       canForecast={getPropStatusFromProp(prop) === "open"}
       canEdit={isAdmin || prop.prop_user_id === user.id}
       canResolve={canResolveProp({

@@ -161,6 +161,21 @@ CREATE FUNCTION public.forbid_prop_kind_change() RETURNS trigger
     $$;
 
 --
+-- Name: forecasted_prop_ids(integer, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.forecasted_prop_ids(cid integer, uid integer) RETURNS SETOF integer
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+      SELECT f.prop_id FROM forecasts f
+      JOIN props p ON p.id = f.prop_id
+      JOIN competitions c ON c.id = p.competition_id
+      WHERE c.id = cid AND f.user_id = uid
+        AND (NOT c.is_private OR is_competition_member(c.id) OR is_current_user_admin())
+    $$;
+
+--
 -- Name: is_competition_admin(integer); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -231,6 +246,20 @@ CREATE FUNCTION public.prop_kind_of(p_id integer) RETURNS text
     $$;
 
 --
+-- Name: released_prop_ids(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.released_prop_ids() RETURNS SETOF integer
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+      SELECT p.id FROM props p
+      LEFT JOIN competitions c ON c.id = p.competition_id
+      LEFT JOIN resolutions r ON r.prop_id = p.id
+      WHERE r.id IS NOT NULL OR COALESCE(p.forecasts_due_date, c.forecasts_close_date) <= now()
+    $$;
+
+--
 -- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -242,6 +271,23 @@ CREATE FUNCTION public.set_updated_at() RETURNS trigger
 			RETURN NEW;
 		END;
 		$$;
+
+--
+-- Name: unvoided_forecast_counts(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.unvoided_forecast_counts(cid integer) RETURNS TABLE(user_id integer, forecasts bigint)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+      SELECT f.user_id, COUNT(*) FROM forecasts f
+      JOIN props p ON p.id = f.prop_id
+      JOIN competitions c ON c.id = p.competition_id
+      LEFT JOIN resolutions r ON r.prop_id = p.id
+      WHERE c.id = cid AND r.voided IS NOT TRUE
+        AND (NOT c.is_private OR is_competition_member(c.id) OR is_current_user_admin())
+      GROUP BY f.user_id
+    $$;
 
 SET default_tablespace = '';
 
@@ -1088,6 +1134,7 @@ INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796601600000_c
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796774400000_browser-refresh-claims', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796860800000_least-privilege-app-user', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1797033600000_revoke-is-admin-insert', '2000-01-01T00:00:00.000Z');
+INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1797120000000_hold-back-open-forecasts', '2000-01-01T00:00:00.000Z');
 
 --
 -- Data for Name: kysely_migration_lock; Type: TABLE DATA; Schema: public; Owner: -
@@ -1771,7 +1818,7 @@ ALTER TABLE ONLY public.user_active_days
 -- Name: forecasts admin_all_access; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY admin_all_access ON public.forecasts USING (public.is_current_user_admin()) WITH CHECK (public.is_current_user_admin());
+CREATE POLICY admin_all_access ON public.forecasts USING (( SELECT public.is_current_user_admin() AS is_current_user_admin)) WITH CHECK (public.is_current_user_admin());
 
 --
 -- Name: suggested_props admin_all_access; Type: POLICY; Schema: public; Owner: -
@@ -2047,21 +2094,21 @@ CREATE POLICY view_competitions ON public.competitions FOR SELECT USING (((is_pr
 
 CREATE POLICY view_forecast_options ON public.forecast_options FOR SELECT USING (((EXISTS ( SELECT 1
    FROM public.forecasts f
-  WHERE ((f.id = forecast_options.forecast_id) AND ((f.user_id = public.current_user_id()) OR (EXISTS ( SELECT 1
+  WHERE ((f.id = forecast_options.forecast_id) AND ((f.user_id = public.current_user_id()) OR ((f.prop_id IN ( SELECT public.released_prop_ids() AS released_prop_ids)) AND (EXISTS ( SELECT 1
            FROM public.props p
           WHERE ((p.id = f.prop_id) AND (((p.user_id IS NOT NULL) AND (p.user_id = public.current_user_id())) OR ((p.user_id IS NULL) AND ((p.competition_id IS NULL) OR (EXISTS ( SELECT 1
                    FROM public.competitions c
-                  WHERE ((c.id = p.competition_id) AND (c.is_private = false)))))) OR ((p.competition_id IS NOT NULL) AND public.is_competition_member(p.competition_id)))))))))) OR public.is_current_user_admin()));
+                  WHERE ((c.id = p.competition_id) AND (c.is_private = false)))))) OR ((p.competition_id IS NOT NULL) AND public.is_competition_member(p.competition_id))))))))))) OR ( SELECT public.is_current_user_admin() AS is_current_user_admin)));
 
 --
 -- Name: forecasts view_forecasts; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY view_forecasts ON public.forecasts FOR SELECT USING (((user_id = public.current_user_id()) OR (EXISTS ( SELECT 1
+CREATE POLICY view_forecasts ON public.forecasts FOR SELECT USING (((user_id = public.current_user_id()) OR ((prop_id IN ( SELECT public.released_prop_ids() AS released_prop_ids)) AND (EXISTS ( SELECT 1
    FROM public.props p
   WHERE ((p.id = forecasts.prop_id) AND (((p.user_id IS NOT NULL) AND (p.user_id = public.current_user_id())) OR ((p.user_id IS NULL) AND ((p.competition_id IS NULL) OR (EXISTS ( SELECT 1
            FROM public.competitions c
-          WHERE ((c.id = p.competition_id) AND (c.is_private = false)))))) OR ((p.competition_id IS NOT NULL) AND public.is_competition_member(p.competition_id)))))) OR public.is_current_user_admin()));
+          WHERE ((c.id = p.competition_id) AND (c.is_private = false)))))) OR ((p.competition_id IS NOT NULL) AND public.is_competition_member(p.competition_id))))))) OR ( SELECT public.is_current_user_admin() AS is_current_user_admin)));
 
 --
 -- Name: prop_options view_prop_options; Type: POLICY; Schema: public; Owner: -

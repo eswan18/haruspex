@@ -298,6 +298,8 @@ func TestGetPropById(t *testing.T) {
 		d.CreateChoiceForecast(t, other.ID, prop.ID, []testdb.OptionProbability{
 			{OptionID: options[0].ID, Probability: 0.2}, {OptionID: options[1].ID, Probability: 0.8}})
 
+		// No average while the prop is open, then everyone's.
+		settled := false
 		check := func(who *ops.Caller, mine []*float64) {
 			t.Helper()
 			got, err := svc.GetProp(ctx, who, prop.ID)
@@ -310,19 +312,28 @@ func TestGetPropById(t *testing.T) {
 				case mine[i] != nil && (o.UserForecast == nil || *o.UserForecast != *mine[i]):
 					t.Errorf("option %d user_forecast = %v, want %v", i, o.UserForecast, *mine[i])
 				}
-				if o.CommunityAverage == nil || !prClose(*o.CommunityAverage, wantAverage[i]) {
+				switch {
+				case !settled && o.CommunityAverage != nil:
+					t.Errorf("option %d community_average while open = %v, want nil", i, *o.CommunityAverage)
+				case settled && (o.CommunityAverage == nil || !prClose(*o.CommunityAverage, wantAverage[i])):
 					t.Errorf("option %d community_average = %v, want %v", i, o.CommunityAverage, wantAverage[i])
 				}
 			}
 		}
-		check(caller(user), []*float64{testdb.Ptr(0.6), testdb.Ptr(0.4)})
-		check(caller(other), []*float64{testdb.Ptr(0.2), testdb.Ptr(0.8)})
-		// Someone who has not forecast, and nobody at all, get no user_forecast.
-		check(caller(d.CreateUser(t, testdb.UserOpts{})), []*float64{nil, nil})
-		check(opstest.Anonymous, []*float64{nil, nil})
+		checkAll := func() {
+			t.Helper()
+			check(caller(user), []*float64{testdb.Ptr(0.6), testdb.Ptr(0.4)})
+			check(caller(other), []*float64{testdb.Ptr(0.2), testdb.Ptr(0.8)})
+			// Someone who has not forecast, and nobody at all, get no user_forecast.
+			check(caller(d.CreateUser(t, testdb.UserOpts{})), []*float64{nil, nil})
+			check(opstest.Anonymous, []*float64{nil, nil})
+		}
+		checkAll()
 
 		d.CreateChoiceResolution(t, prop.ID, []testdb.OptionOutcome{
 			{OptionID: options[0].ID, Outcome: true}, {OptionID: options[1].ID, Outcome: false}}, testdb.ResolutionOpts{})
+		settled = true
+		checkAll()
 		got, err := svc.GetProp(ctx, caller(user), prop.ID)
 		wantOK(t, err)
 		if got.Options[0].Outcome == nil || !*got.Options[0].Outcome || got.Options[1].Outcome == nil || *got.Options[1].Outcome {

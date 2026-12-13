@@ -513,7 +513,8 @@ value reaches the kind trigger (DATABASE_ERROR); a site admin really updates
 anyone's forecast; `ListForecasts`' `resolution` filter is the boolean column
 (resolved choice props and voids count as null) and an empty non-nil list
 matches nothing; unordered lists stay unordered; `community_average` is over
-what the caller can see and null for choice props; reads take any `user_id`;
+everyone's forecasts once the prop is closed or settled, null before that
+(DECISIONS.md, 87) and null for choice props; reads take any `user_id`;
 `ResolveProp` keeps the original resolver and (when `notes` is absent) the old
 notes unless the overwrite switches between void and answer; a void counts as
 "already has a resolution" (VALIDATION_ERROR); deadlines are not checked when

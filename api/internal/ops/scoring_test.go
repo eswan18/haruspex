@@ -17,10 +17,11 @@ import (
 // rules' reference functions, as tests/integration/choice-props-scoring did
 // with lib/choice-forecast.ts.
 
-// fcScoreOf is the score the API returns for one user's forecast on a prop.
+// fcScoreOf is the score the API returns for one user's forecast on a prop,
+// read as that user, who alone sees it while the prop is open.
 func fcScoreOf(t *testing.T, svc *ops.Service, userID, propID int64) *float64 {
 	t.Helper()
-	list, err := svc.ListForecasts(ctx, opstest.Anonymous, ops.ForecastFilter{UserID: &userID, PropID: &propID})
+	list, err := svc.ListForecasts(ctx, caller(testdb.User{ID: userID}), ops.ForecastFilter{UserID: &userID, PropID: &propID})
 	wantOK(t, err)
 	if len(list) != 1 {
 		t.Fatalf("%d forecast rows for user %d on prop %d, want 1", len(list), userID, propID)

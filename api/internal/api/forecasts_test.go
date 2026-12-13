@@ -316,8 +316,10 @@ func TestE22UpdateForecast(t *testing.T) {
 		wantError(t, h.do(me, "PATCH", "/forecasts/2147483000", `{"forecast":0.5}`), 400, "VALIDATION_ERROR", "Forecast not found")
 		wantError(t, h.do(session(w.outsider), "PATCH", path, `{"forecast":0.5}`), 400, "VALIDATION_ERROR", "Forecast not found")
 	})
-	t.Run("204 and nothing changes for someone else's forecast the caller can see; a site admin really changes it", func(t *testing.T) {
-		wantNoContent(t, h.do(session(w.admin), "PATCH", path, `{"forecast":0.01}`))
+	// CHANGED ON PURPOSE (was "204 and nothing changes for someone else's
+	// forecast the caller can see"): on an open prop nobody sees it.
+	t.Run("400 Forecast not found for a fellow member's, while the prop is open; a site admin really changes it", func(t *testing.T) {
+		wantError(t, h.do(session(w.admin), "PATCH", path, `{"forecast":0.01}`), 400, "VALIDATION_ERROR", "Forecast not found")
 		if row := h.forecastRow(t, mine.ID); *row.Forecast != 0.65 {
 			t.Errorf("a competition admin changed someone else's forecast to %v", *row.Forecast)
 		}
@@ -450,9 +452,10 @@ func TestE25PropsWithForecasts(t *testing.T) {
 	}
 
 	t.Run("200 PropWithUserForecast[] for a competition", func(t *testing.T) {
-		// Asked by the admin about the forecaster: the forecasts attached
-		// are the requested user's.
-		list := array(t, h.do(session(w.admin), "GET", query(w.forecaster.ID, id(w.private.ID)), ""))
+		// Asked by a site admin, who sees everything while the props are
+		// open, about the forecaster: the forecasts attached are the
+		// requested user's.
+		list := array(t, h.do(session(w.siteAdmin), "GET", query(w.forecaster.ID, id(w.private.ID)), ""))
 		if !sameIDs(propIDs(list), binary.ID, bare.ID, choice.ID) {
 			t.Fatalf("ids = %v", propIDs(list))
 		}
@@ -485,6 +488,25 @@ func TestE25PropsWithForecasts(t *testing.T) {
 		wantMembers(t, first, optionSummaryMembers...)
 		if wantNumber(t, first, "user_forecast") != 0.8 || wantNumber(t, first, "community_average") != 0.8 {
 			t.Errorf("first option = %v", first)
+		}
+	})
+	t.Run("while a prop is open, another user's forecast and the averages are null, not absent", func(t *testing.T) {
+		list := array(t, h.do(session(w.admin), "GET", query(w.forecaster.ID, id(w.private.ID)), ""))
+		if len(list) != 3 {
+			t.Fatalf("ids = %v", propIDs(list))
+		}
+		for _, p := range list {
+			wantMembers(t, p, members...)
+			if p["user_forecast"] != nil || p["user_forecast_id"] != nil || p["community_average"] != nil {
+				t.Errorf("prop = %v", p)
+			}
+			for _, o := range p["options"].([]any) {
+				o := o.(map[string]any)
+				wantMembers(t, o, optionSummaryMembers...)
+				if o["user_forecast"] != nil || o["community_average"] != nil {
+					t.Errorf("option = %v", o)
+				}
+			}
 		}
 	})
 	t.Run("competition_id=null is that user's personal props", func(t *testing.T) {

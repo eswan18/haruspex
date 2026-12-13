@@ -213,6 +213,12 @@ export interface PropSheetProps {
   field: FieldEntry[];
   /** People who have forecasted this prop, counting choice forecasts too. */
   forecasterCount: number;
+  /**
+   * The field is held back from this reader until forecasting closes
+   * (`lib/held-back.ts`): `field` and `forecasterCount` know only their own
+   * forecast, so the sheet says so and prints neither.
+   */
+  heldBack: boolean;
   /** True when the deadline has not passed and the reader may record one. */
   canForecast: boolean;
   canEdit: boolean;
@@ -235,11 +241,15 @@ export interface PropSheetProps {
  * rather than a subtraction you do. Once the prop resolves, a tail runs from
  * each mark to where the truth landed and the column becomes a picture of who
  * was wrong and by how much.
+ *
+ * Until forecasting closes the field is held back from everyone but a site
+ * admin, and the sheet says when it will show instead.
  */
 export function PropSheet({
   prop,
   field,
   forecasterCount,
+  heldBack,
   canForecast,
   canEdit,
   canResolve,
@@ -306,6 +316,8 @@ export function PropSheet({
   const busy = isChoice ? choice.isSaving : saving;
   const due = forecastDeadline(prop);
   const left = status === "open" ? timeLeft(due) : null;
+  // With no deadline, forecasting closes when the prop is settled.
+  const shows = due ? "once forecasting closes" : "once the prop is settled";
 
   return (
     <div className="hxp">
@@ -430,13 +442,17 @@ export function PropSheet({
               <span className="key">
                 <i className="k-mine" /> Your forecast
               </span>
-              <span className="key">
-                <i className="k-crowd" /> Field average
-              </span>
-              <span className="key num">
-                {forecasterCount}{" "}
-                {forecasterCount === 1 ? "forecaster" : "forecasters"}
-              </span>
+              {!heldBack && (
+                <>
+                  <span className="key">
+                    <i className="k-crowd" /> Field average
+                  </span>
+                  <span className="key num">
+                    {forecasterCount}{" "}
+                    {forecasterCount === 1 ? "forecaster" : "forecasters"}
+                  </span>
+                </>
+              )}
             </div>
             <div className="cols axis-head">
               <span className="lbl">Option</span>
@@ -491,6 +507,9 @@ export function PropSheet({
                 <span />
                 <span className="fig num">{choiceTotal}%</span>
               </div>
+            )}
+            {heldBack && (
+              <p className="note">The field average shows here {shows}.</p>
             )}
           </>
         ) : (
@@ -549,21 +568,27 @@ export function PropSheet({
             <h2 className="kicker">
               <span>
                 The field
-                <span className="aside num">
-                  {" "}
-                  · {forecasterCount}{" "}
-                  {forecasterCount === 1 ? "forecaster" : "forecasters"}
-                  {summary.average !== null &&
-                    ` · average ${pct(summary.average)}`}
-                  {summary.low !== null &&
-                    summary.high !== null &&
-                    summary.high !== summary.low &&
-                    ` · ${pct(summary.low)}–${pct(summary.high)}`}
-                </span>
+                {!heldBack && (
+                  <span className="aside num">
+                    {" "}
+                    · {forecasterCount}{" "}
+                    {forecasterCount === 1 ? "forecaster" : "forecasters"}
+                    {summary.average !== null &&
+                      ` · average ${pct(summary.average)}`}
+                    {summary.low !== null &&
+                      summary.high !== null &&
+                      summary.high !== summary.low &&
+                      ` · ${pct(summary.low)}–${pct(summary.high)}`}
+                  </span>
+                )}
               </span>
             </h2>
 
-            {field.length === 0 ? (
+            {heldBack ? (
+              <p className="lede">
+                Everyone else’s forecasts show here {shows}.
+              </p>
+            ) : field.length === 0 ? (
               <p className="lede">Nobody has forecasted this one yet.</p>
             ) : (
               <>

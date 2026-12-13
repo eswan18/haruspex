@@ -1,3 +1,4 @@
+import { closeProp } from "./support/db";
 import { test, expect } from "./support/fixtures";
 import { STATE, readSeed } from "./support/harness";
 import { setOptionForecast } from "./support/ui";
@@ -38,6 +39,11 @@ for (const { kind, prop, values } of [
         page.getByRole("textbox", { name: `Your forecast for ${option}, percent` }),
       ).toHaveValue(percent);
     }
+    // The field is held back while the prop is open, and shows once closed.
+    await expect(page.getByText("The field average shows here once forecasting closes.")).toBeVisible();
+    await expect(page.getByText(/forecaster\b/)).toHaveCount(0);
+    await closeProp(prop.prop.id);
+    await page.reload();
     await expect(page.getByText(/1 forecaster\b/)).toBeVisible();
   });
 }

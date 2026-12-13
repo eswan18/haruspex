@@ -46,6 +46,8 @@ export interface ForecastStatsData {
   /** Binary forecasts counted; choice props are excluded from all of this. */
   forecastCount: number;
   forecasterCount: number;
+  /** Binary props left out because their forecasts are held back. */
+  heldBackCount: number;
   spreads: PropSpread[];
   boldest: BoldTake[];
   certainties: Certainty[];

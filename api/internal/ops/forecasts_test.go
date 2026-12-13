@@ -48,6 +48,22 @@ func fcOpenCompetition(t *testing.T, d *testdb.DB) testdb.Competition {
 	return d.CreateCompetition(t, testdb.CompetitionOpts{ForecastsCloseDate: time.Now().Add(7 * day)})
 }
 
+// fcClosedCompetition is a public competition whose forecasts closed
+// yesterday, so everyone's forecasts in it are readable.
+func fcClosedCompetition(t *testing.T, d *testdb.DB) testdb.Competition {
+	t.Helper()
+	return d.CreateCompetition(t, testdb.CompetitionOpts{ForecastsCloseDate: time.Now().Add(-day)})
+}
+
+// fcSetDue moves a prop's own deadline: a past one closes it, which also
+// makes everyone's forecasts on it readable.
+func fcSetDue(t *testing.T, d *testdb.DB, propID int64, due time.Time) {
+	t.Helper()
+	if _, err := d.Owner.Exec(ctx, `UPDATE props SET forecasts_due_date = $2 WHERE id = $1`, propID, due); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // fcProbs pairs options with probabilities, in order.
 func fcProbs(options []testdb.PropOption, ps ...float64) []ops.OptionProbability {
 	out := make([]ops.OptionProbability, len(ps))
@@ -380,7 +396,8 @@ func TestGetPropsWithUserForecasts(t *testing.T) {
 
 	t.Run("returns no options for a binary prop and option summaries for a choice prop", func(t *testing.T) {
 		user := d.CreateUser(t, testdb.UserOpts{})
-		competition := fcOpenCompetition(t, d)
+		// Closed, so that the averages are given.
+		competition := fcClosedCompetition(t, d)
 		binaryProp := d.CreateCompetitionProp(t, competition.ID, testdb.PropOpts{Text: "Binary prop " + uniqueName("b")})
 		binaryForecast := d.CreateForecast(t, user.ID, binaryProp.ID, 0.7)
 		choiceProp, options := d.CreateChoiceProp(t, testdb.KindOneOf, []string{"Red", "Green", "Blue"},
@@ -432,7 +449,9 @@ func TestGetPropsWithUserForecasts(t *testing.T) {
 		user := d.CreateUser(t, testdb.UserOpts{})
 		asker := d.CreateUser(t, testdb.UserOpts{})
 		third := d.CreateUser(t, testdb.UserOpts{})
-		competition := fcOpenCompetition(t, d)
+		// Closed: another user's forecast, and any average, is held back
+		// while forecasting is open.
+		competition := fcClosedCompetition(t, d)
 		binary := d.CreateCompetitionProp(t, competition.ID, testdb.PropOpts{})
 		unforecast := d.CreateCompetitionProp(t, competition.ID, testdb.PropOpts{})
 		lonely := d.CreateCompetitionProp(t, competition.ID, testdb.PropOpts{})
@@ -493,8 +512,12 @@ func TestGetPropsWithUserForecasts(t *testing.T) {
 		}
 		p := find(mine, personal.ID)
 		if p.PropUserID == nil || *p.PropUserID != owner.ID || p.CompetitionID != nil ||
-			*p.UserForecast != 0.35 || *p.UserForecastID != forecast.ID || *p.CommunityAverage != 0.35 {
+			*p.UserForecast != 0.35 || *p.UserForecastID != forecast.ID {
 			t.Errorf("personal = %+v", p)
+		}
+		// Still open, so no average, though it could only be the owner's own.
+		if p.CommunityAverage != nil {
+			t.Errorf("personal average while open = %v", *p.CommunityAverage)
 		}
 		if c := find(mine, personalChoice.ID); len(c.Options) != 2 || *c.Options[1].UserForecast != 0.75 {
 			t.Errorf("personal choice = %+v", c)
@@ -1171,11 +1194,20 @@ func TestUpdateForecastRefusalsAndNoOps(t *testing.T) {
 		opstest.WantError(t, err, ops.CodeUnauthorized, fcSignedOut)
 	})
 
-	t.Run("TRAP: someone else's visible forecast is a silent success that changes nothing", func(t *testing.T) {
+	// CHANGED ON PURPOSE (was "TRAP: someone else's visible forecast is a
+	// silent success that changes nothing"): while a prop takes forecasts
+	// nobody else's on it is visible, and once they are, the deadline or the
+	// resolution refuses the change.
+	t.Run("someone else's forecast is not found while open and closed after, and never changes", func(t *testing.T) {
 		owner := d.CreateUser(t, testdb.UserOpts{})
 		other := d.CreateUser(t, testdb.UserOpts{})
-		f := d.CreateForecast(t, owner.ID, d.CreateProp(t, testdb.PropOpts{}).ID, 0.3)
-		wantOK(t, svc.UpdateForecast(ctx, caller(other), f.ID, fcValue(0.9), fcOnlyForecast))
+		prop := d.CreateProp(t, testdb.PropOpts{})
+		f := d.CreateForecast(t, owner.ID, prop.ID, 0.3)
+		err := svc.UpdateForecast(ctx, caller(other), f.ID, fcValue(0.9), fcOnlyForecast)
+		opstest.WantError(t, err, ops.CodeValidation, fcNotFound)
+		fcSetDue(t, d, prop.ID, time.Now().Add(-day))
+		err = svc.UpdateForecast(ctx, caller(other), f.ID, fcValue(0.9), fcOnlyForecast)
+		opstest.WantError(t, err, ops.CodeValidation, fcPastUpdate)
 		if h := fcStoredHeader(t, d, f.ID); *h.Forecast != 0.3 || h.UserID != owner.ID {
 			t.Errorf("stored = %+v, want it untouched", h)
 		}
@@ -1259,7 +1291,12 @@ func TestForecastOptionsRowLevelSecurity(t *testing.T) {
 		prop, options := d.CreateChoiceProp(t, testdb.KindOneOf, []string{"A", "B"}, testdb.PropOpts{})
 		forecast := d.CreateChoiceForecast(t, owner.ID, prop.ID, fcSeedProbs(options, 0.3, 0.7))
 
-		// The prop is public, so other may read the forecast's options...
+		// The prop is public, so once it is closed other may read the
+		// forecast's options...
+		if n := visible(t, other.ID, forecast.ID); n != 0 {
+			t.Fatalf("other sees %d option rows while the prop is open, want 0", n)
+		}
+		fcSetDue(t, d, prop.ID, time.Now().Add(-day))
 		if n := visible(t, other.ID, forecast.ID); n != 2 {
 			t.Fatalf("other sees %d option rows, want 2", n)
 		}
@@ -1279,8 +1316,9 @@ func TestForecastOptionsRowLevelSecurity(t *testing.T) {
 			t.Errorf("delete touched %d rows", n)
 		}
 
-		// Through the operation: other's save makes other's own forecast and
-		// leaves the owner's alone.
+		// Through the operation, with the prop open again: other's save makes
+		// other's own forecast and leaves the owner's alone.
+		fcSetDue(t, d, prop.ID, time.Now().Add(day))
 		id, err := svc.SaveChoiceForecast(ctx, caller(other), prop.ID, fcSave(options, 0.9, 0.1))
 		wantOK(t, err)
 		if id == forecast.ID {
@@ -1301,7 +1339,8 @@ func TestForecastOptionsRowLevelSecurity(t *testing.T) {
 		d.AddMember(t, competition.ID, compAdmin.ID, testdb.RoleAdmin)
 		d.AddMember(t, competition.ID, forecaster.ID, testdb.RoleForecaster)
 		d.AddMember(t, competition.ID, otherMember.ID, testdb.RoleForecaster)
-		prop, options := d.CreateChoiceProp(t, testdb.KindAnyOf, []string{"A", "B"}, testdb.PropOpts{CompetitionID: &competition.ID, NoCategory: true})
+		prop, options := d.CreateChoiceProp(t, testdb.KindAnyOf, []string{"A", "B"},
+			testdb.PropOpts{CompetitionID: &competition.ID, NoCategory: true, ForecastsDueDate: testdb.Ptr(time.Now().Add(-day))})
 		forecast := d.CreateChoiceForecast(t, forecaster.ID, prop.ID, fcSeedProbs(options, 0.25, 0.75))
 
 		for name, u := range map[string]testdb.User{"another member": otherMember, "the competition admin": compAdmin, "the forecaster": forecaster, "a site admin": sysAdmin} {
@@ -1333,8 +1372,8 @@ func TestForecastOptionsRowLevelSecurity(t *testing.T) {
 }
 
 // A private competition's forecasts through row-level security: members see
-// each other's; a non-member and an anonymous caller see nothing in any
-// read, and cannot forecast.
+// each other's once the props are closed or settled; a non-member and an
+// anonymous caller see nothing in any read, and cannot forecast.
 func TestForecastsOfAPrivateCompetitionAreHiddenFromNonMembers(t *testing.T) {
 	env := opstest.New(t)
 	d, svc := env.DB, env.Svc
@@ -1346,7 +1385,9 @@ func TestForecastsOfAPrivateCompetitionAreHiddenFromNonMembers(t *testing.T) {
 	d.AddMember(t, comp.ID, member.ID, testdb.RoleForecaster)
 	binary := d.CreateCompetitionProp(t, comp.ID, testdb.PropOpts{})
 	owed := d.CreateCompetitionProp(t, comp.ID, testdb.PropOpts{})
-	choice, options := d.CreateChoiceProp(t, testdb.KindOneOf, []string{"A", "B"}, testdb.PropOpts{CompetitionID: &comp.ID})
+	// Closed, as binary is settled, so that members may read each other's.
+	choice, options := d.CreateChoiceProp(t, testdb.KindOneOf, []string{"A", "B"},
+		testdb.PropOpts{CompetitionID: &comp.ID, ForecastsDueDate: testdb.Ptr(time.Now().Add(-day))})
 	f := d.CreateForecast(t, member.ID, binary.ID, 0.2)
 	cf := d.CreateChoiceForecast(t, member.ID, choice.ID, fcSeedProbs(options, 0.5, 0.5))
 	d.CreateResolution(t, binary.ID, true, testdb.ResolutionOpts{})
@@ -1424,10 +1465,13 @@ func TestListForecasts(t *testing.T) {
 
 	yes := d.CreateCompetitionProp(t, comp.ID, testdb.PropOpts{CategoryID: &sports.ID})
 	no := d.CreateCompetitionProp(t, comp.ID, testdb.PropOpts{})
-	open := d.CreateCompetitionProp(t, comp.ID, testdb.PropOpts{})
+	// Closed and unsettled: while open, Ann's forecasts on them would be held
+	// back from Bob (TestForecastsAreHeldBackUntilForecastingCloses).
+	closed := testdb.PropOpts{ForecastsDueDate: testdb.Ptr(time.Now().Add(-day))}
+	open := d.CreateCompetitionProp(t, comp.ID, closed)
 	voided := d.CreateCompetitionProp(t, other.ID, testdb.PropOpts{})
 	choice, options := d.CreateChoiceProp(t, testdb.KindOneOf, []string{"A", "B"}, testdb.PropOpts{CompetitionID: &other.ID})
-	loose := d.CreateProp(t, testdb.PropOpts{}) // ownerless, no competition
+	loose := d.CreateProp(t, closed) // ownerless, no competition
 
 	fYes := d.CreateForecast(t, ann.ID, yes.ID, 0.9)
 	fNo := d.CreateForecast(t, ann.ID, no.ID, 0.6)
@@ -1437,6 +1481,8 @@ func TestListForecasts(t *testing.T) {
 	fLoose := d.CreateForecast(t, ann.ID, loose.ID, 0.3)
 	bYes := d.CreateForecast(t, bob.ID, yes.ID, 0.2)
 	bLoose := d.CreateForecast(t, bob.ID, loose.ID, 0.1)
+	// Ann's on a prop still open: in none of Bob's lists below.
+	fHeldBack := d.CreateForecast(t, ann.ID, d.CreateCompetitionProp(t, comp.ID, testdb.PropOpts{}).ID, 0.8)
 	d.CreateResolution(t, yes.ID, true, testdb.ResolutionOpts{})
 	d.CreateResolution(t, no.ID, false, testdb.ResolutionOpts{})
 	d.CreateVoidResolution(t, voided.ID, testdb.ResolutionOpts{})
@@ -1461,7 +1507,7 @@ func TestListForecasts(t *testing.T) {
 		filter ops.ForecastFilter
 		want   []int64
 	}{
-		{"no filter: every forecast on a visible prop, whoever made it", ops.ForecastFilter{}, all},
+		{"no filter: every forecast on a visible prop that is closed or settled, whoever made it", ops.ForecastFilter{}, all},
 		{"user_id", ops.ForecastFilter{UserID: &bob.ID}, []int64{bYes.ID, bLoose.ID}},
 		{"user_id of somebody else", ops.ForecastFilter{UserID: &ann.ID}, []int64{fYes.ID, fNo.ID, fOpen.ID, fVoided.ID, fChoice.ID, fLoose.ID}},
 		{"competition_id", ops.ForecastFilter{Competition: in(comp.ID)}, []int64{fYes.ID, fNo.ID, fOpen.ID, bYes.ID}},
@@ -1493,6 +1539,14 @@ func TestListForecasts(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("their own on an open prop is in the owner's list", func(t *testing.T) {
+		got, err := svc.ListForecasts(ctx, caller(ann), ops.ForecastFilter{})
+		wantOK(t, err)
+		if !fcSameIDs(fcForecastIDs(got), append([]int64{fHeldBack.ID}, all...)...) {
+			t.Errorf("got %v", fcForecastIDs(got))
+		}
+	})
 
 	t.Run("anonymous sees the same public rows", func(t *testing.T) {
 		got, err := svc.ListForecasts(ctx, opstest.Anonymous, ops.ForecastFilter{})

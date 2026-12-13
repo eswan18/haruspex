@@ -26,3 +26,11 @@ export async function ownerQuery<Row extends Record<string, unknown>>(
     await client.end();
   }
 }
+
+/** A prop's own deadline passes, which also lets everyone see its field. */
+export async function closeProp(propId: number): Promise<void> {
+  await ownerQuery(
+    "UPDATE props SET forecasts_due_date = now() - interval '1 minute' WHERE id = $1",
+    [propId],
+  );
+}

@@ -369,6 +369,21 @@ threshold above, in the same statement) and runs `fn` inside it
 - A policy that hides a row from UPDATE or DELETE makes the statement affect
   zero rows; only a `WITH CHECK` failure raises. Two constraints are
   deferred, so `WithRLS` can fail at commit after `fn` returned nil.
+- **An aggregate or a `NOT EXISTS` over `forecasts` counts only the rows the
+  caller can see**, and other people's on an open prop are held back (below),
+  so it is quietly wrong, not refused. An average must be null until release
+  (`averageReadable` in `store/v_props.go`); a count or "has forecast" for
+  someone else goes through a `SECURITY DEFINER` function that checks the
+  competition itself (`unvoided_forecast_counts`, `forecasted_prop_ids`).
+
+**Held-back forecasts** (DECISIONS.md, 87). Nobody but a site admin reads
+another person's forecast on a prop, or any average, until forecasting on it
+closes or it is settled; who has forecast, and how many, is not a secret. The
+SELECT policies enforce it through `released_prop_ids()`, which must keep
+agreeing with `rules.GetPropStatus`'s "open"
+(`TestReleasedPropsAreTheOnesNoLongerOpen`). The frontend only says so, with
+`forecastsHeldBack` in `web/src/lib/held-back.ts`: never show a count or an
+average built from E20's rows without asking it.
 
 ### The startup schema check
 

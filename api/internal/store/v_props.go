@@ -126,16 +126,18 @@ func GetProp(ctx context.Context, q db.Querier, vis Visibility, propID int64) (*
 
 // ListUnforecastedProps returns the competition's props that are not voided
 // and have no forecasts row by userID, in no particular order (the old query
-// had no ORDER BY). A choice prop's header row counts as a forecast. The
-// forecasts subquery is subject to row-level security like everything else.
-// With vis.MemberView the member view's narrowing is added.
+// had no ORDER BY). A choice prop's header row counts as a forecast. Which
+// props userID has forecast comes from forecasted_prop_ids and not from the
+// forecasts table, where row-level security hides another user's forecast on
+// an open prop and would make them look as if they owed it. With
+// vis.MemberView the member view's narrowing is added.
 func ListUnforecastedProps(ctx context.Context, q db.Querier, vis Visibility, competitionID, userID int64) ([]VProp, error) {
 	var args sqlArgs
+	competition := args.add(competitionID)
 	conditions := []string{
-		"v_props.competition_id = " + args.add(competitionID),
+		"v_props.competition_id = " + competition,
 		"v_props.resolution_voided IS NOT TRUE",
-		`NOT EXISTS (SELECT forecasts.id FROM forecasts
-		             WHERE forecasts.user_id = ` + args.add(userID) + ` AND forecasts.prop_id = v_props.prop_id)`,
+		"v_props.prop_id NOT IN (SELECT forecasted_prop_ids(" + competition + "::int4, " + args.add(userID) + "::int4))",
 	}
 	if vis.MemberView {
 		conditions = append(conditions, args.memberVisible("v_props", vis))
@@ -160,13 +162,28 @@ type VPropWithUserForecast struct {
 	UserForecast *float64
 	// UserForecastID is that user's forecasts.id, for both kinds.
 	UserForecastID *int64
-	// CommunityAverage is AVG(forecast) over the forecast rows the current
-	// actor can see; nil for a choice prop and for a prop nobody forecast.
+	// CommunityAverage is AVG(forecast) over every forecast on the prop; nil
+	// while those are held back (averageReadable), for a choice prop and for
+	// a prop nobody forecast.
 	CommunityAverage *float64
 }
 
+// averageReadable is the condition on a prop id column under which the
+// average of the prop's forecasts may be given: every forecast on it is then
+// readable to whoever can see the prop. While they are held back
+// (DECISIONS.md, 87) row-level security still shows the actor their own, and
+// an average over the visible rows would be that one forecast under another
+// name. released_prop_ids is the policies' own definition. Both halves are
+// uncorrelated subqueries, so each is answered once per statement.
+//
+// column is a constant of this package, never input.
+func averageReadable(column string) string {
+	return `((SELECT is_current_user_admin()) OR ` + column + ` IN (SELECT released_prop_ids()))`
+}
+
 // ListPropsWithUserForecast returns props with userID's forecast and the
-// community average, in no particular order. With a competition id it is
+// community average, in no particular order. Another user's forecast on a prop
+// whose forecasts are held back reads as none. With a competition id it is
 // that competition's props; with nil it is userID's personal props
 // (competition_id IS NULL AND prop_user_id = userID), which is deliberately
 // not left to row-level security: a site admin would otherwise get
@@ -180,7 +197,8 @@ func ListPropsWithUserForecast(ctx context.Context, q db.Querier, vis Visibility
 		       community_stats.avg_forecast::float8 AS community_average
 		FROM v_props
 		LEFT JOIN forecasts ON v_props.prop_id = forecasts.prop_id AND forecasts.user_id = ` + user + `
-		LEFT JOIN (SELECT prop_id, AVG(forecast) AS avg_forecast FROM forecasts GROUP BY prop_id) community_stats
+		LEFT JOIN (SELECT prop_id, AVG(forecast) AS avg_forecast FROM forecasts
+		           WHERE ` + averageReadable("prop_id") + ` GROUP BY prop_id) community_stats
 		       ON v_props.prop_id = community_stats.prop_id`
 	var conditions []string
 	if competitionID == nil {

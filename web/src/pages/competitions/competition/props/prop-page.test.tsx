@@ -60,6 +60,10 @@ const all = [binary, oneOf, anyOf, closed, elsewhere];
 const byId = (propId: number): PropWithOptions | null =>
   all.find((p) => p.prop_id === propId) ?? null;
 
+/** The same prop and its forecasts once forecasting has closed. */
+const past = { competition_forecasts_close_date: new Date("2021-01-01T00:00:00Z") };
+const averaged = choiceOptions.map((o) => ({ ...o, community_average: 0.4 }));
+
 /** The reader's own forecast on prop 11. */
 const mine: VForecast = forecastFixtures.open;
 const theirs = vForecast({
@@ -74,12 +78,13 @@ function world(options: {
   user?: typeof users.member;
   forecasts?: VForecast[];
   role?: "admin" | "forecaster" | null;
+  byId?: (propId: number) => PropWithOptions | null;
 } = {}) {
   return [
     ...sessionHandlers({ user: options.user ?? users.member }),
     ...competitionMembersHandlers({ role: options.role ?? null }),
-    ...propsHandlers({ byId }),
-    ...forecastsHandlers({ list: options.forecasts ?? [mine, theirs] }),
+    ...propsHandlers({ byId: options.byId ?? byId, user: options.user }),
+    ...forecastsHandlers({ list: options.forecasts ?? [mine, theirs], user: options.user }),
   ];
 }
 
@@ -103,7 +108,7 @@ async function setOption(
 
 describe("/competitions/[competitionId]/props/[propId]", () => {
   describe("reading", () => {
-    it("renders the prop, the reader's forecast and the field", async () => {
+    it("renders the prop and the reader's forecast, and holds the field back while it is open", async () => {
       renderApp("/competitions/1/props/11", { handlers: world() });
       expect(
         await screen.findByRole("heading", { level: 1, name: "It will rain in Chicago on Friday" }),
@@ -113,11 +118,70 @@ describe("/competitions/[competitionId]/props/[propId]", () => {
         "/competitions/1",
       );
       expect(screen.getByText(formatDateTime(binary.competition_forecasts_close_date!, getBrowserTimezone()))).toBeVisible();
-      // Mine (70%) and Olu's (20%), average 45%.
+      // Mine is 70%. It must not be passed off as the field, nor counted.
       expect(screen.getByRole("button", { name: "70%" })).toBeInTheDocument();
-      expect(screen.getByText(/2 forecasters/)).toBeInTheDocument();
+      expect(
+        screen.getByText("Everyone else’s forecasts show here once forecasting closes."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/forecasters?\b/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/average/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Olu Other")).not.toBeInTheDocument();
+    });
+
+    it("renders the field once forecasting has closed", async () => {
+      renderApp("/competitions/1/props/11", {
+        handlers: world({
+          byId: () => ({ ...binary, ...past }),
+          forecasts: [{ ...mine, ...past }, { ...theirs, ...past }],
+        }),
+      });
+      // Mine (70%) and Olu's (20%), average 45%.
+      expect(await screen.findByText(/2 forecasters/)).toBeInTheDocument();
       expect(screen.getByText(/average 45%/)).toBeInTheDocument();
       expect(screen.getByText("Olu Other")).toBeInTheDocument();
+      expect(screen.queryByText(/show here/)).not.toBeInTheDocument();
+    });
+
+    it("shows a site admin the field while the prop is open", async () => {
+      renderApp("/competitions/1/props/11", { handlers: world({ user: users.admin }) });
+      expect(await screen.findByText(/2 forecasters/)).toBeInTheDocument();
+      expect(screen.getByText(/average 45%/)).toBeInTheDocument();
+      expect(screen.queryByText(/show here/)).not.toBeInTheDocument();
+    });
+
+    it("holds it back from a competition admin", async () => {
+      renderApp("/competitions/1/props/11", { handlers: world({ role: "admin" }) });
+      expect(await screen.findByText(/forecasts show here once/)).toBeInTheDocument();
+      expect(screen.queryByText("Olu Other")).not.toBeInTheDocument();
+    });
+
+    it("says the prop must be settled when it has no deadline", async () => {
+      renderApp("/competitions/1/props/11", {
+        handlers: world({ byId: () => ({ ...binary, competition_forecasts_close_date: null }) }),
+      });
+      expect(
+        await screen.findByText("Everyone else’s forecasts show here once the prop is settled."),
+      ).toBeInTheDocument();
+    });
+
+    it("holds a choice prop's average and count back, then shows them", async () => {
+      const choice = { ...oneOf, options: averaged };
+      const { unmount } = renderApp("/competitions/1/props/41", {
+        handlers: world({ forecasts: [], byId: () => choice }),
+      });
+      expect(
+        await screen.findByText("The field average shows here once forecasting closes."),
+      ).toBeInTheDocument();
+      expect(document.querySelectorAll(".mark.crowd")).toHaveLength(0);
+      expect(screen.queryByText(/forecasters/)).not.toBeInTheDocument();
+      unmount();
+
+      renderApp("/competitions/1/props/41", {
+        handlers: world({ forecasts: [], byId: () => ({ ...choice, ...past }) }),
+      });
+      expect(await screen.findByText("Field average")).toBeInTheDocument();
+      expect(document.querySelectorAll(".mark.crowd")).toHaveLength(3);
+      expect(screen.getByText(/0 forecasters/)).toBeInTheDocument();
     });
 
     it("an ordinary reader has no Edit or Resolve", async () => {
@@ -358,7 +422,9 @@ describe("/competitions/[competitionId]/props/[propId]", () => {
 
     it("refetches what the sheet shows after a save", async () => {
       // The prop page keeps no copy of its own: after the PATCH the forecasts
-      // are asked for again, so a changed field average appears.
+      // are asked for again, so a changed field average appears. A site admin
+      // makes the change: they alone see the average of an open prop.
+      const own = { ...mine, user_id: users.admin.id };
       let updated = false;
       const { http, HttpResponse } = await import("msw");
       const { apiPath, noContent } = await import("@/mocks/handlers");
@@ -369,9 +435,9 @@ describe("/competitions/[competitionId]/props/[propId]", () => {
             return noContent();
           }),
           http.get(apiPath("/forecasts"), () =>
-            HttpResponse.json(updated ? [{ ...mine, forecast: 0.35 }] : [mine]),
+            HttpResponse.json(updated ? [{ ...own, forecast: 0.35 }] : [own]),
           ),
-          ...world(),
+          ...world({ user: users.admin }),
         ],
       });
       const user = userEvent.setup();

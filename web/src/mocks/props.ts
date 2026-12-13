@@ -3,9 +3,13 @@ import { http, HttpResponse, type HttpHandler } from "msw";
 import type { PropWithOptions, VProp } from "@/api/types.gen";
 
 import { propList, propWithOptionsFor } from "./builders";
+import { users } from "./fixtures";
+import { withoutHeldBackAverages, type MockReader } from "./held-back";
 import { apiPath, noContent } from "./http";
 
 export interface PropsHandlerOptions {
+  /** Who is asking (see `forecastsHandlers`). Default: the ordinary member. */
+  user?: MockReader;
   /** E14's rows before filtering. Default: the four fixture props. */
   list?: VProp[];
   /** What E15 returns for an id. Default: the fixture prop with its options, else `null`. */
@@ -28,11 +32,12 @@ function matches(
 /**
  * E14-E18. E14 applies the `competition_id` and `user_id` filters (repeated
  * values ORed, `null` literal honoured) to `list`, so a page that filters
- * sees what the server would send.
+ * sees what the server would send. E15 sends no average for a prop still open.
  */
 export function propsHandlers(options: PropsHandlerOptions = {}): HttpHandler[] {
   const list = options.list ?? propList;
   const byId = options.byId ?? propWithOptionsFor;
+  const reader = options.user ?? users.member;
   return [
     http.get(apiPath("/props"), ({ request }) => {
       const url = new URL(request.url);
@@ -47,7 +52,8 @@ export function propsHandlers(options: PropsHandlerOptions = {}): HttpHandler[] 
     http.get(apiPath("/props/:id"), ({ params }) => {
       // `/props/with-forecasts` is a sibling literal, answered elsewhere.
       if (!/^\d+$/.test(String(params.id))) return;
-      return HttpResponse.json(byId(Number(params.id)));
+      const prop = byId(Number(params.id));
+      return HttpResponse.json(prop && withoutHeldBackAverages(prop, reader));
     }),
     http.post(apiPath("/props"), () =>
       HttpResponse.json({ prop_id: options.createdId ?? 100 }),

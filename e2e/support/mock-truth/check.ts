@@ -75,6 +75,12 @@ export interface Case {
    */
   world?: (mocks: Mocks) => TaggedHandler[];
   /**
+   * Values that must be equal, where the shape alone would let the mock say
+   * something the server does not: a projection of each side's body. It must
+   * not depend on the two worlds' ids.
+   */
+  same?: { what: string; of: (body: never) => unknown };
+  /**
    * Run after the real request, to undo a side effect another spec would
    * see (only ever on a row this check's own request created).
    */
@@ -252,13 +258,15 @@ export interface Comparison {
 /**
  * Status, then body: both empty, or both JSON of the same shape. For an
  * error envelope, `error.code` and `error.message` must also be equal: they
- * are contract strings (API.md §1.2), and a page shows the message.
+ * are contract strings (API.md §1.2), and a page shows the message. A case's
+ * `same` adds values that must be equal.
  */
 export function compareAnswers(
   real: Answer,
   mock: Answer,
   declarations: Declarations,
   ignore: (path: string) => boolean,
+  same?: Case["same"],
 ): Comparison {
   const out: Comparison = { mismatches: [], gaps: [], notes: [], compared: new Set() };
   if (real.status !== mock.status) {
@@ -295,6 +303,17 @@ export function compareAnswers(
   out.mismatches.push(...shapes.mismatches);
   out.gaps.push(...shapes.gaps);
   out.notes.push(...shapes.notes);
+  if (same) {
+    const [r, m] = [real, mock].map((answer) =>
+      same.of((answer.body as { value: unknown }).value as never),
+    );
+    if (JSON.stringify(r) !== JSON.stringify(m)) {
+      out.mismatches.push({
+        path: same.what,
+        message: `the real server's is ${preview(r)}; the mock's is ${preview(m)}`,
+      });
+    }
+  }
   shapes.compared.forEach((path) => out.compared.add(path));
   return out;
 }

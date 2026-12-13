@@ -852,3 +852,35 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     demoted or removed by the one active admin. Same messages. Deactivating
     a user does not ask it: a site admin can still take away a competition's
     last active admin that way, and can put one back.
+
+87. **Other people's forecasts, and the averages of them, are held back until
+    forecasting closes.** Anyone who could see a prop could read every
+    forecast on it, by name, before committing to their own, and the field
+    average was drawn on the very scale they set it on. With few forecasters
+    an average gives individuals away: subtract your own and one other person
+    is what is left. Now a prop's forecasts are readable to others only once
+    its effective deadline has passed or it has been resolved or voided, the
+    rule benchmarks already follow (`benchmark_released`). A prop with no
+    deadline holds them back until it is settled; an upcoming season's props
+    hold them back as open ones do; un-resolving holds them back again. One's
+    own are always readable. A site admin still sees everything, because
+    forecast progress needs it, by bearer token too, on the props in the
+    member view; an admin impersonating someone does not, and neither does a
+    private competition's admin, who forecasts there as well.
+    The policies on `forecasts` and `forecast_options` do it
+    (`1797120000000_hold-back-open-forecasts.ts`), through one uncorrelated
+    set, `released_prop_ids()`, so a list read evaluates it once. Row-level
+    security changes an aggregate silently, so each was settled by hand: the
+    averages are null until release, not an average of the rows left (the
+    reader's own forecast under another name); the standings' completeness
+    and E24 count through `SECURITY DEFINER` functions that check the
+    competition themselves and return counts and prop ids, because that
+    someone has forecast was never the secret. Changing someone else's
+    forecast on an open prop is now "Forecast not found" where it was a 204
+    that changed nothing. Whoever may resolve a prop or move its deadline can
+    still release its forecasts early, and what has been read cannot be
+    unread; that was left, as those people are trusted with the outcome too.
+    The frontend says where the field is held back, and the forecast stats are
+    built from closed props alone. *If wrong:* the migration's `down` restores
+    the old policies (with the image before it, and the pages' notices follow
+    `web/src/lib/held-back.ts`); nothing stored changed.

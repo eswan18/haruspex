@@ -57,8 +57,8 @@ function world(options: {
   return [
     ...sessionHandlers({ user: options.user ?? users.member }),
     ...competitionMembersHandlers({ role: options.role ?? null }),
-    ...propsHandlers({ byId }),
-    ...forecastsHandlers({ list: options.forecasts ?? [myForecast] }),
+    ...propsHandlers({ byId, user: options.user }),
+    ...forecastsHandlers({ list: options.forecasts ?? [myForecast], user: options.user }),
   ];
 }
 
@@ -71,6 +71,22 @@ describe("/props/[propId]", () => {
       ).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "← Your props" })).toHaveAttribute("href", "/props");
       expect(screen.getByRole("button", { name: "40%" })).toBeInTheDocument();
+    });
+
+    it("shows the field of one's own open prop: nobody else forecasts it", async () => {
+      renderApp("/props/14", { handlers: world() });
+      expect(await screen.findByText(/1 forecaster · average 40%/)).toBeInTheDocument();
+    });
+
+    it("holds the field of an open competition prop back", async () => {
+      const forecasts = [users.member, users.other].map((u) =>
+        vForecast({ forecast_id: 70 + u.id, prop_id: 11, user_id: u.id, user_name: u.name }),
+      );
+      renderApp("/props/11", { handlers: world({ forecasts }) });
+      expect(
+        await screen.findByText("Everyone else’s forecasts show here once forecasting closes."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/average/)).not.toBeInTheDocument();
     });
 
     it("an owner may edit and resolve their own prop", async () => {

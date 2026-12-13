@@ -49,9 +49,10 @@ func probabilityRefusal(v float64) error {
 
 // ListForecasts returns the forecasts the caller can see that match the
 // filter (E20, A/getForecasts). Anyone may call it; row-level security
-// decides: every forecast on a prop the caller can see is readable, whoever
-// made it. In the member view (a bearer caller) only forecasts on props in
-// that view are returned. Without a sort the order is unspecified.
+// decides. The caller's own forecasts are always readable; anyone else's on a
+// prop the caller can see once forecasting on it has closed or it is settled,
+// and before that by a site admin alone (DECISIONS.md, 87). In the member
+// view (a bearer caller) only forecasts on props in that view are returned. Without a sort the order is unspecified.
 //
 // There is no limit, so a caller should narrow the read to a user, a
 // competition or a prop, as every caller does; the E20 handler refuses a
@@ -156,11 +157,13 @@ func (s *Service) CreateForecast(ctx context.Context, caller *Caller, in Forecas
 // TRAPS, all reproduced. The body must have exactly one member, "forecast";
 // anything else, an empty object included, is UNAUTHORIZED "Unauthorized",
 // before any database access. A forecast that is absent or not visible is a
-// VALIDATION_ERROR, not NOT_FOUND. The row count is not checked: a caller
-// who can see someone else's forecast (anyone who can see the prop) gets
-// success and nothing changes, while a site admin really does change it,
-// because the admin policy on forecasts lets them. A null value reaches the
-// database and is refused there.
+// VALIDATION_ERROR, not NOT_FOUND, and someone else's on a prop still open is
+// not visible, so the answer does not say it exists. A site admin really does
+// change someone else's, because the admin policy on forecasts lets them. The
+// row count is not checked, so any other forecast the caller could see but
+// not change would be a success that changes nothing; by the time one is
+// visible its prop is closed or settled, which refuses it first. A null value
+// reaches the database and is refused there.
 //
 // A non-null value must be a probability (VALIDATION_ERROR otherwise),
 // checked after the forecast's own refusals and before the write. In the
@@ -278,7 +281,8 @@ func (s *Service) SaveChoiceForecast(ctx context.Context, caller *Caller, propID
 // A/getUnforecastedProps). Anyone may call it, for any user; row-level
 // security decides what is seen, narrowed to the member view for a bearer
 // caller. A choice prop's header row counts as forecast. No options are
-// attached.
+// attached. Whether userID has forecast is answered for a prop still open
+// too; what they forecast is held back.
 func (s *Service) ListUnforecastedProps(ctx context.Context, caller *Caller, competitionID, userID int64) ([]VProp, error) {
 	const operation = "getUnforecastedProps"
 	var rows []store.VProp
@@ -305,10 +309,12 @@ func (s *Service) ListUnforecastedProps(ctx context.Context, caller *Caller, com
 // view: nothing from a private competition they are not a member of, nor
 // from another user's personal props.
 //
-// The community average is over the forecasts the CALLER can see, the
-// user's own included; it is null for choice props, whose averages are per
-// option. In the options, UserForecast is the REQUESTED user's probability,
-// not the caller's.
+// The community average is over every forecast on the prop, userID's own
+// included; it is null for choice props, whose averages are per option. Until
+// forecasting on a prop closes or it is settled, its averages are null and so
+// is userID's forecast, id included, unless userID is the caller or the
+// caller is a site admin (DECISIONS.md, 87). In the options, UserForecast is
+// the REQUESTED user's probability, not the caller's.
 func (s *Service) ListPropsWithUserForecasts(ctx context.Context, caller *Caller, userID int64, competition NullableID) ([]PropWithUserForecast, error) {
 	const operation = "getPropsWithUserForecasts"
 	var competitionID *int64

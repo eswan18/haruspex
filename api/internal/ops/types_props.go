@@ -51,7 +51,8 @@ type PropOptionSummary struct {
 	// Outcome is null until the prop is resolved, and for a void.
 	Outcome      *bool    `json:"outcome"`
 	UserForecast *float64 `json:"user_forecast"`
-	// CommunityAverage is the mean over the forecasts the caller can see.
+	// CommunityAverage is the mean over everyone's forecasts. Except for a
+	// site admin it is null until forecasting closes or the prop is settled.
 	CommunityAverage *float64 `json:"community_average"`
 }
 
@@ -67,8 +68,11 @@ type PropWithUserForecast struct {
 	VProp
 	// UserForecast is null for a choice prop and when not forecast.
 	UserForecast *float64 `json:"user_forecast"`
-	// UserForecastID is set for both kinds: the "has forecast" test.
-	UserForecastID   *int64              `json:"user_forecast_id"`
+	// UserForecastID is set for both kinds: the "has forecast" test. For
+	// another user both are null while their forecast is held back.
+	UserForecastID *int64 `json:"user_forecast_id"`
+	// CommunityAverage is null for a choice prop, and held back as the
+	// options' averages are.
 	CommunityAverage *float64            `json:"community_average"`
 	Options          []PropOptionSummary `json:"options"`
 }
