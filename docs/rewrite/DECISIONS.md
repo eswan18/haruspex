@@ -843,3 +843,13 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     request, as `realUserId` beside `userId`, and names bearer callers on
     `/mcp`; ids only. *If wrong:* a browser that has seen the https rule
     keeps it for a year; sending `max-age=0` over https withdraws it.
+
+86. **A deactivated admin is not an admin who is left.** The last-admin guard
+    counted every membership with the role, so in a private competition whose
+    only other admin had been deactivated, the one who could still sign in
+    could leave or step down, and nobody could manage it. E12 and E13 now ask
+    whether another admin with an active account remains. The question is
+    about the others, not a total, so a deactivated admin can still be
+    demoted or removed by the one active admin. Same messages. Deactivating
+    a user does not ask it: a site admin can still take away a competition's
+    last active admin that way, and can put one back.

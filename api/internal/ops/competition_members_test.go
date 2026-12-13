@@ -427,6 +427,17 @@ func TestRemoveCompetitionMember(t *testing.T) {
 		}
 	})
 
+	t.Run("a deactivated admin does not count as one who remains", func(t *testing.T) {
+		admin, gone := user(), d.CreateUser(t, testdb.UserOpts{Deactivated: true})
+		competition := privateRunBy(t, d, admin)
+		d.AddMember(t, competition.ID, gone.ID, testdb.RoleAdmin)
+		err := svc.RemoveCompetitionMember(ctx, caller(admin), competition.ID, admin.ID)
+		opstest.WantError(t, err, ops.CodeValidation, "Cannot remove the last admin from a competition")
+		if roleOf(t, d, competition.ID, admin.ID) != "admin" {
+			t.Error("the row went")
+		}
+	})
+
 	t.Run("lets an admin remove themselves when another admin remains", func(t *testing.T) {
 		first, second := user(), user()
 		competition := privateRunBy(t, d, first)
@@ -531,6 +542,18 @@ func TestUpdateMemberRole(t *testing.T) {
 		opstest.WantError(t, err, ops.CodeValidation, "Cannot demote the last admin")
 		if roleOf(t, d, competition.ID, admin.ID) != "admin" {
 			t.Error("the role changed")
+		}
+	})
+
+	t.Run("a deactivated admin does not count as one who is left, but can be demoted", func(t *testing.T) {
+		admin, gone := user(), d.CreateUser(t, testdb.UserOpts{Deactivated: true})
+		competition := privateRunBy(t, d, admin)
+		d.AddMember(t, competition.ID, gone.ID, testdb.RoleAdmin)
+		err := svc.UpdateMemberRole(ctx, caller(admin), competition.ID, admin.ID, to(ops.RoleForecaster))
+		opstest.WantError(t, err, ops.CodeValidation, "Cannot demote the last admin")
+		wantOK(t, svc.UpdateMemberRole(ctx, caller(admin), competition.ID, gone.ID, to(ops.RoleForecaster)))
+		if roleOf(t, d, competition.ID, admin.ID) != "admin" || roleOf(t, d, competition.ID, gone.ID) != "forecaster" {
+			t.Errorf("members = %v", membersOf(t, d, competition.ID))
 		}
 	})
 
