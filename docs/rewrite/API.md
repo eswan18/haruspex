@@ -156,7 +156,7 @@ so their wording is new:
 |---|---|---|---|
 | fails the cross-site rule | 403 | `UNAUTHORIZED` | `Cross-site request refused` |
 | body is not valid JSON, is not an object, or a member has the wrong JSON type (e.g. a string where a number is required); a **required member is missing**; or a member is `null` where its type does not include null (endpoints that say otherwise: E16 `text`, E17, E22). Both rules hold **at every depth**, in the body and in every object in it that has a type of §3 (an E23 `OptionProbability`, an E27 `OptionOutcome`, an E19 `PropOptionLabel`, a benchmark's `BenchmarkPrediction` and `BenchmarkInputOption`; that last one's `probability` is the exception, absent or `null` being refused by the operation as `Row N (prop P): missing option probability`), and such an object, as an array element, may not itself be `null` (`DECISIONS.md`, 83); or, in the body or any object in it that has a type of §3 (every endpoint, the raw-member ones included), **two member names are equal ignoring case** (exact repeats included) or a member's name matches one of the type's members **only when case is ignored** (`Name` for `name`) | 400 | `VALIDATION_ERROR` | `Invalid request body` |
-| a path id, or a query parameter, is not of the stated type; a path id is outside the int4 range; a query parameter is outside its stated range (E26 `limit`); a required query parameter is missing; or a query parameter that is not repeatable is given twice | 400 | `VALIDATION_ERROR` | `Invalid request parameters` |
+| a path id, or a query parameter, is not of the stated type; a path id is outside the int4 range; a query parameter is outside its stated range (E26 `limit`); a required query parameter is missing (or, for E20, all three of its narrowing ones are); or a query parameter that is not repeatable is given twice | 400 | `VALIDATION_ERROR` | `Invalid request parameters` |
 | unknown `sort` key or `order` value (§1.6) | 400 | `VALIDATION_ERROR` | `Unknown sort key` |
 | no such route under `/api/v1` | 404 | `NOT_FOUND` | `Not found` |
 | route exists, method does not | 405 (with `Allow`) | `VALIDATION_ERROR` | `Method not allowed` |
@@ -1329,7 +1329,9 @@ the prop's own refusals (deadline, settled, kind) and before the write.
   caller can see is readable, whoever made it. **View:** §1.5 — a bearer
   caller gets no forecast on a prop outside the member view, whatever the
   filters.
-- **Query** (all optional, ANDed):
+- **Query** (ANDed; **at least one of `user_id`, `competition_id` and
+  `prop_id` is required**, `competition_id=null` included, because nothing
+  else bounds the answer; the rest are optional):
 
   | Parameter | Type | Meaning |
   |---|---|---|
@@ -1340,7 +1342,11 @@ the prop's own refusals (deadline, settled, kind) and before the write.
   | `sort`, `order` | §1.6 | absent ⇒ **order unspecified** |
 
 - **Success:** 200 `VForecast[]`, no limit.
-- **Errors:** 500 `DATABASE_ERROR` — "Failed to retrieve forecasts".
+- **Errors:**
+  - 400 `VALIDATION_ERROR` — "Invalid request parameters" with none of
+    `user_id`, `competition_id` and `prop_id` (checked after the types of the
+    parameters and the sort key)
+  - 500 `DATABASE_ERROR` — "Failed to retrieve forecasts"
 - Not expressible: the old "empty `resolution` array matches nothing".
 
 #### E21 `POST /forecasts` — forecast a binary prop

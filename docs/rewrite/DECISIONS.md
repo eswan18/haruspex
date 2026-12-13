@@ -555,11 +555,19 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     fails with its usual 500, and the log says it timed out; raise the one
     limit named.
 
-75. **E26's `limit` is at most 100.** It had no upper bound, so
+75. **E26's `limit` is at most 100, and E20 needs a filter.** The
+    limit had no upper bound, so
     `GET /forecasts/recently-resolved?limit=2147483647` was accepted. The
     site asks for 4; a larger value is the generic 400 "Invalid request
     parameters", as a non-positive one already was. The mock models the
-    refusal and the mock-truth check asks for it.
+    refusal and the mock-truth check asks for it. Likewise `GET /forecasts`
+    (E20) with none of `user_id`, `competition_id` and `prop_id` returned
+    every forecast the caller could see; it is now the same 400, checked
+    after the parameters' types and the sort key. `competition_id=null`
+    counts as given; `resolution` and `sort` alone do not. The site and the
+    MCP tools always pass one. The check is in the handler, so
+    `ops.ListForecasts` still accepts no filter. *If wrong:* a script that
+    listed everything with a bearer token must ask by competition or user.
 
 76. **app_user holds only what the server's SQL needs, and only the
     migrations grant it.** Before, a script run by hand gave it DML on every

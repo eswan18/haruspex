@@ -352,6 +352,11 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
         as: "mockTruth",
         query: { user_id: split(me, mockUser.member) },
       },
+      {
+        name: "none of user_id, competition_id and prop_id (the mock's modelled 400)",
+        as: "mockTruth",
+        query: { sort: "forecast_id" },
+      },
     ],
     // E21
     "POST /forecasts": [

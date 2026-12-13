@@ -52,6 +52,10 @@ func probabilityRefusal(v float64) error {
 // decides: every forecast on a prop the caller can see is readable, whoever
 // made it. In the member view (a bearer caller) only forecasts on props in
 // that view are returned. Without a sort the order is unspecified.
+//
+// There is no limit, so a caller should narrow the read to a user, a
+// competition or a prop, as every caller does; the E20 handler refuses a
+// request that does none of these.
 func (s *Service) ListForecasts(ctx context.Context, caller *Caller, filter ForecastFilter) ([]VForecast, error) {
 	const operation = "getForecasts"
 	f := store.ForecastFilter{UserID: filter.UserID, PropID: filter.PropID, Order: filter.Sort.order}

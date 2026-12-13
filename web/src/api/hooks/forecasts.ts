@@ -28,7 +28,11 @@ export type ForecastSortKey =
   | "category_id"
   | "resolution_updated_at";
 
-/** E20's filters, all optional and ANDed. */
+/**
+ * E20's filters, ANDed. At least one of `user_id`, `competition_id` (`null`
+ * counts) and `prop_id` must be given, or the server refuses the request: hold
+ * the query back with `enabled` until there is one.
+ */
 export interface ForecastFilters {
   user_id?: number;
   /** A number, or `null` for "no competition"; absent for no filter. */
@@ -45,7 +49,7 @@ export interface ForecastFilters {
 
 /** E20 `GET /forecasts` (`getForecasts`). Order unspecified unless `sort` is given. */
 export function useForecasts(
-  filters: ForecastFilters = {},
+  filters: ForecastFilters,
   options: QueryOptions = {},
 ) {
   const query = { ...filters, resolution: toArray(filters.resolution) };
