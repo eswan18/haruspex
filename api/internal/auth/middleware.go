@@ -75,12 +75,12 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		caller, state := s.cookieCaller(w, r)
 		if state.needsRenewal {
 			w.Header().Set("Haruspex-Session", "renew")
-			writeEnvelope(w, http.StatusPreconditionRequired, ops.CodeUnauthorized, "Session renewal required")
+			httpx.WriteEnvelope(w, http.StatusPreconditionRequired, ops.Unauthorized("Session renewal required"))
 			return
 		}
 		if state.unavailable {
 			w.Header().Set("Retry-After", "30")
-			writeEnvelope(w, http.StatusServiceUnavailable, ops.CodeUnknown, "Sign-in is temporarily unavailable. Try again shortly.")
+			httpx.WriteEnvelope(w, http.StatusServiceUnavailable, ops.Unknown("Sign-in is temporarily unavailable. Try again shortly."))
 			return
 		}
 		if state.lookupFailed != nil {
@@ -91,6 +91,10 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			httpx.WriteError(w, r, ops.Unknown("Something went wrong").WithCause(state.lookupFailed))
 			return
 		}
+		// Attached before the account check below, so that a request refused
+		// there is still logged under the account it came from. A nil caller
+		// is attached too.
+		r = r.WithContext(httpx.WithCaller(context.WithValue(r.Context(), sessionKey{}, state), caller))
 		account := "anonymous"
 		if real, ok := caller.RealUser(); ok {
 			account = strconv.FormatInt(real.ID, 10) + "/" + strconv.FormatInt(caller.User.ID, 10)
@@ -100,12 +104,10 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		checkAccount := !isLogout(r) || !caller.Anonymous()
 		if expected := r.Header.Get("Haruspex-Account"); checkAccount && expected != "" && expected != account {
 			w.Header().Set("Haruspex-Session", "changed")
-			writeEnvelope(w, http.StatusConflict, ops.CodeUnauthorized, "The signed-in account changed")
+			httpx.WriteEnvelope(w, http.StatusConflict, ops.Unauthorized("The signed-in account changed"))
 			return
 		}
-		ctx := context.WithValue(r.Context(), sessionKey{}, state)
-		// A nil caller is still attached, so the request log sees "nobody".
-		next.ServeHTTP(w, r.WithContext(httpx.WithCaller(ctx, caller)))
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -137,22 +139,11 @@ func (s *Service) writeBearerRefusal(w http.ResponseWriter, r *http.Request, err
 		return
 	}
 	refusal.WriteHeaders(w)
-	code := ops.CodeUnauthorized
+	body := ops.Unauthorized(refusal.Message)
 	if refusal.Status == http.StatusServiceUnavailable {
-		code = ops.CodeUnknown
+		body = ops.Unknown(refusal.Message)
 	}
-	writeEnvelope(w, refusal.Status, code, refusal.Message)
-}
-
-// writeEnvelope writes {"error":{"code","message"}} with an explicit status.
-func writeEnvelope(w http.ResponseWriter, status int, code ops.Code, message string) {
-	type body struct {
-		Code    ops.Code `json:"code"`
-		Message string   `json:"message"`
-	}
-	httpx.WriteJSON(w, status, struct {
-		Error body `json:"error"`
-	}{body{Code: code, Message: message}})
+	httpx.WriteEnvelope(w, refusal.Status, body)
 }
 
 // cookieCaller resolves the session cookies to a caller, refreshing the

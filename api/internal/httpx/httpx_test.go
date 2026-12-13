@@ -588,3 +588,39 @@ func TestNotFound(t *testing.T) {
 		t.Errorf("got %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// A flush reaches the connection through the logging wrapper, whichever way
+// the handler asks for it, and counts as starting the response: the status
+// that went out is the one logged, and a later panic does not write an error
+// body into it.
+func TestLogRequestsPassesFlushesOn(t *testing.T) {
+	logs := captureLogs(t)
+	for name, flush := range map[string]func(http.ResponseWriter) error{
+		"http.ResponseController": func(w http.ResponseWriter) error { return http.NewResponseController(w).Flush() },
+		"http.Flusher": func(w http.ResponseWriter) error {
+			f, ok := w.(http.Flusher)
+			if !ok {
+				return http.ErrNotSupported
+			}
+			f.Flush()
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs.Reset()
+			rec := httptest.NewRecorder()
+			Chain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := flush(w); err != nil {
+					t.Errorf("flush: %v", err)
+				}
+				panic("after the response started")
+			}), LogRequests, Recover).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+			if !rec.Flushed || rec.Code != 200 || rec.Body.Len() != 0 {
+				t.Errorf("flushed=%v status=%d body=%q, want a flushed, empty 200", rec.Flushed, rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(logs.String(), `"status":200`) {
+				t.Errorf("the request line does not carry the status that was sent: %s", logs)
+			}
+		})
+	}
+}

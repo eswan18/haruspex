@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"github.com/eswan18/haruspex/api/internal/ops"
@@ -95,8 +96,19 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// Unwrap lets http.ResponseController reach the underlying writer (flushing
-// for the MCP stream, for example).
+// Flush sends what has been written so far, which the MCP server's event
+// streams rely on. Like a first Write it commits the response to 200, and
+// that has to be remembered here: going round this writer (through Unwrap)
+// would leave Recover thinking it may still write an error.
+func (w *statusWriter) Flush() {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer, for its
+// deadlines for example.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func wrapWriter(w http.ResponseWriter) *statusWriter {
@@ -127,7 +139,7 @@ func Recover(next http.Handler) http.Handler {
 			// If the handler already started the response there is nothing
 			// honest left to send.
 			if sw.status == 0 {
-				writeEnvelope(sw, http.StatusInternalServerError, ops.Unknown(msgUnexpected))
+				WriteEnvelope(sw, http.StatusInternalServerError, ops.Unknown(msgUnexpected))
 			}
 		}()
 		next.ServeHTTP(sw, r)
@@ -157,10 +169,12 @@ func WithDeadline(d time.Duration) Middleware {
 const healthPath = "/api/health"
 
 // LogRequests writes one line per request when it finishes: method, path,
-// status, duration in milliseconds, request id, and the user id when
-// someone is signed in. The query string is left out because it can carry
-// tokens (unsubscribe links, OAuth codes). Server errors log at error,
-// everything else at info.
+// status, duration in milliseconds, request id, and who made it when that is
+// known. userId is the user the request acted as; realUserId is there only
+// while a site admin is impersonating them, and is the admin. Both are bare
+// ids: names and email addresses stay out of the log. The query string is
+// left out too, because it can carry tokens (unsubscribe links, OAuth
+// codes). Server errors log at error, everything else at info.
 func LogRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -180,8 +194,12 @@ func LogRequests(next http.Handler) http.Handler {
 				"method", r.Method, "path", r.URL.Path, "status", status,
 				"duration", time.Since(start).Milliseconds(), "requestId", RequestID(r.Context()),
 			}
-			if id, ok := holder.caller.UserID(); ok {
+			caller := holder.caller.Load()
+			if id, ok := caller.UserID(); ok {
 				attrs = append(attrs, "userId", id)
+			}
+			if real, ok := caller.RealUser(); ok && caller.Impersonated() {
+				attrs = append(attrs, "realUserId", real.ID)
 			}
 			level := slog.LevelInfo
 			switch {
@@ -198,4 +216,6 @@ func LogRequests(next http.Handler) http.Handler {
 
 type callerHolderKey struct{}
 
-type callerHolder struct{ caller *ops.Caller }
+// callerHolder is atomic because nothing ties a handler that attaches a
+// caller to the goroutine LogRequests runs on.
+type callerHolder struct{ caller atomic.Pointer[ops.Caller] }

@@ -54,7 +54,6 @@ func NewFromPool(cfg config.Config, pool *db.Pool) *Service
 func (s *Service) Register(mux *http.ServeMux)               // /oauth/login, /oauth/callback, E51-E55
 func (s *Service) Middleware(next http.Handler) http.Handler // around everything under /api/v1/
 func (s *Service) Wait()                                     // background active-day writes
-func (s *Service) Validator() *Validator
 func Impersonating(ctx context.Context) bool                 // the E51 flag for this request
 func HasAuthorization(r *http.Request) bool                  // pass as httpx.CrossSite.Exempt
 

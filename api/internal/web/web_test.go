@@ -152,3 +152,30 @@ func TestWithPolicySendsTheContentSecurityPolicy(t *testing.T) {
 		t.Errorf("unconfigured policy = %q", got)
 	}
 }
+
+// Every response says nosniff (cmd/haruspex), so a browser refuses a script,
+// stylesheet or font whose Content-Type is wrong. These are the kinds of
+// file the build produces. The runtime image has no mime table of its own,
+// so the types come from Go's built-in one, except the font's, which is
+// recognised by its first bytes.
+func TestBuiltFilesHaveTheirOwnContentType(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, content, want string }{
+		{"index.html", "<!doctype html>", "text/html"},
+		{"theme.js", "x", "text/javascript"},
+		{"assets/a-1.js", "x", "text/javascript"},
+		{"assets/a-1.css", "x", "text/css"},
+		{"assets/a-1.woff2", "wOF2\x00\x01\x00\x00", "font/woff2"},
+		{"favicon.ico", "\x00\x00\x01\x00", "image/"},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, c.name), []byte(c.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := get(New(dir), "GET", "/"+c.name).Header().Get("Content-Type"); !strings.HasPrefix(got, c.want) {
+			t.Errorf("%s: Content-Type = %q, want %q", c.name, got, c.want)
+		}
+	}
+}

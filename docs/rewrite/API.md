@@ -24,7 +24,9 @@ must do itself · 8 Deliberate differences from the old behaviour.
 - Base path: **`/api/v1`**. Every path below is relative to it.
 - Request and response bodies are JSON, UTF-8. Responses carry
   `Content-Type: application/json`. Responses are never cached:
-  `Cache-Control: no-store` on every `/api/v1` response.
+  `Cache-Control: no-store` on every `/api/v1` response. The declared
+  `Content-Type` is final: every response says
+  `X-Content-Type-Options: nosniff`.
 - JSON member names are **snake_case** everywhere, in requests, responses and
   query parameters. Path parameters are written `{like_this}`.
 - **Success** is `200` with the bare result (an object, an array, or the JSON

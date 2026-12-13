@@ -821,3 +821,17 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     A forecast racing a resolution (53) is still not locked: that race lets a
     late forecast in, while this one left a competition with no one able to
     manage it.
+
+85. **Every response says `nosniff`, tells other sites nothing about where a
+    reader came from, and in production asks for https.**
+    `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and,
+    when `NODE_ENV=production`, `Strict-Transport-Security:
+    max-age=31536000` are set before routing, so pages, files, refusals,
+    `/mcp` and recovered panics all carry them. `no-referrer` was rejected:
+    it hides nothing more from other sites, and makes a browser send
+    `Origin: null` with a form posted to this one. The https rule covers this
+    host alone: `includeSubDomains` and `preload` bind names this server does
+    not serve. The request log also names the admin behind an impersonated
+    request, as `realUserId` beside `userId`, and names bearer callers on
+    `/mcp`; ids only. *If wrong:* a browser that has seen the https rule
+    keeps it for a year; sending `max-age=0` over https withdraws it.

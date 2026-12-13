@@ -39,7 +39,7 @@ type callerKey struct{}
 // can name the user.
 func WithCaller(ctx context.Context, caller *ops.Caller) context.Context {
 	if holder, ok := ctx.Value(callerHolderKey{}).(*callerHolder); ok {
-		holder.caller = caller
+		holder.caller.Store(caller)
 	}
 	return context.WithValue(ctx, callerKey{}, caller)
 }
@@ -94,10 +94,13 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		}
 		slog.ErrorContext(r.Context(), message, attrs...)
 	}
-	writeEnvelope(w, status, opErr)
+	WriteEnvelope(w, status, opErr)
 }
 
-func writeEnvelope(w http.ResponseWriter, status int, opErr *ops.Error) {
+// WriteEnvelope writes opErr as the error envelope with exactly this status,
+// for the refusals whose status is not the one StatusFor gives their code.
+// Everything else goes through WriteError.
+func WriteEnvelope(w http.ResponseWriter, status int, opErr *ops.Error) {
 	body, err := json.Marshal(envelope{Error: envelopeError{Code: opErr.Code, Message: opErr.Message, Fields: opErr.Fields}})
 	if err != nil {
 		// Strings and string slices always encode; this is unreachable, and
@@ -117,7 +120,7 @@ func writeEnvelope(w http.ResponseWriter, status int, opErr *ops.Error) {
 // NotFound answers an unknown API path with the JSON 404. Unknown paths under
 // the API prefixes must never fall through to the frontend's HTML.
 func NotFound(w http.ResponseWriter, r *http.Request) {
-	writeEnvelope(w, http.StatusNotFound, ops.NotFound(msgNotFound))
+	WriteEnvelope(w, http.StatusNotFound, ops.NotFound(msgNotFound))
 }
 
 // MethodNotAllowed answers a known path called with the wrong method: 405,
@@ -127,5 +130,5 @@ func MethodNotAllowed(w http.ResponseWriter, allow string) {
 	if allow != "" {
 		w.Header().Set("Allow", allow)
 	}
-	writeEnvelope(w, http.StatusMethodNotAllowed, ops.Validation(msgMethodNotAllowed))
+	WriteEnvelope(w, http.StatusMethodNotAllowed, ops.Validation(msgMethodNotAllowed))
 }

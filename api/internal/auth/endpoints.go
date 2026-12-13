@@ -61,7 +61,7 @@ func (s *Service) handleMe(w http.ResponseWriter, r *http.Request) {
 // they are called with a bearer token, and reports whether it did.
 func refuseBearer(w http.ResponseWriter, r *http.Request) bool {
 	if caller := httpx.CallerFrom(r.Context()); caller != nil && caller.Bearer {
-		writeEnvelope(w, http.StatusForbidden, ops.CodeUnauthorized, msgBrowserSessionOnly)
+		httpx.WriteEnvelope(w, http.StatusForbidden, ops.Unauthorized(msgBrowserSessionOnly))
 		return true
 	}
 	return false

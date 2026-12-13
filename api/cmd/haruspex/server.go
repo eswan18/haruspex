@@ -14,6 +14,36 @@ import (
 // frontend handler does not write.
 const nonPagePolicy = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
+// strictTransport tells a browser to use https for this host, and this host
+// only, for the next year. It says nothing about subdomains and does not ask
+// for a place on the preload list: staging and any future subdomain are
+// decisions of their own, and preloading is close to irreversible.
+const strictTransport = "max-age=31536000"
+
+// setSecurityHeaders puts on h what every response from this origin carries,
+// before anything else has had a chance to write one.
+func setSecurityHeaders(h http.Header, production bool) {
+	// The policy of everything that is not a page: an API, MCP, health or
+	// error response opened directly in a browser may load and run nothing.
+	// The frontend handler replaces it with the page's own (web.WithPolicy).
+	h.Set("Content-Security-Policy", nonPagePolicy)
+	// A browser must take each body as the type it is declared to be.
+	h.Set("X-Content-Type-Options", "nosniff")
+	// No other site is told what page a reader came from: the address of an
+	// unsubscribe page holds a token, and a private competition's address is
+	// nobody else's business. "no-referrer" would hide nothing more from
+	// them, and makes a browser send "Origin: null" with a form posted to
+	// this site itself, which a same-origin check has to refuse.
+	h.Set("Referrer-Policy", "same-origin")
+	// Only where the site is served over https, which NODE_ENV=production
+	// stands for, as it does for Secure cookies. TLS ends before the pod, so
+	// the request itself cannot say. On staging ingress-nginx sends a value
+	// of its own, which replaces this one.
+	if production {
+		h.Set("Strict-Transport-Security", strictTransport)
+	}
+}
+
 // apiPrefix is the JSON API. The cross-site check guards exactly this.
 const apiPrefix = "/api/v1/"
 
@@ -68,12 +98,7 @@ func assemble(mux *http.ServeMux, d Deps, frontend http.Handler) http.Handler {
 	guarded := deadline(crossSite.Middleware(d.Auth.Middleware(routed)))
 	mcp := deadline(routed)
 	top := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Every response from this origin carries a content security
-		// policy. This one is for everything that is not a page: an API,
-		// MCP, health or error response opened directly in a browser may
-		// load and run nothing. The frontend handler replaces it with the
-		// page's own policy (web.WithPolicy).
-		w.Header().Set("Content-Security-Policy", nonPagePolicy)
+		setSecurityHeaders(w.Header(), d.Config.Production())
 		// Applied here, by path, so no route under /api/v1/ can be
 		// registered without it. /api/unsubscribe (a mail client's
 		// one-click POST) and /mcp are deliberately outside.
