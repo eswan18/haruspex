@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eswan18/haruspex/api/internal/ops"
+	"github.com/eswan18/haruspex/api/internal/ops/opstest"
 	"github.com/eswan18/haruspex/api/internal/testdb"
 )
 
@@ -94,9 +96,18 @@ func TestE20ListForecasts(t *testing.T) {
 	d.CreateChoiceResolution(t, choice.ID, []testdb.OptionOutcome{
 		{OptionID: o[0].ID, Outcome: true}, {OptionID: o[1].ID, Outcome: false}, {OptionID: o[2].ID, Outcome: false}}, testdb.ResolutionOpts{})
 	me := session(w.forecaster)
+	// all is every forecast the caller can see that matches query ("" or
+	// "&name=value"). E20 wants one of its three filters, so it is read in
+	// two halves: every prop here is in the private competition or in none.
+	all := func(t *testing.T, caller *ops.Caller, query string) []map[string]any {
+		t.Helper()
+		return append(
+			array(t, h.do(caller, "GET", "/forecasts?competition_id="+id(w.private.ID)+query, "")),
+			array(t, h.do(caller, "GET", "/forecasts?competition_id=null"+query, ""))...)
+	}
 
 	t.Run("200 VForecast[], every member present, numbers as numbers, times in UTC", func(t *testing.T) {
-		list := array(t, h.do(me, "GET", "/forecasts", ""))
+		list := all(t, me, "")
 		if !sameIDs(forecastIDs(list), fYes.ID, fYesAdmin.ID, fOpen.ID, fChoice.ID, fPersonal.ID) {
 			t.Fatalf("ids = %v", forecastIDs(list))
 		}
@@ -132,9 +143,11 @@ func TestE20ListForecasts(t *testing.T) {
 		}
 	})
 	t.Run("an empty result is [] and a non-member sees nothing of the private competition", func(t *testing.T) {
-		rec := h.do(session(w.outsider), "GET", "/forecasts", "")
-		if rec.Code != 200 || rec.Body.String() != "[]\n" {
-			t.Errorf("got %d %q", rec.Code, rec.Body.String())
+		for _, competition := range []string{id(w.private.ID), "null"} {
+			rec := h.do(session(w.outsider), "GET", "/forecasts?competition_id="+competition, "")
+			if rec.Code != 200 || rec.Body.String() != "[]\n" {
+				t.Errorf("competition_id=%s: got %d %q", competition, rec.Code, rec.Body.String())
+			}
 		}
 		if rec := h.do(nil, "GET", "/forecasts?prop_id="+id(yes.ID), ""); rec.Body.String() != "[]\n" {
 			t.Errorf("anonymous got %q", rec.Body.String())
@@ -159,15 +172,15 @@ func TestE20ListForecasts(t *testing.T) {
 		}
 	})
 	t.Run("resolution is repeatable; null also matches resolved choice props", func(t *testing.T) {
-		got := forecastIDs(array(t, h.do(me, "GET", "/forecasts?resolution=true", "")))
+		got := forecastIDs(all(t, me, "&resolution=true"))
 		if !sameIDs(got, fYes.ID, fYesAdmin.ID) {
 			t.Errorf("true: %v", got)
 		}
-		got = forecastIDs(array(t, h.do(me, "GET", "/forecasts?resolution=false", "")))
+		got = forecastIDs(all(t, me, "&resolution=false"))
 		if len(got) != 0 {
 			t.Errorf("false: %v", got)
 		}
-		got = forecastIDs(array(t, h.do(me, "GET", "/forecasts?resolution=null", "")))
+		got = forecastIDs(all(t, me, "&resolution=null"))
 		if !sameIDs(got, fOpen.ID, fChoice.ID, fPersonal.ID) {
 			t.Errorf("null: %v", got)
 		}
@@ -200,7 +213,7 @@ func TestE20ListForecasts(t *testing.T) {
 		}
 		for _, key := range []string{"forecast_created_at", "forecast_updated_at", "forecast", "score", "prop_id", "user_id",
 			"competition_id", "category_id", "resolution_updated_at"} {
-			array(t, h.do(me, "GET", "/forecasts?sort="+key, ""))
+			array(t, h.do(me, "GET", mine+"&sort="+key, ""))
 		}
 	})
 	t.Run("400 Unknown sort key for a key or an order outside the list", func(t *testing.T) {
@@ -210,13 +223,20 @@ func TestE20ListForecasts(t *testing.T) {
 		}
 	})
 	t.Run("order without sort is ignored, whatever it says", func(t *testing.T) {
-		array(t, h.do(me, "GET", "/forecasts?order=desc", ""))
-		array(t, h.do(me, "GET", "/forecasts?order=sideways", ""))
+		array(t, h.do(me, "GET", "/forecasts?prop_id="+id(yes.ID)+"&order=desc", ""))
+		array(t, h.do(me, "GET", "/forecasts?prop_id="+id(yes.ID)+"&order=sideways", ""))
 	})
 	t.Run("400 Invalid request parameters for values of the wrong type", func(t *testing.T) {
 		for _, q := range []string{"user_id=abc", "user_id=null", "user_id=", "prop_id=1.5", "competition_id=none",
 			"resolution=maybe", "resolution=true&resolution=1", "user_id=1&user_id=2"} {
 			wantError(t, h.do(me, "GET", "/forecasts?"+q, ""), 400, "VALIDATION_ERROR", "Invalid request parameters")
+		}
+	})
+	t.Run("400 Invalid request parameters without user_id, competition_id or prop_id, for every caller", func(t *testing.T) {
+		for _, q := range []string{"", "?resolution=true", "?sort=forecast_id&order=desc", "?order=desc", "?competition=1"} {
+			for _, caller := range []*ops.Caller{me, session(w.admin), nil, opstest.BearerCaller(w.admin, ops.ScopeRead)} {
+				wantError(t, h.do(caller, "GET", "/forecasts"+q, ""), 400, "VALIDATION_ERROR", "Invalid request parameters")
+			}
 		}
 	})
 }

@@ -26,7 +26,7 @@ func TestBearerScopeBackstopPropsForecastsResolutions(t *testing.T) {
 	const scope = "Insufficient scope"
 
 	t.Run("a GET needs haruspex:read", func(t *testing.T) {
-		gets := []string{"/props", "/props/" + id(prop.ID), "/forecasts", "/forecasts/recently-resolved?user_id=" + id(w.admin.ID),
+		gets := []string{"/props", "/props/" + id(prop.ID), "/forecasts?prop_id=" + id(prop.ID), "/forecasts/recently-resolved?user_id=" + id(w.admin.ID),
 			"/props/with-forecasts?user_id=" + id(w.admin.ID) + "&competition_id=" + id(w.private.ID),
 			"/competitions/" + id(w.private.ID) + "/unforecasted-props?user_id=" + id(w.admin.ID)}
 		for _, path := range gets {
@@ -182,7 +182,9 @@ func TestBearerPropsThroughTheRealGate(t *testing.T) {
 		onPersonal := d.CreateForecast(t, owner.ID, personal.ID, 0.6)
 		inView := d.CreateProp(t, testdb.PropOpts{})
 		onStandalone := d.CreateForecast(t, member.ID, inView.ID, 0.7)
-		list := array(t, g.do("GET", "/forecasts", read, ""))
+		// Every forecast in view is the member's or the owner's.
+		list := array(t, g.do("GET", "/forecasts?user_id="+id(member.ID), read, ""))
+		list = append(list, array(t, g.do("GET", "/forecasts?user_id="+id(owner.ID), read, ""))...)
 		if find(list, "forecast_id", onStandalone.ID) == nil || find(list, "forecast_id", onPrivate.ID) != nil || find(list, "forecast_id", onPersonal.ID) != nil {
 			t.Errorf("the site admin's token lists forecasts on props %v", propIDs(list))
 		}
@@ -207,7 +209,7 @@ func TestBearerPropsThroughTheRealGate(t *testing.T) {
 		}
 	})
 	t.Run("GET with a write-only token is refused by the gate", func(t *testing.T) {
-		rec := g.do("GET", "/forecasts", write, "")
+		rec := g.do("GET", "/forecasts?user_id="+id(member.ID), write, "")
 		wantError(t, rec, 403, "UNAUTHORIZED", "Insufficient scope")
 		if rec.Header().Get("WWW-Authenticate") == "" {
 			t.Error("no WWW-Authenticate challenge")

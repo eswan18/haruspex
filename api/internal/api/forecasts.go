@@ -18,7 +18,9 @@ func registerForecasts(mux *http.ServeMux, h *Handlers) {
 	route(mux, "GET", "/forecasts/recently-resolved", h.listRecentlyResolvedForecasts)
 }
 
-// E20 GET /forecasts.
+// E20 GET /forecasts. At least one of user_id, competition_id (null counts)
+// and prop_id is required: with none of them the answer would be every
+// forecast the caller can see, and there is no limit to stop it growing.
 func (h *Handlers) listForecasts(_ http.ResponseWriter, r *http.Request, caller *ops.Caller) (any, error) {
 	var filter ops.ForecastFilter
 	var err error
@@ -45,6 +47,9 @@ func (h *Handlers) listForecasts(_ http.ResponseWriter, r *http.Request, caller 
 	var ok bool
 	if filter.Sort, ok = ops.ParseForecastSort(sort, order); !ok {
 		return nil, ops.Validation(msgUnknownSortKey)
+	}
+	if filter.UserID == nil && filter.Competition == nil && filter.PropID == nil {
+		return nil, invalidParameters()
 	}
 	return h.svc.ListForecasts(r.Context(), caller, filter)
 }

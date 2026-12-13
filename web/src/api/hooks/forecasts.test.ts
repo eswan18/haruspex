@@ -28,8 +28,8 @@ import { failure, queryError, renderIdle, runQuery, serve } from "./test-utils";
 describe("forecast reads", () => {
   it("E20 GETs /forecasts and revives every date", async () => {
     const calls = serve("get", "/forecasts", forecastList);
-    const result = await runQuery(() => useForecasts());
-    expect(calls).toMatchObject([{ method: "GET", path: "/forecasts", search: "" }]);
+    const result = await runQuery(() => useForecasts({ user_id: 2 }));
+    expect(calls).toMatchObject([{ method: "GET", path: "/forecasts", search: "?user_id=2" }]);
     const scored = result.data?.find((f) => f.forecast_id === forecasts.scored.forecast_id);
     expect(scored?.forecast_created_at).toBeInstanceOf(Date);
     expect(scored?.forecast_updated_at).toBeInstanceOf(Date);

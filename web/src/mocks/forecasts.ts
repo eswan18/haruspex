@@ -55,9 +55,9 @@ const maxRecentlyResolvedLimit = 100;
 
 /**
  * E20-E26. E20 filters on `user_id`, `competition_id` (`null` literal
- * honoured) and `prop_id`; E26 honours `limit` (default 3) and refuses one
- * that is not an integer from 1 to 100, as the server does. Other filters are
- * not applied.
+ * honoured) and `prop_id`, and refuses a request with none of the three; E26
+ * honours `limit` (default 3) and refuses one that is not an integer from 1 to
+ * 100; both as the server does. Other filters are not applied.
  */
 export function forecastsHandlers(
   options: ForecastsHandlerOptions = {},
@@ -73,6 +73,9 @@ export function forecastsHandlers(
       const userId = sp.get("user_id");
       const competitionId = sp.get("competition_id");
       const propId = sp.get("prop_id");
+      if (userId === null && competitionId === null && propId === null) {
+        return apiError(400, "VALIDATION_ERROR", "Invalid request parameters");
+      }
       return HttpResponse.json(
         list.filter(
           (f) =>
