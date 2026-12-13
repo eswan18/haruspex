@@ -115,16 +115,21 @@ func CountCompetitionMembers(ctx context.Context, q db.Querier, competitionID in
 	return n, nil
 }
 
-// CountCompetitionAdmins counts the visible members with role "admin".
-func CountCompetitionAdmins(ctx context.Context, q db.Querier, competitionID int64) (int64, error) {
-	var n int64
+// HasOtherActiveAdmin reports whether a visible member other than userID has
+// role "admin" and an account that is not deactivated: someone who could
+// still run the competition if userID stopped being an admin.
+func HasOtherActiveAdmin(ctx context.Context, q db.Querier, competitionID, userID int64) (bool, error) {
+	var found bool
 	err := q.QueryRow(ctx,
-		`SELECT count(id) FROM competition_members WHERE competition_id = $1 AND role = 'admin'`,
-		competitionID).Scan(&n)
+		`SELECT EXISTS (
+			SELECT FROM competition_members m JOIN users u ON u.id = m.user_id
+			WHERE m.competition_id = $1 AND m.user_id <> $2
+			  AND m.role = 'admin' AND u.deactivated_at IS NULL)`,
+		competitionID, userID).Scan(&found)
 	if err != nil {
-		return 0, fmt.Errorf("counting competition admins: %w", err)
+		return false, fmt.Errorf("looking for another competition admin: %w", err)
 	}
-	return n, nil
+	return found, nil
 }
 
 // DeleteCompetitionMember removes a membership and returns how many rows

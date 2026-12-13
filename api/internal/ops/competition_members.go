@@ -241,7 +241,9 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
 //
 // TRAPS, both reproduced: being a site admin does not count (contrast
 // AddCompetitionMember). And the last-admin guard covers only self-removal:
-// an admin may remove any other admin, even the only other one.
+// an admin may remove any other admin, even the only other one. An admin whose
+// account is deactivated does not count as one who is left, here and in
+// UpdateMemberRole (DECISIONS.md, 86).
 //
 // The removed member's forecasts are untouched and nobody is notified.
 //
@@ -278,11 +280,11 @@ func (s *Service) RemoveCompetitionMember(ctx context.Context, caller *Caller, c
 			return Unauthorized("Only competition admins can remove members")
 		}
 		if userID == caller.User.ID {
-			admins, err := store.CountCompetitionAdmins(ctx, tx, competitionID)
+			another, err := store.HasOtherActiveAdmin(ctx, tx, competitionID, userID)
 			if err != nil {
 				return err
 			}
-			if admins <= 1 {
+			if !another {
 				return Validation("Cannot remove the last admin from a competition")
 			}
 		}
@@ -339,11 +341,11 @@ func (s *Service) UpdateMemberRole(ctx context.Context, caller *Caller, competit
 			return NotFound("Member not found in this competition")
 		}
 		if *target == string(RoleAdmin) && in.Role != RoleAdmin {
-			admins, err := store.CountCompetitionAdmins(ctx, tx, competitionID)
+			another, err := store.HasOtherActiveAdmin(ctx, tx, competitionID, userID)
 			if err != nil {
 				return err
 			}
-			if admins <= 1 {
+			if !another {
 				return Validation("Cannot demote the last admin")
 			}
 		}

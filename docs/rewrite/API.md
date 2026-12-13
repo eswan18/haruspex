@@ -1086,8 +1086,8 @@ this."**
   competition is `admin`**. TRAP: being a site admin does not count.
   **RLS:** caller; one transaction. **View:** §1.5 (a hidden competition is
   one the caller is not a member of: the 403 below, as for an unknown id).
-- **Behaviour:** if `user_id` is the caller, count the competition's admins;
-  one or fewer ⇒ refuse. TRAP (SURPRISE S7): the last-admin guard applies only
+- **Behaviour:** if `user_id` is the caller, refuse unless another member is an
+  admin whose account is active. TRAP (SURPRISE S7): the last-admin guard applies only
   to self-removal; an admin may remove any other admin. Then delete; zero rows
   ⇒ 404. The removed member's forecasts are untouched.
 - **Concurrency:** the competition's membership is locked (a
@@ -1112,8 +1112,8 @@ this."**
   **RLS:** caller; one transaction. **View:** §1.5, as E12.
 - **Body:** `MemberRoleUpdate`.
 - **Behaviour:** load the target's current role (404 if not a member). If the
-  target is `admin` and the new role is not `admin`: count admins; one or
-  fewer ⇒ refuse. Then set `role` and `updated_at = now`.
+  target is `admin` and the new role is not `admin`: refuse unless another
+  member is an admin whose account is active. Then set `role` and `updated_at = now`.
 - **Concurrency:** as E12, under the same lock.
 - **Success:** 204.
 - **Errors:**
