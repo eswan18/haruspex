@@ -150,3 +150,21 @@ func TestPGUserStoreRecordActiveDay(t *testing.T) {
 		t.Fatalf("rows = %d, want 2", days)
 	}
 }
+
+// Sign-up must not need INSERT on users.is_admin, so that a migration can take
+// it away from app_user: then no query the server makes can create a site
+// admin.
+func TestPGUserStoreCreateFromClaimsDoesNotNeedIsAdmin(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	if _, err := d.Owner.Exec(ctx, `REVOKE INSERT (is_admin) ON users FROM app_user`); err != nil {
+		t.Fatal(err)
+	}
+	u, err := NewPGUserStore(d.App).CreateFromClaims(ctx, NewUser{IDPUserID: pgSub, Email: "pat@example.com", Name: "Pat"})
+	if err != nil {
+		t.Fatalf("sign-up without INSERT (is_admin): %v", err)
+	}
+	if u.IsAdmin {
+		t.Fatal("a new user is a site admin")
+	}
+}
