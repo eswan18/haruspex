@@ -65,7 +65,6 @@ export function initSentry(
         createRoutesFromChildren,
         matchRoutes,
       }),
-      Sentry.replayIntegration(),
     ],
     tracesSampleRate: parseSampleRate(
       env.VITE_SENTRY_TRACES_SAMPLE_RATE,
@@ -114,4 +113,31 @@ export function browserRouterFactory(): typeof createBrowserRouter {
   return initialised
     ? Sentry.wrapCreateBrowserRouter(createBrowserRouter)
     : createBrowserRouter;
+}
+
+/**
+ * Adds session replay to the running client, from a chunk of its own
+ * (`lib/late-integrations.ts`). `main.tsx` calls it once the app has started
+ * rendering, rather than `initSentry` taking it in: replay is the largest part
+ * of the SDK and the first paint does not need it. The sample rates it reads
+ * were given to `Sentry.init`, so this changes when replay starts, not how it
+ * samples. An error thrown before it arrives is still reported, just without
+ * a replay. It is an import of our own chunk, never Sentry's CDN loader
+ * (`lazyLoadIntegration`), which the page's script policy would refuse.
+ *
+ * Never rejects. If the chunk does not arrive (a deploy replaced it), Vite
+ * has already raised `vite:preloadError`, so `lib/stale-bundle.ts` reloads
+ * the page once as it does for a page's chunk; if it stays, the app runs on
+ * without replay and the failure is reported.
+ */
+export async function loadReplay(): Promise<void> {
+  if (!initialised) return;
+  let replayIntegration: typeof Sentry.replayIntegration;
+  try {
+    ({ replayIntegration } = await import("./late-integrations"));
+  } catch (error) {
+    Sentry.captureException(error);
+    return;
+  }
+  Sentry.addIntegration(replayIntegration());
 }

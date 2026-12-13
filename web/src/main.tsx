@@ -11,7 +11,7 @@ import "./fonts.css";
 import "./globals.css";
 
 import { App } from "./app";
-import { initSentry } from "./lib/sentry";
+import { initSentry, loadReplay } from "./lib/sentry";
 import { recoverFromStaleBundles } from "./lib/stale-bundle";
 
 // Sentry, before the first render. Does nothing without VITE_SENTRY_DSN (local
@@ -30,3 +30,7 @@ createRoot(document.body).render(
     <App />
   </StrictMode>,
 );
+
+// Session replay, the largest part of the Sentry SDK, in its own chunk once
+// the app has started: the first paint does not wait for it (lib/sentry.ts).
+void loadReplay();
