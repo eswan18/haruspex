@@ -137,6 +137,7 @@ func TestAppRoleLacksWhatTheServerNeverDoes(t *testing.T) {
 	// any stray query would.
 	bare := map[string]string{
 		"make a site admin":         `UPDATE users SET is_admin = true WHERE id = $1`,
+		"sign up as a site admin":   `INSERT INTO users (name, email, is_admin) VALUES ('x', 'x' || $1::text, true)`,
 		"delete a user":             `DELETE FROM users WHERE id = $1`,
 		"write a user's id":         `UPDATE users SET id = id WHERE id = $1`,
 		"record a migration":        `INSERT INTO kysely_migration (name, timestamp) VALUES ('x' || $1::text, 'now')`,
