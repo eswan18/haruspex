@@ -58,9 +58,9 @@ func TestPGStorePreferences(t *testing.T) {
 	}
 	// A seeded row via the factory is read the same way.
 	d.SetNotificationPreference(t, other.ID, string(Announcement), false)
-	got, err := prefs.Filter(ctx, []Recipient{{ID: reader.ID}, {ID: other.ID}}, Announcement)
-	if err != nil || !reflect.DeepEqual(ids(got), []int64{reader.ID}) {
-		t.Fatalf("Filter = %v, %v", got, err)
+	got, err := store.Chosen(ctx, []int64{reader.ID, other.ID}, Announcement)
+	if err != nil || !reflect.DeepEqual(got, map[int64]bool{other.ID: false}) {
+		t.Fatalf("Chosen = %v, %v; want only the reader with a row", got, err)
 	}
 }
 

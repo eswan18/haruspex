@@ -56,32 +56,6 @@ func TestEnabledUnknownTypeAndStoreFailure(t *testing.T) {
 	}
 }
 
-func TestFilterKeepsWhoWantsItInOrder(t *testing.T) {
-	carol := Recipient{ID: 13, Email: "carol@example.com", Name: "Carol"}
-	store := &MemStore{Prefs: map[int64]map[Type]bool{
-		11: {PropAdded: false},                        // opted out
-		12: {PropAdded: true},                         // chose on
-		13: {Announcement: false, ManualEmail: false}, // other types only
-	}}
-	p := NewPreferences(store)
-	got, err := p.Filter(context.Background(), []Recipient{alice, bob, carol}, PropAdded)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []Recipient{bob, carol}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("Filter = %v, want %v", got, want)
-	}
-	// Mail that cannot be turned off is never filtered.
-	all, err := p.Filter(context.Background(), []Recipient{alice, bob}, ManualEmail)
-	if err != nil || len(all) != 2 {
-		t.Fatalf("Filter(manual) = %v, %v", all, err)
-	}
-	none, err := p.Filter(context.Background(), nil, PropAdded)
-	if err != nil || len(none) != 0 {
-		t.Fatalf("Filter(nil) = %v, %v", none, err)
-	}
-}
-
 func TestEffectiveListsEveryOptionalTypeWithDefaultsStandingIn(t *testing.T) {
 	store := &MemStore{Prefs: map[int64]map[Type]bool{1: {Announcement: false, ManualEmail: false}}}
 	got, err := NewPreferences(store).Effective(context.Background(), 1)

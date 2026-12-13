@@ -108,7 +108,7 @@ func (s *Service) ResolveProp(ctx context.Context, caller *Caller, propID int64,
 			return err
 		}
 		if existing != nil && !in.Overwrite {
-			return Validation(fmt.Sprintf("Proposition %d already has a resolution", propID))
+			return Validation(fmt.Sprintf("Proposition %d already has a resolution", propID)).WithCause(ErrAlreadyResolved)
 		}
 
 		// A choice prop's outcome is in the option rows and a void has none.

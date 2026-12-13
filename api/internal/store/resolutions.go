@@ -56,18 +56,14 @@ type ResolutionOverwrite struct {
 // its id. No row to update (none, or one the actor may not write) is an
 // error, as it was when the old query insisted on a returned row.
 func UpdateResolutionOfProp(ctx context.Context, q db.Querier, propID int64, in ResolutionOverwrite) (int64, error) {
-	sql := `UPDATE resolutions SET resolution = $2, voided = $3`
-	args := []any{propID, in.Resolution, in.Voided}
-	if in.Notes.Set {
-		args = append(args, in.Notes.Value)
-		sql += fmt.Sprintf(", notes = $%d", len(args))
-	}
-	if in.UserID.Set {
-		args = append(args, in.UserID.Value)
-		sql += fmt.Sprintf(", user_id = $%d", len(args))
-	}
+	var u partialUpdate
+	u.set("resolution", in.Resolution)
+	u.set("voided", in.Voided)
+	setIf(&u, "notes", in.Notes)
+	setIf(&u, "user_id", in.UserID)
+	sql := u.sql("resolutions", "prop_id", propID) + " RETURNING id"
 	var id int64
-	if err := q.QueryRow(ctx, sql+` WHERE prop_id = $1 RETURNING id`, args...).Scan(&id); err != nil {
+	if err := q.QueryRow(ctx, sql, u.values...).Scan(&id); err != nil {
 		return 0, fmt.Errorf("updating resolution of prop %d: %w", propID, err)
 	}
 	return id, nil

@@ -1,6 +1,7 @@
 package ops_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -1272,9 +1273,13 @@ func TestResolvePropInTheMemberView(t *testing.T) {
 		if h := rsHeader(t, d, prop.ID); !rsBoolIs(h.Resolution, true) || !rsIDIs(h.UserID, owner.ID) {
 			t.Errorf("header = %+v", h)
 		}
-		// Again without overwrite: the message the tool turns into its hint.
+		// Again without overwrite: the refusal the tool adds its hint to,
+		// which it recognises by its cause.
 		again := svc.ResolveProp(ctx, rsBearer(owner), prop.ID, rsNo())
 		opstest.WantError(t, again, ops.CodeValidation, fmt.Sprintf("Proposition %d already has a resolution", prop.ID))
+		if !errors.Is(again, ops.ErrAlreadyResolved) {
+			t.Errorf("err = %v, want it to be ErrAlreadyResolved", again)
+		}
 	})
 
 	t.Run("refuses a forecaster", func(t *testing.T) {

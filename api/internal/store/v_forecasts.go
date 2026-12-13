@@ -53,13 +53,8 @@ const vForecastColumns = `forecast_id, forecast::float8, forecast_created_at, fo
 	competition_forecasts_close_date, competition_forecasts_open_date, resolution_id, resolution, resolution_user_id,
 	resolution_notes, resolution_created_at, resolution_updated_at, resolution_voided, score::float8`
 
-func scanVForecast(row pgx.Row) (VForecast, error) {
-	var f VForecast
-	err := row.Scan(&f.ForecastID, &f.Forecast, &f.ForecastCreatedAt, &f.ForecastUpdatedAt, &f.UserID, &f.UserName,
-		&f.PropID, &f.PropText, &f.PropNotes, &f.PropKind, &f.PropUserID, &f.PropForecastsDueDate, &f.PropResolutionDueDate,
-		&f.PropCreatedByUserID, &f.CategoryID, &f.CategoryName, &f.CompetitionID, &f.CompetitionName, &f.CompetitionIsPrivate,
-		&f.CompetitionForecastsCloseDate, &f.CompetitionForecastsOpenDate, &f.ResolutionID, &f.Resolution, &f.ResolutionUserID,
-		&f.ResolutionNotes, &f.ResolutionCreatedAt, &f.ResolutionUpdatedAt, &f.ResolutionVoided, &f.Score)
+func scanVForecast(row pgx.CollectableRow) (VForecast, error) {
+	f, err := pgx.RowToStructByName[VForecast](row)
 	if err != nil {
 		return VForecast{}, err
 	}
@@ -182,7 +177,7 @@ func ListForecasts(ctx context.Context, q db.Querier, vis Visibility, f Forecast
 	if err != nil {
 		return nil, fmt.Errorf("listing forecasts: %w", err)
 	}
-	out, err := collect(rows, scanVForecast)
+	out, err := pgx.CollectRows(rows, scanVForecast)
 	if err != nil {
 		return nil, fmt.Errorf("listing forecasts: %w", err)
 	}
@@ -198,14 +193,11 @@ func GetForecast(ctx context.Context, q db.Querier, vis Visibility, forecastID i
 	if vis.MemberView {
 		conditions = append(conditions, args.memberVisible("v_forecasts", vis))
 	}
-	f, err := scanVForecast(q.QueryRow(ctx, `SELECT `+vForecastColumns+` FROM v_forecasts`+where(conditions), args.values...))
-	if none(err) {
-		return nil, nil
-	}
+	f, err := getOne(ctx, q, scanVForecast, `SELECT `+vForecastColumns+` FROM v_forecasts`+where(conditions), args.values...)
 	if err != nil {
 		return nil, fmt.Errorf("getting forecast %d: %w", forecastID, err)
 	}
-	return &f, nil
+	return f, nil
 }
 
 // ListRecentlyResolvedForecasts returns userID's forecasts on props settled
@@ -227,7 +219,7 @@ func ListRecentlyResolvedForecasts(ctx context.Context, q db.Querier, vis Visibi
 	if err != nil {
 		return nil, fmt.Errorf("listing recently resolved forecasts: %w", err)
 	}
-	out, err := collect(rows, scanVForecast)
+	out, err := pgx.CollectRows(rows, scanVForecast)
 	if err != nil {
 		return nil, fmt.Errorf("listing recently resolved forecasts: %w", err)
 	}

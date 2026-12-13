@@ -32,11 +32,8 @@ const vCompetitionMemberColumns = `membership_id, competition_id, user_id, role,
 	membership_created_at, membership_updated_at, competition_name, competition_is_private,
 	user_name, user_email, user_username, user_picture_url`
 
-func scanVCompetitionMember(row pgx.Row) (VCompetitionMember, error) {
-	var m VCompetitionMember
-	err := row.Scan(&m.MembershipID, &m.CompetitionID, &m.UserID, &m.Role,
-		&m.MembershipCreatedAt, &m.MembershipUpdatedAt, &m.CompetitionName, &m.CompetitionIsPrivate,
-		&m.UserName, &m.UserEmail, &m.UserUsername, &m.UserPictureURL)
+func scanVCompetitionMember(row pgx.CollectableRow) (VCompetitionMember, error) {
+	m, err := pgx.RowToStructByName[VCompetitionMember](row)
 	if err != nil {
 		return VCompetitionMember{}, err
 	}
@@ -54,7 +51,7 @@ func ListCompetitionMembers(ctx context.Context, q db.Querier, competitionID int
 	if err != nil {
 		return nil, fmt.Errorf("listing competition members: %w", err)
 	}
-	out, err := collect(rows, scanVCompetitionMember)
+	out, err := pgx.CollectRows(rows, scanVCompetitionMember)
 	if err != nil {
 		return nil, fmt.Errorf("listing competition members: %w", err)
 	}

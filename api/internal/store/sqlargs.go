@@ -1,8 +1,11 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
+
+	"github.com/eswan18/haruspex/api/internal/db"
 )
 
 // IDFilter is a filter on a nullable id column: the row's id is one of IDs,
@@ -38,6 +41,46 @@ func (a *sqlArgs) idFilter(column string, f IDFilter) string {
 		ors = append(ors, column+" IS NULL")
 	}
 	return "(" + strings.Join(ors, " OR ") + ")"
+}
+
+// partialUpdate builds an UPDATE that writes only the columns it is told to:
+// the ones passed to set and, through setIf, the optional ones that are Set.
+// Table and column names are constants of this package, never input. app_user
+// may update only certain columns (per-column grants), so a column belongs in
+// a statement only when there is something to write to it.
+type partialUpdate struct {
+	sqlArgs
+	sets []string
+}
+
+func (u *partialUpdate) set(column string, value any) {
+	u.sets = append(u.sets, column+" = "+u.add(value))
+}
+
+// setIf adds the column only when c is Set; a nil Value writes NULL.
+func setIf[T any](u *partialUpdate, column string, c Column[T]) {
+	if c.Set {
+		u.set(column, c.Value)
+	}
+}
+
+// sql is the statement for the rows whose key column is value. Run it with
+// u.values.
+func (u *partialUpdate) sql(table, key string, value any) string {
+	return "UPDATE " + table + " SET " + strings.Join(u.sets, ", ") + " WHERE " + key + " = " + u.add(value)
+}
+
+// byID runs the update on the row with this id and returns how many rows
+// changed. With nothing to set it returns ErrNoColumns without querying.
+func (u *partialUpdate) byID(ctx context.Context, q db.Querier, table string, id int64) (int64, error) {
+	if len(u.sets) == 0 {
+		return 0, ErrNoColumns
+	}
+	tag, err := q.Exec(ctx, u.sql(table, "id", id), u.values...)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // where joins conditions with AND, or returns "" when there are none.

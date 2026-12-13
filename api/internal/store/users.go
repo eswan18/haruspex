@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -84,17 +83,11 @@ func SetUserDeactivatedAt(ctx context.Context, q db.Querier, id int64, at *time.
 // an empty SET, which Postgres refused. Email is not a profile column here:
 // it is set only from the identity provider's claims at sign-in.
 func UpdateUserProfile(ctx context.Context, q db.Querier, id int64, name Column[string]) (int64, error) {
-	var a sqlArgs
-	var sets []string
-	if name.Set {
-		sets = append(sets, "name = "+a.add(name.Value))
-	}
-	if len(sets) == 0 {
-		return 0, ErrNoColumns
-	}
-	tag, err := q.Exec(ctx, `UPDATE users SET `+strings.Join(sets, ", ")+` WHERE id = `+a.add(id), a.values...)
+	var u partialUpdate
+	setIf(&u, "name", name)
+	n, err := u.byID(ctx, q, "users", id)
 	if err != nil {
 		return 0, fmt.Errorf("updating user %d: %w", id, err)
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }

@@ -98,42 +98,6 @@ func (p *Preferences) Enabled(ctx context.Context, userID int64, t Type) (bool, 
 	return spec.Default, nil
 }
 
-// Filter keeps the recipients who want t, in their original order, applying
-// the same rule as Enabled with one query for the whole list. This is the old
-// publisher's filtering for a recipient list that did not come from one of
-// the audience queries.
-func (p *Preferences) Filter(ctx context.Context, recipients []Recipient, t Type) ([]Recipient, error) {
-	spec, ok := Lookup(string(t))
-	if !ok {
-		return nil, fmt.Errorf("unknown notification type %q", t)
-	}
-	if !spec.Optional {
-		return append([]Recipient(nil), recipients...), nil
-	}
-	if len(recipients) == 0 {
-		return nil, nil
-	}
-	ids := make([]int64, len(recipients))
-	for i, r := range recipients {
-		ids[i] = r.ID
-	}
-	chosen, err := p.store.Chosen(ctx, ids, t)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s preferences: %w", t, err)
-	}
-	var out []Recipient
-	for _, r := range recipients {
-		want, made := chosen[r.ID]
-		if !made {
-			want = spec.Default
-		}
-		if want {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
 // Effective is the old getEffectivePreferences: for every optional type, the
 // reader's stored choice or the registry default. It is what the account
 // page (E44) shows.

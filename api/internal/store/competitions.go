@@ -29,10 +29,8 @@ type Competition struct {
 const competitionColumns = `id, name, forecasts_open_date, forecasts_close_date, end_date,
 	is_private, created_by_user_id, created_at, updated_at`
 
-func scanCompetition(row pgx.Row) (Competition, error) {
-	var c Competition
-	err := row.Scan(&c.ID, &c.Name, &c.ForecastsOpenDate, &c.ForecastsCloseDate, &c.EndDate,
-		&c.IsPrivate, &c.CreatedByUserID, &c.CreatedAt, &c.UpdatedAt)
+func scanCompetition(row pgx.CollectableRow) (Competition, error) {
+	c, err := pgx.RowToStructByName[Competition](row)
 	if err != nil {
 		return Competition{}, err
 	}
@@ -71,7 +69,7 @@ func ListCompetitions(ctx context.Context, q db.Querier, vis Visibility, order C
 	if err != nil {
 		return nil, fmt.Errorf("listing competitions: %w", err)
 	}
-	out, err := collect(rows, scanCompetition)
+	out, err := pgx.CollectRows(rows, scanCompetition)
 	if err != nil {
 		return nil, fmt.Errorf("listing competitions: %w", err)
 	}
@@ -81,14 +79,11 @@ func ListCompetitions(ctx context.Context, q db.Querier, vis Visibility, order C
 // GetCompetition returns one competition, or nil when there is none the
 // current actor can see.
 func GetCompetition(ctx context.Context, q db.Querier, id int64) (*Competition, error) {
-	c, err := scanCompetition(q.QueryRow(ctx, `SELECT `+competitionColumns+` FROM competitions WHERE id = $1`, id))
-	if none(err) {
-		return nil, nil
-	}
+	c, err := getOne(ctx, q, scanCompetition, `SELECT `+competitionColumns+` FROM competitions WHERE id = $1`, id)
 	if err != nil {
 		return nil, fmt.Errorf("getting competition %d: %w", id, err)
 	}
-	return &c, nil
+	return c, nil
 }
 
 // CompetitionInView reports whether a competition exists, the current actor
@@ -169,26 +164,16 @@ type CompetitionUpdate struct {
 // It does not touch updated_at; the old code did not either. With nothing
 // Set it returns ErrNoColumns without querying.
 func UpdateCompetition(ctx context.Context, q db.Querier, id int64, in CompetitionUpdate) (int64, error) {
-	var sets []string
-	args := []any{id}
-	add := func(column string, set bool, value any) {
-		if set {
-			args = append(args, value)
-			sets = append(sets, fmt.Sprintf("%s = $%d", column, len(args)))
-		}
-	}
-	add("name", in.Name.Set, in.Name.Value)
-	add("forecasts_open_date", in.ForecastsOpenDate.Set, in.ForecastsOpenDate.Value)
-	add("forecasts_close_date", in.ForecastsCloseDate.Set, in.ForecastsCloseDate.Value)
-	add("end_date", in.EndDate.Set, in.EndDate.Value)
-	if len(sets) == 0 {
-		return 0, ErrNoColumns
-	}
-	tag, err := q.Exec(ctx, `UPDATE competitions SET `+strings.Join(sets, ", ")+` WHERE id = $1`, args...)
+	var u partialUpdate
+	setIf(&u, "name", in.Name)
+	setIf(&u, "forecasts_open_date", in.ForecastsOpenDate)
+	setIf(&u, "forecasts_close_date", in.ForecastsCloseDate)
+	setIf(&u, "end_date", in.EndDate)
+	n, err := u.byID(ctx, q, "competitions", id)
 	if err != nil {
 		return 0, fmt.Errorf("updating competition %d: %w", id, err)
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }
 
 // DeleteCompetition deletes a competition and returns how many rows went.

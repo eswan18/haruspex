@@ -115,6 +115,49 @@ func TestWithRLSCommitsOnSuccessAndRollsBackOnErrorAndPanic(t *testing.T) {
 	}
 }
 
+// A failed COMMIT has already ended the transaction, so there is nothing left
+// to roll back and the error says only what Postgres refused. (The deferred
+// constraints make a failed COMMIT an ordinary refusal.)
+func TestAFailedCommitIsNotReportedAsAFailedRollback(t *testing.T) {
+	t.Parallel()
+	d := testdb.New(t)
+	ctx := context.Background()
+	admin := d.CreateAdminUser(t, testdb.UserOpts{})
+	competition := d.CreateCompetition(t, testdb.CompetitionOpts{})
+	_, options := d.CreateChoiceProp(t, testdb.KindOneOf, []string{"A", "B"}, testdb.PropOpts{CompetitionID: &competition.ID})
+
+	err := d.App.WithRLS(ctx, db.User(admin.ID), func(tx pgx.Tx) error {
+		// A duplicate label: the unique constraint is deferred to COMMIT.
+		_, err := tx.Exec(ctx, `UPDATE prop_options SET text = 'A' WHERE id = $1`, options[1].ID)
+		return err
+	})
+	if !db.IsUniqueViolation(err) || !strings.HasPrefix(err.Error(), "committing transaction: ") {
+		t.Fatalf("want a unique violation at commit, got %v", err)
+	}
+	if strings.Contains(err.Error(), "rolling back failed") || errors.Is(err, pgx.ErrTxClosed) {
+		t.Errorf("a failed commit also reports a failed rollback: %v", err)
+	}
+}
+
+// A rollback that could not be sent is still reported beside the error that
+// caused it.
+func TestAFailedRollbackIsReported(t *testing.T) {
+	t.Parallel()
+	d := testdb.New(t)
+	ctx := context.Background()
+	sentinel := errors.New("refused")
+	err := d.App.WithRLS(ctx, db.Nobody, func(tx pgx.Tx) error {
+		// Ends this very session, so the rollback has no connection.
+		if _, err := tx.Exec(ctx, `SELECT pg_terminate_backend(pg_backend_pid())`); err == nil {
+			t.Error("the session survived pg_terminate_backend")
+		}
+		return sentinel
+	})
+	if !errors.Is(err, sentinel) || !strings.Contains(err.Error(), "rolling back failed") {
+		t.Errorf("want the original error and the failed rollback, got %v", err)
+	}
+}
+
 func TestPostgresErrorsAreClassified(t *testing.T) {
 	t.Parallel()
 	d := testdb.New(t)

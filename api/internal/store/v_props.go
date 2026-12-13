@@ -49,24 +49,15 @@ const vPropColumns = `v_props.prop_id, v_props.prop_text, v_props.prop_notes, v_
 	v_props.competition_is_private, v_props.competition_forecasts_close_date, v_props.competition_forecasts_open_date,
 	v_props.resolution_id, v_props.resolution, v_props.resolution_user_id, v_props.resolution_notes, v_props.resolution_voided`
 
-// dest lists the scan targets for vPropColumns, in order.
-func (p *VProp) dest() []any {
-	return []any{&p.PropID, &p.PropText, &p.PropNotes, &p.PropKind, &p.PropUserID,
-		&p.PropForecastsDueDate, &p.PropResolutionDueDate, &p.PropCreatedByUserID,
-		&p.CategoryID, &p.CategoryName, &p.CompetitionID, &p.CompetitionName,
-		&p.CompetitionIsPrivate, &p.CompetitionForecastsCloseDate, &p.CompetitionForecastsOpenDate,
-		&p.ResolutionID, &p.Resolution, &p.ResolutionUserID, &p.ResolutionNotes, &p.ResolutionVoided}
-}
-
 func (p *VProp) toUTC() {
 	p.PropForecastsDueDate, p.PropResolutionDueDate = utcPtr(p.PropForecastsDueDate), utcPtr(p.PropResolutionDueDate)
 	p.CompetitionForecastsCloseDate = utcPtr(p.CompetitionForecastsCloseDate)
 	p.CompetitionForecastsOpenDate = utcPtr(p.CompetitionForecastsOpenDate)
 }
 
-func scanVProp(row pgx.Row) (VProp, error) {
-	var p VProp
-	if err := row.Scan(p.dest()...); err != nil {
+func scanVProp(row pgx.CollectableRow) (VProp, error) {
+	p, err := pgx.RowToStructByName[VProp](row)
+	if err != nil {
 		return VProp{}, err
 	}
 	p.toUTC()
@@ -111,7 +102,7 @@ func ListProps(ctx context.Context, q db.Querier, vis Visibility, competitionIDs
 	if err != nil {
 		return nil, fmt.Errorf("listing props: %w", err)
 	}
-	out, err := collect(rows, scanVProp)
+	out, err := pgx.CollectRows(rows, scanVProp)
 	if err != nil {
 		return nil, fmt.Errorf("listing props: %w", err)
 	}
@@ -126,14 +117,11 @@ func GetProp(ctx context.Context, q db.Querier, vis Visibility, propID int64) (*
 	if vis.MemberView {
 		conditions = append(conditions, args.memberVisible("v_props", vis))
 	}
-	p, err := scanVProp(q.QueryRow(ctx, `SELECT `+vPropColumns+` FROM v_props`+where(conditions), args.values...))
-	if none(err) {
-		return nil, nil
-	}
+	p, err := getOne(ctx, q, scanVProp, `SELECT `+vPropColumns+` FROM v_props`+where(conditions), args.values...)
 	if err != nil {
 		return nil, fmt.Errorf("getting prop %d: %w", propID, err)
 	}
-	return &p, nil
+	return p, nil
 }
 
 // ListUnforecastedProps returns the competition's props that are not voided
@@ -156,7 +144,7 @@ func ListUnforecastedProps(ctx context.Context, q db.Querier, vis Visibility, co
 	if err != nil {
 		return nil, fmt.Errorf("listing unforecasted props: %w", err)
 	}
-	out, err := collect(rows, scanVProp)
+	out, err := pgx.CollectRows(rows, scanVProp)
 	if err != nil {
 		return nil, fmt.Errorf("listing unforecasted props: %w", err)
 	}
@@ -188,7 +176,8 @@ type VPropWithUserForecast struct {
 func ListPropsWithUserForecast(ctx context.Context, q db.Querier, vis Visibility, userID int64, competitionID *int64) ([]VPropWithUserForecast, error) {
 	var args sqlArgs
 	user := args.add(userID)
-	sql := `SELECT ` + vPropColumns + `, forecasts.forecast::float8, forecasts.id, community_stats.avg_forecast::float8
+	sql := `SELECT ` + vPropColumns + `, forecasts.forecast::float8 AS user_forecast, forecasts.id AS user_forecast_id,
+		       community_stats.avg_forecast::float8 AS community_average
 		FROM v_props
 		LEFT JOIN forecasts ON v_props.prop_id = forecasts.prop_id AND forecasts.user_id = ` + user + `
 		LEFT JOIN (SELECT prop_id, AVG(forecast) AS avg_forecast FROM forecasts GROUP BY prop_id) community_stats
@@ -206,12 +195,12 @@ func ListPropsWithUserForecast(ctx context.Context, q db.Querier, vis Visibility
 	if err != nil {
 		return nil, fmt.Errorf("listing props with user forecasts: %w", err)
 	}
-	out, err := collect(rows, func(row pgx.Row) (VPropWithUserForecast, error) {
-		var p VPropWithUserForecast
-		if err := row.Scan(append(p.VProp.dest(), &p.UserForecast, &p.UserForecastID, &p.CommunityAverage)...); err != nil {
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (VPropWithUserForecast, error) {
+		p, err := pgx.RowToStructByName[VPropWithUserForecast](row)
+		if err != nil {
 			return VPropWithUserForecast{}, err
 		}
-		p.VProp.toUTC()
+		p.toUTC()
 		return p, nil
 	})
 	if err != nil {

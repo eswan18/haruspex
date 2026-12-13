@@ -8,7 +8,10 @@
 // package can depend on them.
 package ops
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // Code is one of the five error codes the old application returned
 // (lib/server-action-result.ts). There is deliberately no FORBIDDEN:
@@ -58,6 +61,12 @@ func (e *Error) WithCause(cause error) *Error {
 	c.cause = cause
 	return &c
 }
+
+// ErrAlreadyResolved is the cause of ResolveProp's refusal of a prop that
+// already has a resolution or a void, when Overwrite was not asked for. A
+// caller that answers that refusal in its own way tests for it with
+// errors.Is, never by the message.
+var ErrAlreadyResolved = errors.New("already resolved")
 
 // Unauthorized builds an UNAUTHORIZED error. Use it both for "you must be
 // logged in" and for "only admins can": the old app made no distinction.
