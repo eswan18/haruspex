@@ -361,7 +361,7 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 	// half a body.
 	body, err := json.Marshal(v)
 	if err != nil {
-		writeEnvelope(w, http.StatusInternalServerError, ops.Unknown(msgUnexpected))
+		WriteEnvelope(w, http.StatusInternalServerError, ops.Unknown(msgUnexpected))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

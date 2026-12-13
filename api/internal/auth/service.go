@@ -142,10 +142,6 @@ func NewFromPool(cfg config.Config, pool *db.Pool) *Service {
 	return s
 }
 
-// Validator returns the token validator, for a caller that needs to check a
-// token outside an HTTP request.
-func (s *Service) Validator() *Validator { return s.validator }
-
 // logoutPattern is E54's route. The middleware also reads it: sign-out never
 // refreshes the session it is ending. It stays a single string constant so
 // the route list (internal/api/routes_list_test.go) can read it.

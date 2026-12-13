@@ -91,7 +91,7 @@ func (c CrossSite) sameOrigin(origin string, r *http.Request) bool {
 func (c CrossSite) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if refusal := c.Check(r); refusal != nil {
-			writeEnvelope(w, http.StatusForbidden, refusal)
+			WriteEnvelope(w, http.StatusForbidden, refusal)
 			return
 		}
 		next.ServeHTTP(w, r)

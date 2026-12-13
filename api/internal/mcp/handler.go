@@ -16,6 +16,7 @@ import (
 
 	"github.com/eswan18/haruspex/api/internal/auth"
 	"github.com/eswan18/haruspex/api/internal/config"
+	"github.com/eswan18/haruspex/api/internal/httpx"
 	"github.com/eswan18/haruspex/api/internal/ops"
 )
 
@@ -191,6 +192,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// For the request log, which sits outside this handler.
+	r = r.WithContext(httpx.WithCaller(r.Context(), caller))
+
 	if r.Method != http.MethodPost {
 		// Stateless serving has no stream to open and no session to end:
 		// the old SDK's answer, word for word.
@@ -248,14 +252,14 @@ func (s *streamHeaders) Write(b []byte) (int, error) {
 	return s.ResponseWriter.Write(b)
 }
 
-// Flush passes through, so events are not held back.
+// Flush passes through, so events are not held back. The controller finds
+// the connection behind any wrapper that has Unwrap; asking the next writer
+// alone for an http.Flusher once made this quietly do nothing.
 func (s *streamHeaders) Flush() {
 	if !s.wrote {
 		s.WriteHeader(http.StatusOK)
 	}
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	_ = http.NewResponseController(s.ResponseWriter).Flush()
 }
 
 // Unwrap lets http.ResponseController reach the real writer.

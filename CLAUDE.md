@@ -550,7 +550,8 @@ func (s *Service) AddCompetitionMember(ctx context.Context, caller *Caller, comp
   `JWT_SECRET` and lasts an hour. While it is valid the admin *is* the target
   for every endpoint (the caller, `is_admin = false`, the row-level-security
   identity); only `/api/v1/me`'s `impersonating` flag and the two
-  impersonation endpoints look at the real user.
+  impersonation endpoints look at the real user. The request log names both:
+  `userId` is the target and `realUserId` the admin, as bare ids.
 - **Bearer tokens**: `/api/v1` also accepts `Authorization: Bearer`,
   validated exactly as `/mcp` validates one (audience `MCP_RESOURCE_URL`,
   scopes `haruspex:read` for GET and `haruspex:write` for anything else; the
@@ -727,6 +728,13 @@ not be framed.
 - This is the wall behind letting frontend changes merge unread
   (DECISIONS.md, 63). It does not stop a page navigating elsewhere, or an
   unread change acting as the reader through the API.
+
+Every response also carries `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: same-origin` and, when `NODE_ENV=production`,
+`Strict-Transport-Security` for this host alone (`setSecurityHeaders` in
+`cmd/haruspex/server.go`). The referrer policy is not `no-referrer` because
+that hides nothing more from other sites and makes a browser send
+`Origin: null` with a form posted to this one.
 
 ## Frontend conventions
 
