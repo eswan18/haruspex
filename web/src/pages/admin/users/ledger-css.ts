@@ -154,10 +154,10 @@ export const ledgerCss = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The one mark the directory still prints. A closed account files under
-   Deactivated whatever else it was, so this is the only place the fact that it
-   was an admin would otherwise be lost — which matters, because activating it
-   hands that back. */
+/* The only marks the directory still prints: what a heading displaced. A closed
+   account files under Deactivated whatever else it was, so this is the only
+   place the fact that it was an admin would otherwise be lost — which matters,
+   because activating it hands that back. */
 .hxp .acct .mark {
   font-family: var(--font-roboto-mono), ui-monospace, monospace;
   font-size: 0.625rem;

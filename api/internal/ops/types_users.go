@@ -9,12 +9,12 @@ import (
 
 func init() {
 	registerTypes("3.8 Users and stats",
-		VUser{}, UserActiveUpdate{}, UserUpdate{},
+		VUser{}, UserActiveUpdate{}, UserTestUpdate{}, UserUpdate{},
 		AdminStats{}, UserCounts{}, ForecastCounts{}, PropCounts{}, CompetitionsStats{}, CompetitionStats{},
 		SuggestionCounts{}, NotificationOptOut{}, ActiveUserStats{}, PeriodCount{})
 }
 
-// VUser is a v_users row (E31, E32, E33; and E51's user, which auth writes
+// VUser is a v_users row (E31, E32, E33, E57; and E51's user, which auth writes
 // with the same members). Returned only to the user themself and to site
 // admins.
 type VUser struct {
@@ -26,13 +26,21 @@ type VUser struct {
 	IDPUserID     *string    `json:"idp_user_id"`
 	Username      *string    `json:"username"`
 	PictureURL    *string    `json:"picture_url"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	// IsTest marks a test account: left out of forecast progress, the Stats
+	// page and announcements, and otherwise like any other.
+	IsTest    bool      `json:"is_test"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // UserActiveUpdate is E33's body.
 type UserActiveUpdate struct {
 	Active bool `json:"active"`
+}
+
+// UserTestUpdate is E57's body.
+type UserTestUpdate struct {
+	IsTest bool `json:"is_test"`
 }
 
 // UserUpdate is E34's body: the caller's own name, optional and not
@@ -62,7 +70,8 @@ func ParseUserSort(sort, order string) (UserSort, bool) {
 }
 
 // AdminStats is E35's result (the old loadAdminStats, renamed to
-// snake_case). Every month, week and day is UTC.
+// snake_case). Every month, week and day is UTC. Test accounts are in none of
+// the figures; the competition props and suggestions they wrote are counted.
 type AdminStats struct {
 	AsOf         time.Time         `json:"as_of"`
 	Users        UserCounts        `json:"users"`
@@ -169,7 +178,7 @@ type PeriodCount struct {
 func vUserFromRow(r store.VUser) VUser {
 	return VUser{
 		ID: r.ID, Name: r.Name, Email: r.Email, IsAdmin: r.IsAdmin, DeactivatedAt: r.DeactivatedAt,
-		IDPUserID: r.IDPUserID, Username: r.Username, PictureURL: r.PictureURL,
+		IDPUserID: r.IDPUserID, Username: r.Username, PictureURL: r.PictureURL, IsTest: r.IsTest,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }

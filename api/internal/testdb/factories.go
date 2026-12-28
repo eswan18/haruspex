@@ -71,6 +71,7 @@ type User struct {
 	IDPUserID     string
 	Username      *string
 	PictureURL    *string
+	IsTest        bool
 }
 
 // UserOpts overrides CreateUser's defaults.
@@ -82,6 +83,7 @@ type UserOpts struct {
 	IDPUserID   string // default a random UUID
 	Username    *string
 	PictureURL  *string
+	IsTest      bool // a test account (users.is_test)
 }
 
 // CreateUser inserts a user. By default an active, ordinary user.
@@ -102,11 +104,11 @@ func (d *DB) CreateUser(t testing.TB, o UserOpts) User {
 	}
 	ctx, cancel := seedCtx()
 	defer cancel()
-	u := User{Name: o.Name, Email: o.Email, IsAdmin: o.IsAdmin, IDPUserID: o.IDPUserID, Username: o.Username, PictureURL: o.PictureURL}
+	u := User{Name: o.Name, Email: o.Email, IsAdmin: o.IsAdmin, IDPUserID: o.IDPUserID, Username: o.Username, PictureURL: o.PictureURL, IsTest: o.IsTest}
 	err := d.Owner.QueryRow(ctx,
-		`INSERT INTO users (name, email, is_admin, idp_user_id, deactivated_at, username, picture_url)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, deactivated_at`,
-		o.Name, o.Email, o.IsAdmin, o.IDPUserID, deactivatedAt, o.Username, o.PictureURL,
+		`INSERT INTO users (name, email, is_admin, idp_user_id, deactivated_at, username, picture_url, is_test)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, deactivated_at`,
+		o.Name, o.Email, o.IsAdmin, o.IDPUserID, deactivatedAt, o.Username, o.PictureURL, o.IsTest,
 	).Scan(&u.ID, &u.DeactivatedAt)
 	if err != nil {
 		t.Fatalf("testdb: creating user: %v", err)

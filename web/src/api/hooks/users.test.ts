@@ -9,6 +9,8 @@ import { keys } from "../keys";
 import {
   setUserActive,
   setUserActiveInvalidates,
+  setUserIsTest,
+  setUserIsTestInvalidates,
   updateUser,
   updateUserInvalidates,
   useAdminStats,
@@ -89,6 +91,14 @@ describe("user writes", () => {
   it("E33 returns null for an unknown user", async () => {
     serve("put", "/users/99/active", null);
     await expect(setUserActive({ id: 99, update: { active: true } })).resolves.toBeNull();
+  });
+
+  it("E57 PUTs { is_test } and returns the user", async () => {
+    const calls = serve("put", "/users/3/test", { ...fixtures.other, is_test: true });
+    const user = await setUserIsTest({ id: 3, update: { is_test: true } });
+    expect(calls).toMatchObject([{ method: "PUT", path: "/users/3/test", body: { is_test: true } }]);
+    expect(user.is_test).toBe(true);
+    expect(setUserIsTestInvalidates).toEqual([keys.users.all, keys.stats.all, keys.announcements.all]);
   });
 
   it("E34 PATCHes /users/{id}", async () => {

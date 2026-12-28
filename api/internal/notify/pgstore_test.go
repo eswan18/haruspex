@@ -73,6 +73,9 @@ func TestPGStoreAnnouncementAudience(t *testing.T) {
 	optedIn := d.CreateUser(t, testdb.UserOpts{})
 	optedOut := d.CreateUser(t, testdb.UserOpts{})
 	deactivated := d.CreateDeactivatedUser(t, testdb.UserOpts{})
+	// Even one that asked for them: the mark is the admin's say, not theirs.
+	testAccount := d.CreateUser(t, testdb.UserOpts{IsTest: true})
+	d.SetNotificationPreference(t, testAccount.ID, string(Announcement), true)
 	d.SetNotificationPreference(t, optedOut.ID, string(Announcement), false)
 	d.SetNotificationPreference(t, optedIn.ID, string(Announcement), true)
 	// Turning a different notification off must not count here.
@@ -91,7 +94,7 @@ func TestPGStoreAnnouncementAudience(t *testing.T) {
 			t.Errorf("user %d should be in the audience (sender included)", u.ID)
 		}
 	}
-	for _, u := range []testdb.User{optedOut, deactivated} {
+	for _, u := range []testdb.User{optedOut, deactivated, testAccount} {
 		if _, ok := have[u.ID]; ok {
 			t.Errorf("user %d should not be in the audience", u.ID)
 		}

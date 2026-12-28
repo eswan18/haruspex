@@ -18,7 +18,7 @@ import (
 //
 // One transaction as the caller: the queries read through row-level
 // security as a site admin, whose policies see every row, as the old code
-// did. The SQL is the old SQL (store.LoadAdminStats); what was arithmetic on
+// did. The SQL is the old SQL, less test accounts (store.LoadAdminStats); what was arithmetic on
 // the rows afterwards is rules' (BuildCompetitionStats,
 // CountTakingForecasts), and the notification list follows notify's
 // registry, in its order, with its labels.

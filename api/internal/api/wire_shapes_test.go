@@ -199,7 +199,7 @@ var requestTypes = []string{
 	"PropCreate", "PropUpdate", "PropOptionsUpdate", "PropOptionLabel",
 	"ForecastCreate", "ForecastUpdate", "ChoiceForecastSave", "OptionProbability",
 	"ResolveRequest", "OptionOutcome",
-	"UserActiveUpdate", "UserUpdate",
+	"UserActiveUpdate", "UserTestUpdate", "UserUpdate",
 	"SuggestedPropCreate", "SuggestedPropStatusUpdate",
 	"FeatureFlagCreate", "FeatureFlagUpdate",
 	"NotificationPreferenceUpdate",
@@ -299,10 +299,11 @@ func TestResponsesHaveExactlyTheGeneratedMembers(t *testing.T) {
 		c.body("E47", h.do(fc, "GET", priv+"/scores/users/"+id(w.forecaster.ID), ""), ops.UserScoreBreakdown{}, false)
 	})
 
-	t.Run("users and admin stats (E31, E32, E33, E35)", func(t *testing.T) {
+	t.Run("users and admin stats (E31, E32, E33, E35, E57)", func(t *testing.T) {
 		c.body("E31", h.do(sa, "GET", "/users", ""), ops.VUser{}, true)
 		c.body("E32", h.do(sa, "GET", "/users/"+id(w.forecaster.ID), ""), ops.VUser{}, false)
 		c.body("E33", h.do(sa, "PUT", "/users/"+id(w.outsider.ID)+"/active", `{"active":false}`), ops.VUser{}, false)
+		c.body("E57", h.do(sa, "PUT", "/users/"+id(w.outsider.ID)+"/test", `{"is_test":true}`), ops.VUser{}, false)
 		c.body("E35", h.do(sa, "GET", "/stats", ""), ops.AdminStats{}, false)
 	})
 

@@ -77,6 +77,16 @@ func SetUserDeactivatedAt(ctx context.Context, q db.Querier, id int64, at *time.
 	return tag.RowsAffected(), nil
 }
 
+// SetUserIsTest marks or unmarks a user as a test account and returns the
+// number of rows changed: zero for an unknown id.
+func SetUserIsTest(ctx context.Context, q db.Querier, id int64, isTest bool) (int64, error) {
+	tag, err := q.Exec(ctx, `UPDATE users SET is_test = $1 WHERE id = $2`, isTest, id)
+	if err != nil {
+		return 0, fmt.Errorf("setting user %d is_test: %w", id, err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // UpdateUserProfile sets a user's name when it is Set (a nil Value writes
 // NULL, which the NOT NULL column refuses) and returns the number of rows
 // changed. With it unset it returns ErrNoColumns: the old query builder sent

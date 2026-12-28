@@ -7,6 +7,7 @@ import { forecasts, props } from "@/mocks/builders";
 import { competitionsHandlers } from "@/mocks/competitions";
 import { users } from "@/mocks/fixtures";
 import { apiError, apiPath, failEndpoint, sessionHandlers } from "@/mocks/handlers";
+import { usersHandlers } from "@/mocks/users";
 import { renderApp } from "@/test/render";
 
 const admin = () => sessionHandlers({ user: users.admin });
@@ -82,6 +83,22 @@ describe("/admin/forecast-progress", () => {
     expect(row("Mel Member").querySelector(".done")).toHaveStyle({ width: `${(2 / 3) * 100}%` });
     expect(row("Ada Admin").querySelector(".mark")).toBeNull();
     expect(row("Olu Other").querySelector(".mark")).toHaveStyle({ left: "100%" });
+  });
+
+  it("leaves out test accounts and deactivated ones, from the rows and the tally", async () => {
+    await open("/admin/forecast-progress?competition=1", [
+      ...progress({ 1: 2, 2: 1, 3: 2 }, { 2: [forecasts.open] }),
+      ...usersHandlers({
+        list: [
+          { ...users.admin, is_test: true },
+          users.member,
+          { ...users.other, deactivated_at: new Date("2026-03-01T00:00:00Z") },
+        ],
+      }),
+      ...admin(),
+    ]);
+    expect([...document.querySelectorAll(".row .name")].map((n) => n.textContent)).toEqual(["Mel Member"]);
+    expect(document.querySelector(".tally .of")).toHaveTextContent("1 of 2 forecasts made · 0 of 1 finished");
   });
 
   it("does not count a forecast on a voided prop as progress", async () => {

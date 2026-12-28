@@ -9,9 +9,11 @@ import type { VUser } from "@/api/types.gen";
  * It carries no Admin or Deactivated mark of the kind the old table printed.
  * The directory files each account under a heading that says which it is, so a
  * mark here would print the same word a second time, once per entry, under a
- * heading that already said it once for the whole group. The exception is an
- * admin somebody has closed: it files under Deactivated, and without the mark
- * the page would be the only place that forgot it can be handed its powers back.
+ * heading that already said it once for the whole group. The exceptions are the
+ * facts another heading displaced: an admin somebody has closed files under
+ * Deactivated, and without the mark the page would be the only place that forgot
+ * it can be handed its powers back. A test account that is an admin, and a closed
+ * test account, are marked for the same reason.
  *
  * An account the IdP has no picture for prints nothing at all in the gutter,
  * which the entry holds open regardless so that the names stay flush with each
@@ -28,12 +30,15 @@ export function UserNameCell({
   user,
   isViewer = false,
   showAdminMark = false,
+  showTestMark = false,
 }: {
   user: VUser;
   /** Whether this is the reader's own account, which prints in red. */
   isViewer?: boolean;
   /** Whether to print the Admin mark the group heading is not carrying. */
   showAdminMark?: boolean;
+  /** Whether to print the Test mark the group heading is not carrying. */
+  showTestMark?: boolean;
 }) {
   return (
     <span className="who">
@@ -46,6 +51,7 @@ export function UserNameCell({
         <Link href={`/admin/users/${user.id}`}>{user.name}</Link>
         {isViewer && <span className="vh"> (you)</span>}
         {showAdminMark && user.is_admin && <span className="mark">Admin</span>}
+        {showTestMark && user.is_test && <span className="mark">Test</span>}
       </span>
       {user.email && <span className="em">{user.email}</span>}
     </span>

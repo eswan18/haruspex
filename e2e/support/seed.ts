@@ -136,7 +136,7 @@ export interface MockTruthRows {
   memberToPromote: TestUser;
   /** Not in `competition`: added to it (E11); viewed as (E52); emailed (E50). */
   candidate: TestUser;
-  /** Deactivated by the admin (E33). */
+  /** Deactivated, then marked as a test account, by the admin (E33, E57). */
   deactivatable: TestUser;
 
   /**

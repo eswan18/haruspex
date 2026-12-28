@@ -114,6 +114,10 @@ func TestCallerMatrixEverythingElse(t *testing.T) {
 			_, err := f.svc.SetUserActive(ctx, f.caller, f.other.ID, ops.UserActiveUpdate{Active: false})
 			return outcome("", err)
 		}, [4]string{m20a, m20b, "ok", m20b}},
+		{"setUserIsTest", func(t *testing.T, f *otherFixture) string {
+			u, err := f.svc.SetUserIsTest(ctx, f.caller, f.other.ID, ops.UserTestUpdate{IsTest: true})
+			return outcome(fmt.Sprintf("is_test=%v", u != nil && u.IsTest), err)
+		}, [4]string{m20a, m20b, "ok:is_test=true", m20b}},
 		{"updateUser (own row)", func(t *testing.T, f *otherFixture) string {
 			return outcome("", f.svc.UpdateUser(ctx, f.caller, f.self.ID, ops.UserUpdate{Name: ops.Some("Mine")}, []string{"name"}))
 		}, [4]string{m21, "ok", "ok", "ok"}},

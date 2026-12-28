@@ -28,9 +28,11 @@ type VUser struct {
 	IDPUserID  *string
 	Username   *string
 	PictureURL *string
+	// IsTest marks a test account (SetUserIsTest).
+	IsTest bool
 }
 
-const vUserColumns = `id, name, email, is_admin, deactivated_at, created_at, updated_at, idp_user_id::text, username, picture_url`
+const vUserColumns = `id, name, email, is_admin, deactivated_at, created_at, updated_at, idp_user_id::text, username, picture_url, is_test`
 
 func scanVUser(row pgx.CollectableRow) (VUser, error) {
 	u, err := pgx.RowToStructByName[VUser](row)

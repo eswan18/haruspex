@@ -25,6 +25,7 @@ function user(overrides: Partial<VUser> & Pick<VUser, "id" | "name">): VUser {
     idp_user_id: `idp-${overrides.id}`,
     username: null,
     picture_url: null,
+    is_test: false,
     created_at: created,
     updated_at: created,
     ...overrides,

@@ -42,6 +42,9 @@ type User struct {
 	IDPUserID  *string
 	Username   *string
 	PictureURL *string
+	// IsTest marks a test account. It changes nothing about what the user
+	// may do or see; admin reports and announcements leave them out.
+	IsTest bool
 }
 
 // Deactivated reports whether the account is switched off. Nothing in the

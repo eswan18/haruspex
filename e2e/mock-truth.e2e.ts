@@ -563,6 +563,21 @@ function buildCases(seed: SeedFile, mocks: Mocks): Record<string, Case[]> {
         body: { active: true },
       },
     ],
+    // E57
+    "PUT /users/{user_id}/test": [
+      {
+        name: "a site admin marks a test account",
+        as: "admin",
+        params: { user_id: split(rows.deactivatable.id, mockUser.other) },
+        body: { is_test: true },
+      },
+      {
+        name: "no such user",
+        as: "admin",
+        params: { user_id: UNKNOWN_ID },
+        body: { is_test: true },
+      },
+    ],
     // E34
     "PATCH /users/{user_id}": [
       {

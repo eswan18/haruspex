@@ -1,6 +1,7 @@
 package ops_test
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -241,6 +242,71 @@ func TestLoadAdminStats(t *testing.T) {
 			t.Errorf("first month = %v", au.Monthly[0].Start)
 		}
 	})
+}
+
+// Test accounts change no figure: every one is the same before and after a
+// test account does everything the page counts, bar the two things that are
+// counted whoever did them (a competition prop and a suggestion).
+func TestAdminStatsLeaveTestAccountsOut(t *testing.T) {
+	env := asEnv(t)
+	d := env.DB
+	admin := d.CreateAdminUser(t, testdb.UserOpts{})
+	reader := d.CreateUser(t, testdb.UserOpts{})
+	priv := d.CreatePrivateCompetition(t, testdb.CompetitionOpts{})
+	d.AddMember(t, priv.ID, reader.ID, testdb.RoleForecaster)
+	pub := asCompetition(t, d, "2099-06-01T00:00:00Z", "2099-07-01T00:00:00Z", "2099-12-31T00:00:00Z")
+	privProp, pubProp := d.CreateCompetitionProp(t, priv.ID, testdb.PropOpts{}), d.CreateCompetitionProp(t, pub.ID, testdb.PropOpts{})
+	act := func(u testdb.User) {
+		t.Helper()
+		d.Backdate(t, "users", u.ID, asAt("2099-06-10T00:00:00Z"), nil)
+		now := asAt("2099-06-16T09:00:00Z")
+		for _, p := range []testdb.Prop{privProp, pubProp, d.CreatePersonalProp(t, u.ID, testdb.PropOpts{})} {
+			d.Backdate(t, "forecasts", d.CreateForecast(t, u.ID, p.ID, 0.5).ID, now, &now)
+		}
+		d.SetNotificationPreference(t, u.ID, "admin.announcement", false)
+		d.AddActiveDay(t, u.ID, "2099-06-17")
+	}
+	act(reader)
+	before := asLoad(t, env, admin)
+
+	fake := d.CreateUser(t, testdb.UserOpts{IsTest: true})
+	d.AddMember(t, priv.ID, fake.ID, testdb.RoleForecaster)
+	act(fake)
+	d.CreateUser(t, testdb.UserOpts{IsTest: true, Deactivated: true})
+	if after := asLoad(t, env, admin); !reflect.DeepEqual(after, before) {
+		t.Errorf("after = %+v\nbefore  %+v", after, before)
+	}
+
+	// The same account unmarked counts everywhere, so the comparison above
+	// is not passing because act did nothing.
+	if _, err := env.Svc.SetUserIsTest(ctx, caller(admin), fake.ID, ops.UserTestUpdate{IsTest: false}); err != nil {
+		t.Fatal(err)
+	}
+	counted := asLoad(t, env, admin)
+	last := func(p []ops.PeriodCount) int64 { return p[len(p)-1].Count }
+	for name, diff := range map[string]int64{
+		"users.active":              counted.Users.Active - before.Users.Active,
+		"users.new_this_month":      counted.Users.NewThisMonth - before.Users.NewThisMonth,
+		"props.personal":            counted.Props.Personal - before.Props.Personal,
+		"private members":           *asRow(counted, priv.ID).Members - *asRow(before, priv.ID).Members,
+		"private forecasts":         asRow(counted, priv.ID).Forecasts - asRow(before, priv.ID).Forecasts,
+		"public forecasters":        asRow(counted, pub.ID).Forecasters - asRow(before, pub.ID).Forecasters,
+		"opt-outs":                  asOff(counted, "admin.announcement") - asOff(before, "admin.announcement"),
+		"today":                     counted.ActiveUsers.Today - before.ActiveUsers.Today,
+		"last_30_days_still_active": counted.ActiveUsers.Last30DaysStillActive - before.ActiveUsers.Last30DaysStillActive,
+		"daily":                     last(counted.ActiveUsers.Daily) - last(before.ActiveUsers.Daily),
+		"weekly":                    last(counted.ActiveUsers.Weekly) - last(before.ActiveUsers.Weekly),
+		"monthly":                   last(counted.ActiveUsers.Monthly) - last(before.ActiveUsers.Monthly),
+		"signups_by_month":          last(counted.SignupsByMonth) - last(before.SignupsByMonth),
+		"forecasters_by_week":       last(counted.ForecastersByWeek) - last(before.ForecastersByWeek),
+	} {
+		if diff != 1 {
+			t.Errorf("%s moved by %d once unmarked, want 1", name, diff)
+		}
+	}
+	if diff := counted.Forecasts.Total - before.Forecasts.Total; diff != 3 {
+		t.Errorf("forecasts.total moved by %d once unmarked, want 3", diff)
+	}
 }
 
 func asSameRow(a, b ops.CompetitionStats) bool {

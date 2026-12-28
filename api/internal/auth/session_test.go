@@ -678,7 +678,7 @@ func TestMeLogoutConfig(t *testing.T) {
 		})
 		rec := a.do("GET", "/api/v1/me", withCookie("token", a.idp.sessionToken(subUser)))
 		want := fmt.Sprintf(`{"user":{"id":%d,"name":"Pat Smith","email":"pat@example.com","is_admin":false,`+
-			`"deactivated_at":null,"idp_user_id":%q,"username":null,"picture_url":null,`+
+			`"deactivated_at":null,"idp_user_id":%q,"username":null,"picture_url":null,"is_test":false,`+
 			`"created_at":"2026-01-02T08:04:05.678Z","updated_at":"2026-02-03T04:05:06Z"},"impersonating":false}`, u.ID, subUser)
 		if got := strings.TrimSpace(rec.Body.String()); got != want {
 			t.Fatalf("body = %s\nwant   %s", got, want)

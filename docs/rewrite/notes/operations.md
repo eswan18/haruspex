@@ -732,6 +732,7 @@ mail → session mirrors.
 | E31 | GET /users | `ListUsers(ctx, caller, UserSort)`; `ParseUserSort` | `ListUsers`, `ParseUserOrder` (`v_users.go`, bare pool) | `users_test.go` TestGetUsers / `TestE31…` | done |
 | E32 | GET /users/{id} | `GetUser` (nil, nil = null) | `GetUser` (bare pool) | TestGetUserById / `TestE32…` | done |
 | E33 | PUT /users/{id}/active | `SetUserActive` (nil for an unknown id, S8) | `SetUserDeactivatedAt` (count ignored), `GetUser` | TestSetUserActive / `TestE33…` | done |
+| E57 | PUT /users/{id}/test | `SetUserIsTest` (NOT_FOUND for an unknown id) | `SetUserIsTest`, `GetUser` | TestSetUserIsTest / `TestE57…` | done |
 | E34 | PATCH /users/{id} | `UpdateUser(ctx, caller, id, in UserUpdate, members []string)` | `UpdateUserProfile` (`ErrNoColumns` for `{}`, S10; email always passed unset) | TestUpdateUser (S9, S10; email refused) / `TestE34…` | done (email refused since deviation 27) |
 | E35 | GET /stats | `GetAdminStats` | `LoadAdminStats` (`admin_stats.go`, the twelve old queries) | `admin_stats_test.go` TestLoadAdminStats, TestAdminStatsEveryFigure (hand-computed), TestGetAdminStatsRefusals / `TestE35…` | done |
 | E48 | GET /announcements/audience-size | `AnnouncementAudienceSize` | none: `Notifier.AnnouncementAudienceSize` (notify's PGStore, as the admin) | `mail_test.go` TestGetAnnouncementAudienceSize / `TestE48…` | done |

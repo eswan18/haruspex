@@ -1,5 +1,5 @@
 /**
- * The two marks an account can carry, shared by the roster and the account
+ * The marks an account can carry, shared by the roster and the account
  * sheet so both print the same word for the same fact.
  *
  * Print marks the exception and leaves the rule silent: almost every account
@@ -23,6 +23,12 @@ export const userMarksCss = `
 export function UserRoleMark({ isAdmin }: { isAdmin: boolean }) {
   if (!isAdmin) return null;
   return <span className="mark">Admin</span>;
+}
+
+/** Prints for a test account and stays silent for a person's. */
+export function UserTestMark({ isTest }: { isTest: boolean }) {
+  if (!isTest) return null;
+  return <span className="mark">Test</span>;
 }
 
 /**

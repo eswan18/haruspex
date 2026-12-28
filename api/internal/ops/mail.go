@@ -43,8 +43,9 @@ var errNoNotifier = errors.New("ops: no notifier configured")
 
 // AnnouncementAudienceSize counts who an announcement sent now would reach
 // (E48, A/getAnnouncementAudienceSize): active users with a non-empty email
-// who have not turned admin.announcement off (default on), the sender
-// included. Read as the caller under row-level security, as before.
+// who are not test accounts and have not turned admin.announcement off
+// (default on), the sender included. Read as the caller under row-level
+// security, as before.
 func (s *Service) AnnouncementAudienceSize(ctx context.Context, caller *Caller) (int64, error) {
 	const operation = "getAnnouncementAudienceSize"
 	if err := announcementGate(caller); err != nil {

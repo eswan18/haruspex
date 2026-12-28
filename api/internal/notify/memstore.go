@@ -11,12 +11,14 @@ type MemUser struct {
 	ID          int64
 	Email, Name string
 	Deactivated bool
+	IsTest      bool
 }
 
 // MemStore is an in-memory Store for tests, here rather than in a _test file
 // so other packages' tests can use it. It applies the same rules as the SQL:
 // the registry default stands in for a missing row, and deactivated users,
-// the author, and (for announcements) empty addresses are dropped.
+// the author, and (for announcements) test accounts and empty addresses are
+// dropped.
 //
 // Set the Err fields to make a method fail. Safe for concurrent use.
 type MemStore struct {
@@ -130,7 +132,7 @@ func (m *MemStore) AnnouncementAudience(_ context.Context, _ int64) ([]Recipient
 	}
 	var out []Recipient
 	for _, u := range m.Users {
-		if !u.Deactivated && u.Email != "" && m.wants(u.ID, Announcement) {
+		if !u.Deactivated && !u.IsTest && u.Email != "" && m.wants(u.ID, Announcement) {
 			out = append(out, Recipient{u.ID, u.Email, u.Name})
 		}
 	}

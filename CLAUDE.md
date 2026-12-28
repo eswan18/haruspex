@@ -237,6 +237,10 @@ as the owner. What `app_user` may do is decided by the migrations alone (see
   each cookie request and read by the admin Stats page), plus the choice-prop
   tables prop_options, forecast_options, resolution_options. kysely records
   applied migrations in `kysely_migration`.
+- **Test accounts**: `users.is_test`, set by a site admin from the Users page.
+  A label, not a permission: forecast progress, the Stats page and the
+  announcement audience leave these accounts out, and nothing else does. A new
+  admin report about people should too (DECISIONS.md, 88).
 - **Prop kinds**: `props.kind` is `binary` (one yes/no probability, the
   header row's `forecast`/`resolution`), `one_of`, or `any_of`; the choice
   kinds leave the header value null and carry a probability or outcome per

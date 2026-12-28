@@ -134,6 +134,7 @@ func (s *PGStore) AnnouncementAudience(ctx context.Context, adminID int64) ([]Re
 SELECT users.id, users.email, users.name
 FROM users
 WHERE users.deactivated_at IS NULL
+  AND NOT users.is_test
   AND users.email != ''
   AND `+fmt.Sprintf(wantsSQL, 1, 2)+`
 ORDER BY users.id`, string(Announcement), DefaultFor(Announcement))
@@ -157,6 +158,7 @@ func (s *PGStore) AnnouncementAudienceSize(ctx context.Context, adminID int64) (
 		return tx.QueryRow(ctx, `
 SELECT count(*) FROM users
 WHERE users.deactivated_at IS NULL
+  AND NOT users.is_test
   AND users.email != ''
   AND `+fmt.Sprintf(wantsSQL, 1, 2), string(Announcement), DefaultFor(Announcement)).Scan(&n)
 	})

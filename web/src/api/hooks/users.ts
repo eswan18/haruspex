@@ -5,6 +5,7 @@ import { keys } from "../keys";
 import type {
   AdminStats,
   UserActiveUpdate,
+  UserTestUpdate,
   UserUpdate,
   VUser,
 } from "../types.gen";
@@ -58,6 +59,16 @@ export const setUserActive = (input: {
 export const setUserActiveInvalidates = [
   keys.users.all,
   keys.competitions.all,
+  keys.stats.all,
+  keys.announcements.all,
+] as const;
+
+/** E57 `PUT /users/{id}/test`: mark or unmark a test account; returns the re-read user. */
+export const setUserIsTest = (input: { id: number; update: UserTestUpdate }) =>
+  api.put<VUser>(`/users/${input.id}/test`, input.update);
+// E31, E32, E35 and E48. Rosters and standings do not carry the mark.
+export const setUserIsTestInvalidates = [
+  keys.users.all,
   keys.stats.all,
   keys.announcements.all,
 ] as const;

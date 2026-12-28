@@ -114,6 +114,7 @@ func TestMemStoreAudiences(t *testing.T) {
 			{ID: 4, Email: "four@x", Name: "Four", Deactivated: true},
 			{ID: 5, Email: "", Name: "Five"},
 			{ID: 6, Email: "six@x", Name: "Six"},
+			{ID: 7, Email: "seven@x", Name: "Seven", IsTest: true},
 		},
 		Members: map[int64][]int64{9: {1, 2, 3, 4, 5, 6}},
 		Prefs: map[int64]map[Type]bool{
@@ -128,7 +129,8 @@ func TestMemStoreAudiences(t *testing.T) {
 	for _, r := range ann {
 		ids = append(ids, r.ID)
 	}
-	// sender included; opted out, deactivated and blank-address users out.
+	// sender included; opted out, deactivated, blank-address and test
+	// users out.
 	if want := []int64{1, 2, 6}; !reflect.DeepEqual(ids, want) {
 		t.Errorf("announcement audience = %v, want %v", ids, want)
 	}
