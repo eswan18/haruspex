@@ -48,6 +48,7 @@ export default function UserScoresPage() {
     <UserScores
       competitionId={competitionId}
       competitionName={competition.data.name}
+      userId={userId}
       userName={breakdown.data.user_name}
       isSelf={viewer?.id === userId}
       overallScore={breakdown.data.overall_score}

@@ -5,6 +5,7 @@ import Link from "@/components/link";
 import { sheetCss } from "@/components/prop-list/sheet";
 import { axisCss } from "@/components/prop-list/layout-axis";
 import { pct } from "@/components/prop-list/types";
+import { TestMark } from "@/components/test-mark";
 import { MIN_FOR_BOX } from "./build-stats";
 import type { ForecastStatsData, Tab } from "./types";
 
@@ -566,11 +567,15 @@ export function ForecastStats({
                       {...hover(`b${t.forecastId}`)}
                     >
                       {same ? (
-                        <span className="who">{t.userName}</span>
+                        <span className="who">
+                          {t.userName}
+                          <TestMark userId={t.userId} />
+                        </span>
                       ) : (
                         <span className="claim">
                           <Link href={`/props/${t.propId}`}>{t.propText}</Link>{" "}
                           <span className="mono muted">{t.userName}</span>
+                          <TestMark userId={t.userId} />
                         </span>
                       )}
                       <Axis
@@ -641,7 +646,10 @@ export function ForecastStats({
                     key={c.userId}
                     {...hover(`c${c.userId}`)}
                   >
-                    <span className="who">{c.userName}</span>
+                    <span className="who">
+                      {c.userName}
+                      <TestMark userId={c.userId} />
+                    </span>
                     <Axis
                       tip={
                         open === `c${c.userId}` ? (

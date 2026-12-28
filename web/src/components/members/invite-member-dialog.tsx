@@ -23,6 +23,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { TestMark } from "@/components/test-mark";
 import { cn } from "@/lib/utils";
 import { useServerAction } from "@/hooks/use-server-action";
 import {
@@ -117,7 +118,10 @@ export function InviteMemberDialog({
                     disabled={addMemberAction.isLoading}
                   >
                     {selectedUser ? (
-                      formatUserLabel(selectedUser)
+                      <span>
+                        {formatUserLabel(selectedUser)}
+                        <TestMark userId={selectedUser.id} />
+                      </span>
                     ) : (
                       <span className="none">Nobody chosen yet</span>
                     )}
@@ -162,6 +166,7 @@ export function InviteMemberDialog({
                                   )}
                                 />
                                 {formatUserLabel(user)}
+                                <TestMark userId={user.id} />
                               </CommandItem>
                             ))}
                           </CommandGroup>

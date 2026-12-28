@@ -1,6 +1,7 @@
 import { useState } from "react";
 import Link from "@/components/link";
 import { BigRank } from "@/components/competition-view/sheet";
+import { TestMark } from "@/components/test-mark";
 import {
   rankForecasters,
   toForecasterScores,
@@ -666,6 +667,7 @@ export function Standings({
                 </span>
                 <span className="name">
                   {row.userName}
+                  <TestMark userId={row.userId} />
                   {row.isIncomplete && (
                     <span className="flag">partial</span>
                   )}

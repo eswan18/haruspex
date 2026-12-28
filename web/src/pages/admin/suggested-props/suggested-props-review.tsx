@@ -19,6 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { TestMark } from "@/components/test-mark";
 import { useServerAction } from "@/hooks/use-server-action";
 import { describeThrownError } from "@/lib/thrown-error";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -219,6 +220,7 @@ export function SuggestedPropsReview() {
         <div className="foot">
           <span className="by">
             Suggested by <span className="who">{prop.user_name}</span>
+            <TestMark userId={prop.user_id} />
             {" · "}
             <LocalDate date={prop.created_at} />
           </span>

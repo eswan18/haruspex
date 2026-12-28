@@ -898,5 +898,9 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     carries the mark and each page decides, so the forecast progress page
     filters for itself; it now leaves out deactivated accounts too, which it
     had always listed as owing everything. Stats still count the competition
-    props and suggestions a test account wrote. *If wrong:* unmark the
+    props and suggestions a test account wrote. Where one is still shown, a
+    site admin sees "Test" after its name (`web/src/components/test-mark.tsx`)
+    and nobody else does: the mark is looked up in E31, which only they may
+    read. The one other response with it is E51, `/me`, which tells an account
+    about itself; nothing prints that. *If wrong:* unmark the
     accounts and every figure is as it was; nothing is deleted.

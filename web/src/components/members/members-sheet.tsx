@@ -17,6 +17,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { TestMark } from "@/components/test-mark";
 import { useServerAction } from "@/hooks/use-server-action";
 import {
   removeCompetitionMember,
@@ -160,6 +161,7 @@ function MemberRow({
       <div className={isYou ? "roster mine" : "roster"}>
         <span className="who">
           <span className="nm">{member.user_name}</span>
+          <TestMark userId={member.user_id} />
           {member.user_email && <span className="em">{member.user_email}</span>}
         </span>
         <span className="role">{isMemberAdmin ? "Admin" : ""}</span>
