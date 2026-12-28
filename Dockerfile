@@ -123,7 +123,7 @@ RUN find /upload/dist -name '*.map' -delete \
 #     a new Go minor by changing both in one pull request: this tag and
 #     api/go.mod's `go` line. A Dependabot pull request for this image
 #     changes only the tag, so take it by adding the go.mod change to it.
-FROM golang:1.26-alpine AS server
+FROM golang:1.27-alpine AS server
 WORKDIR /src/api
 ENV CGO_ENABLED=0 GOOS=linux GOFLAGS=-trimpath
 
