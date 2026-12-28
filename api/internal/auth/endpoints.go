@@ -21,6 +21,7 @@ type userJSON struct {
 	IDPUserID     *string    `json:"idp_user_id"`
 	Username      *string    `json:"username"`
 	PictureURL    *string    `json:"picture_url"`
+	IsTest        bool       `json:"is_test"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
@@ -28,7 +29,7 @@ type userJSON struct {
 func toUserJSON(u ops.User) *userJSON {
 	out := &userJSON{
 		ID: u.ID, Name: u.Name, Email: u.Email, IsAdmin: u.IsAdmin,
-		IDPUserID: u.IDPUserID, Username: u.Username, PictureURL: u.PictureURL,
+		IDPUserID: u.IDPUserID, Username: u.Username, PictureURL: u.PictureURL, IsTest: u.IsTest,
 		// UTC so the offset is always the literal Z (API.md section 1.7).
 		CreatedAt: u.CreatedAt.UTC(), UpdatedAt: u.UpdatedAt.UTC(),
 	}

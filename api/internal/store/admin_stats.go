@@ -12,7 +12,7 @@ import (
 )
 
 // The admin Stats page's queries (the old lib/admin-stats.ts loadAdminStats),
-// word for word apart from the placeholders. They run as a site admin under
+// word for word apart from the placeholders and the change below. They run as a site admin under
 // row-level security (the operation's transaction), whose policies see every
 // row; users has no row-level security at all.
 //
@@ -21,6 +21,18 @@ import (
 // a bare date would go through the session's time zone. Weeks start Monday
 // (date_trunc('week')). now is passed in, never SQL's now(), so the figures
 // are as of the application's clock.
+//
+// CHANGED since: test accounts (users.is_test), and their forecasts, active
+// days, memberships and personal props, are left out of every figure. The
+// competition props and suggestions they wrote are not: a prop is everyone's
+// to forecast, and suggestions are a queue to be worked through.
+
+// notByTest is the condition that the user id in column is not a test
+// account's. users has no row-level security, so the list is always whole.
+// column is fixed text from this file.
+func notByTest(column string) string {
+	return column + ` NOT IN (SELECT id FROM users WHERE is_test)`
+}
 
 // UserFigures are the users table's counts.
 type UserFigures struct {
@@ -158,7 +170,8 @@ SELECT
   count(*) FILTER (WHERE created_at >= date_trunc('month', $1::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
   count(*) FILTER (WHERE created_at >= (date_trunc('month', $1::timestamptz AT TIME ZONE 'UTC') - interval '1 month') AT TIME ZONE 'UTC'
                      AND created_at < date_trunc('month', $1::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-FROM users`, now).Scan(&f.Active, &f.Deactivated, &f.NewThisMonth, &f.NewLastMonth)
+FROM users
+WHERE NOT is_test`, now).Scan(&f.Active, &f.Deactivated, &f.NewThisMonth, &f.NewLastMonth)
 	if err != nil {
 		return f, fmt.Errorf("counting users: %w", err)
 	}
@@ -169,7 +182,8 @@ func forecastFigures(ctx context.Context, q db.Querier, now time.Time) (Forecast
 	var f ForecastFigures
 	err := q.QueryRow(ctx, `
 SELECT count(*), count(*) FILTER (WHERE created_at >= $1::timestamptz - interval '7 days')
-FROM forecasts`, now).Scan(&f.Total, &f.Last7Days)
+FROM forecasts
+WHERE `+notByTest("user_id"), now).Scan(&f.Total, &f.Last7Days)
 	if err != nil {
 		return f, fmt.Errorf("counting forecasts: %w", err)
 	}
@@ -179,7 +193,8 @@ FROM forecasts`, now).Scan(&f.Total, &f.Last7Days)
 func propFigures(ctx context.Context, q db.Querier) (PropFigures, error) {
 	var f PropFigures
 	err := q.QueryRow(ctx, `
-SELECT count(*) FILTER (WHERE competition_id IS NOT NULL), count(*) FILTER (WHERE competition_id IS NULL)
+SELECT count(*) FILTER (WHERE competition_id IS NOT NULL),
+  count(*) FILTER (WHERE competition_id IS NULL AND (user_id IS NULL OR `+notByTest("user_id")+`))
 FROM props`).Scan(&f.InCompetitions, &f.Personal)
 	if err != nil {
 		return f, fmt.Errorf("counting props: %w", err)
@@ -190,10 +205,10 @@ FROM props`).Scan(&f.InCompetitions, &f.Personal)
 func competitionFigures(ctx context.Context, q db.Querier) ([]CompetitionFigures, error) {
 	rows, err := q.Query(ctx, `
 SELECT c.id, c.name, c.is_private, c.forecasts_open_date, c.forecasts_close_date, c.end_date,
-  (SELECT count(*) FROM competition_members m WHERE m.competition_id = c.id) AS members,
+  (SELECT count(*) FROM competition_members m WHERE m.competition_id = c.id AND `+notByTest("m.user_id")+`) AS members,
   (SELECT count(*) FROM props p WHERE p.competition_id = c.id) AS props,
-  (SELECT count(*) FROM forecasts f JOIN props p ON p.id = f.prop_id WHERE p.competition_id = c.id) AS forecasts,
-  (SELECT count(DISTINCT f.user_id) FROM forecasts f JOIN props p ON p.id = f.prop_id WHERE p.competition_id = c.id) AS forecasters
+  (SELECT count(*) FROM forecasts f JOIN props p ON p.id = f.prop_id WHERE p.competition_id = c.id AND `+notByTest("f.user_id")+`) AS forecasts,
+  (SELECT count(DISTINCT f.user_id) FROM forecasts f JOIN props p ON p.id = f.prop_id WHERE p.competition_id = c.id AND `+notByTest("f.user_id")+`) AS forecasters
 FROM competitions AS c
 ORDER BY c.created_at DESC, c.id DESC`)
 	if err != nil {
@@ -247,7 +262,7 @@ func optedOut(ctx context.Context, q db.Querier, types []OptOutType) ([]int64, e
 	for i := range out {
 		dest[i] = &out[i]
 	}
-	err := q.QueryRow(ctx, `SELECT `+strings.Join(columns, ",\n  ")+` FROM users WHERE users.deactivated_at IS NULL`, a.values...).Scan(dest...)
+	err := q.QueryRow(ctx, `SELECT `+strings.Join(columns, ",\n  ")+` FROM users WHERE users.deactivated_at IS NULL AND NOT users.is_test`, a.values...).Scan(dest...)
 	if err != nil {
 		return nil, fmt.Errorf("counting notification opt-outs: %w", err)
 	}
@@ -283,6 +298,7 @@ FROM months m
 LEFT JOIN users u
   ON u.created_at >= m.start AT TIME ZONE 'UTC'
  AND u.created_at < (m.start + interval '1 month') AT TIME ZONE 'UTC'
+ AND NOT u.is_test
 GROUP BY m.start
 ORDER BY m.start`, now, periods-1)
 	if err != nil {
@@ -306,10 +322,11 @@ WITH weeks AS (
 SELECT w.start AT TIME ZONE 'UTC' AS start, count(DISTINCT f.user_id) AS count
 FROM weeks w
 LEFT JOIN forecasts f
-  ON (f.created_at >= w.start AT TIME ZONE 'UTC'
-      AND f.created_at < (w.start + interval '1 week') AT TIME ZONE 'UTC')
-  OR (f.updated_at >= w.start AT TIME ZONE 'UTC'
-      AND f.updated_at < (w.start + interval '1 week') AT TIME ZONE 'UTC')
+  ON ((f.created_at >= w.start AT TIME ZONE 'UTC'
+       AND f.created_at < (w.start + interval '1 week') AT TIME ZONE 'UTC')
+   OR (f.updated_at >= w.start AT TIME ZONE 'UTC'
+       AND f.updated_at < (w.start + interval '1 week') AT TIME ZONE 'UTC'))
+ AND `+notByTest("f.user_id")+`
 GROUP BY w.start
 ORDER BY w.start`, now, periods-1)
 	if err != nil {
@@ -329,7 +346,7 @@ SELECT
 FROM user_active_days a
 JOIN users u ON u.id = a.user_id,
   (SELECT ($1::timestamptz AT TIME ZONE 'UTC')::date AS today) t
-WHERE a.day > t.today - 30 AND a.day <= t.today`, now).Scan(&f.Today, &f.Last7Days, &f.Last30Days, &f.Last30DaysStillActive)
+WHERE a.day > t.today - 30 AND a.day <= t.today AND NOT u.is_test`, now).Scan(&f.Today, &f.Last7Days, &f.Last30Days, &f.Last30DaysStillActive)
 	if err != nil {
 		return f, fmt.Errorf("counting active users: %w", err)
 	}
@@ -359,6 +376,7 @@ FROM periods p
 LEFT JOIN user_active_days a
   ON a.day >= p.start::date
  AND a.day < (p.start + `+step+`)::date
+ AND `+notByTest("a.user_id")+`
 GROUP BY p.start
 ORDER BY p.start`, now, periods-1)
 	if err != nil {

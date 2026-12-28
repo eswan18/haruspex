@@ -315,6 +315,60 @@ func TestSetUserActive(t *testing.T) {
 	})
 }
 
+func TestSetUserIsTest(t *testing.T) {
+	env := opstest.New(t)
+	d, svc := env.DB, env.Svc
+	isTest := func(t *testing.T, id int64) bool {
+		t.Helper()
+		var v bool
+		if err := d.Owner.QueryRow(ctx, `SELECT is_test FROM users WHERE id = $1`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	t.Run("lets an admin mark a user and then unmark them, and nobody else", func(t *testing.T) {
+		admin := d.CreateAdminUser(t, testdb.UserOpts{})
+		target, bystander := d.CreateUser(t, testdb.UserOpts{}), d.CreateUser(t, testdb.UserOpts{})
+		for _, want := range []bool{true, false} {
+			got, err := svc.SetUserIsTest(ctx, caller(admin), target.ID, ops.UserTestUpdate{IsTest: want})
+			wantOK(t, err)
+			if got == nil || got.ID != target.ID || got.IsTest != want {
+				t.Fatalf("got %+v, want is_test %v", got, want)
+			}
+			if isTest(t, target.ID) != want {
+				t.Errorf("the row does not say %v", want)
+			}
+			if isTest(t, bystander.ID) {
+				t.Error("another row changed")
+			}
+		}
+	})
+
+	t.Run("refuses everyone else, themselves included, and leaves the row unchanged", func(t *testing.T) {
+		user := d.CreateUser(t, testdb.UserOpts{})
+		_, err := svc.SetUserIsTest(ctx, caller(user), user.ID, ops.UserTestUpdate{IsTest: true})
+		opstest.WantError(t, err, ops.CodeUnauthorized, usModify)
+		_, err = svc.SetUserIsTest(ctx, opstest.Anonymous, user.ID, ops.UserTestUpdate{IsTest: true})
+		opstest.WantError(t, err, ops.CodeUnauthorized, usLoggedIn)
+		if isTest(t, user.ID) {
+			t.Error("the row changed")
+		}
+	})
+
+	t.Run("an unknown id is not found", func(t *testing.T) {
+		admin := d.CreateAdminUser(t, testdb.UserOpts{})
+		_, err := svc.SetUserIsTest(ctx, caller(admin), 2147483000, ops.UserTestUpdate{IsTest: true})
+		opstest.WantError(t, err, ops.CodeNotFound, "User not found")
+	})
+
+	t.Run("a database error", func(t *testing.T) {
+		admin := d.CreateAdminUser(t, testdb.UserOpts{})
+		_, err := svc.SetUserIsTest(cancelled(), caller(admin), admin.ID, ops.UserTestUpdate{IsTest: true})
+		opstest.WantError(t, err, ops.CodeDatabase, "Failed to update user status")
+	})
+}
+
 func TestUpdateUser(t *testing.T) {
 	env := opstest.New(t)
 	d, svc := env.DB, env.Svc

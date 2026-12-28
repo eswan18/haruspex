@@ -10,7 +10,7 @@ import (
 	"github.com/eswan18/haruspex/api/internal/store"
 )
 
-// Users and site administration (E31 to E34, A/users.ts). users has no
+// Users and site administration (E31 to E34, E57, A/users.ts). users has no
 // row-level security, so everything here runs on the bare pool with no
 // transaction and no current user, as the old code used the bare db handle;
 // the checks below are the only gate. An impersonating admin is not an
@@ -93,6 +93,32 @@ func (s *Service) SetUserActive(ctx context.Context, caller *Caller, id int64, i
 	}
 	if _, err := store.SetUserDeactivatedAt(ctx, s.pool, id, at); err != nil {
 		return nil, s.failure(ctx, operation, "Failed to update user status", err)
+	}
+	return s.readUser(ctx, operation, id)
+}
+
+// SetUserIsTest marks a user as a test account, or as a person again, then
+// reads them back (E57). Site admins only, themselves included. It is not the
+// old app's, so it borrows setUserActive's messages; unlike that operation an
+// unknown id is refused.
+//
+// The mark takes nothing away from the account: it can sign in, forecast and
+// be scored as before. What it changes is who is counted (forecast progress,
+// GetAdminStats) and who an announcement reaches.
+func (s *Service) SetUserIsTest(ctx context.Context, caller *Caller, id int64, in UserTestUpdate) (*VUser, error) {
+	const operation = "setUserIsTest"
+	if caller.Anonymous() {
+		return nil, Unauthorized("You must be logged in to modify user status")
+	}
+	if !caller.IsAdmin() {
+		return nil, Unauthorized("Only admins can modify user status")
+	}
+	n, err := store.SetUserIsTest(ctx, s.pool, id, in.IsTest)
+	if err != nil {
+		return nil, s.failure(ctx, operation, "Failed to update user status", err)
+	}
+	if n == 0 {
+		return nil, NotFound("User not found")
 	}
 	return s.readUser(ctx, operation, id)
 }

@@ -884,3 +884,23 @@ Entries 5, 6, 8, 53 and 60 are confirmed as built.
     built from closed props alone. *If wrong:* the migration's `down` restores
     the old policies (with the image before it, and the pages' notices follow
     `web/src/lib/held-back.ts`); nothing stored changed.
+
+88. **A site admin can mark an account as a test account.** Accounts made to
+    try things with were counted as people: on forecast progress they were
+    forever behind, and the Stats page and the announcement audience included
+    them. `users.is_test` (E57, from the Users page) leaves them out of those
+    three. It is a label, not a permission: the account signs in, forecasts,
+    is scored and is emailed one-to-one as before, and the pickers that add a
+    member or override a feature flag still offer it, because that is what a
+    test account is for. Standings, rosters and prop averages still include
+    it. Those are everyone's view, not an admin's, and dropping someone from
+    one but not the others would make them disagree. The list of users (E31)
+    carries the mark and each page decides, so the forecast progress page
+    filters for itself; it now leaves out deactivated accounts too, which it
+    had always listed as owing everything. Stats still count the competition
+    props and suggestions a test account wrote. Where one is still shown, a
+    site admin sees "Test" after its name (`web/src/components/test-mark.tsx`)
+    and nobody else does: the mark is looked up in E31, which only they may
+    read. The one other response with it is E51, `/me`, which tells an account
+    about itself; nothing prints that. *If wrong:* unmark the
+    accounts and every figure is as it was; nothing is deleted.

@@ -59,6 +59,57 @@ describe("/admin/users", () => {
     expect(screen.getByText("2 accounts")).toBeInTheDocument();
   });
 
+  it("files a test account under Test accounts, marking it there if it is an admin", async () => {
+    renderApp("/admin/users", {
+      handlers: [
+        ...usersHandlers({
+          list: [users.admin, { ...users.member, is_test: true }, { ...users.other, is_test: true, is_admin: true }],
+        }),
+        ...admin(),
+      ],
+    });
+    expect(await screen.findByRole("heading", { level: 2, name: /Test accounts/ })).toHaveTextContent("· 2");
+    expect(screen.getByRole("heading", { level: 2, name: /Admins/ })).toHaveTextContent("· 1");
+    expect(screen.queryByRole("heading", { level: 2, name: /Forecasters/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Admin", { selector: ".mark" }).closest(".acct")).toHaveTextContent("Olu Other");
+    // The heading says it; the entries do not say it again.
+    expect(screen.queryByText("Test", { selector: ".mark" })).not.toBeInTheDocument();
+  });
+
+  it("files a closed test account under Deactivated, marked Test", async () => {
+    renderApp("/admin/users", {
+      handlers: [...usersHandlers({ list: [users.admin, { ...closed, is_test: true }] }), ...admin()],
+    });
+    await screen.findByRole("heading", { level: 2, name: /Deactivated/ });
+    expect(screen.queryByRole("heading", { level: 2, name: /Test accounts/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Test", { selector: ".mark" })).toBeInTheDocument();
+  });
+
+  it("marks a test account from the menu, without asking, and refiles it", async () => {
+    const user = userEvent.setup();
+    let list = [users.admin, users.member];
+    renderApp("/admin/users", {
+      handlers: [
+        http.get(apiPath("/users"), () => HttpResponse.json(list)),
+        http.put(apiPath("/users/:id/test"), async ({ request, params }) => {
+          expect(params.id).toBe("2");
+          const body = (await request.json()) as { is_test: boolean };
+          list = [users.admin, { ...users.member, ...body }];
+          return HttpResponse.json(list[1]);
+        }),
+        ...admin(),
+      ],
+    });
+    await user.click(await screen.findByRole("button", { name: "Manage Mel Member" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Mark as test account" }));
+    expect(await screen.findByText("Mel Member is now a test account")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: /Test accounts/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Manage Mel Member" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Unmark as test account" }));
+    expect(await screen.findByText("Mel Member is no longer a test account")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: /Forecasters/ })).toBeInTheDocument();
+  });
+
   it("filters on name or address together and says when nothing matches", async () => {
     const user = userEvent.setup();
     renderApp("/admin/users", { handlers: admin() });

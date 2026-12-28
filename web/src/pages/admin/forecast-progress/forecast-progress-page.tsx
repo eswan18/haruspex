@@ -13,7 +13,7 @@ import { loading } from "@/routes/loading";
 import { COMPETITION_PARAM, CompetitionPicker } from "./competition-picker";
 import { ErrorToast } from "./error-toast";
 import { ForecastProgressMeter, meterCss } from "./forecast-progress-meter";
-import { userProgress } from "./progress";
+import { isChased, userProgress } from "./progress";
 
 const ownCss = `
 /* The page's one figure, set the way every sheet sets the argument it opens
@@ -132,7 +132,8 @@ const EMPTY_USERS: VUser[] = [];
  * `/admin/forecast-progress` (frontend.md §2.2, page 31; was
  * `app/admin/forecast-progress/page.tsx`).
  *
- * How far every forecaster has got, for one season at a time.
+ * How far every forecaster has got, for one season at a time. Test accounts and
+ * deactivated ones are left out (`isChased`).
  *
  * The season is chosen on the page rather than named in the path. It used to be
  * a route parameter, which meant the three links to this page each carried a
@@ -191,7 +192,7 @@ function ProgressBoard({
 }) {
   const competitionId = competition.id;
   const usersQuery = useUsers();
-  const users = usersQuery.data ?? EMPTY_USERS;
+  const users = (usersQuery.data ?? EMPTY_USERS).filter(isChased);
   const { unforecasted: unforecastedQueries, forecasts: forecastQueries } =
     useUserProgressQueries(
       usersQuery.data ? competitionId : undefined,

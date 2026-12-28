@@ -20,7 +20,13 @@ import { formatDate, formatDateTime } from "@/lib/time-utils";
 import { settleAction } from "@/lib/thrown-error";
 import type { VUser } from "@/api/types.gen";
 
-import { UserAccessMark, UserRoleMark, userMarksCss } from "./user-badges";
+import { useTestAccount } from "./use-test-account";
+import {
+  UserAccessMark,
+  UserRoleMark,
+  UserTestMark,
+  userMarksCss,
+} from "./user-badges";
 
 /**
  * One account, set as a record rather than a card.
@@ -173,14 +179,16 @@ const NONE = <span className="none">—</span>;
 export default function UserDetailCard({ user }: { user: VUser }) {
   const [isStatusDialogOpen, setIsStatusDialogOpen] = useState(false);
   const [isImpersonateDialogOpen, setIsImpersonateDialogOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isBusy, setIsLoading] = useState(false);
   const router = useRouter();
   const timezone = getBrowserTimezone();
   const isActive = user.deactivated_at === null;
   const canImpersonate = !user.is_admin && isActive;
 
+  const testAccount = useTestAccount(user);
   const startImpersonation = useStartImpersonation();
   const queryClient = useQueryClient();
+  const isLoading = isBusy || testAccount.isLoading;
 
   const handleStatusChange = async () => {
     setIsLoading(true);
@@ -250,6 +258,7 @@ export default function UserDetailCard({ user }: { user: VUser }) {
           <div className="meta">
             <span className="mono ink2">Account</span>
             <UserRoleMark isAdmin={user.is_admin} />
+            <UserTestMark isTest={user.is_test} />
             <UserAccessMark active={isActive} />
             <Link className="mono muted back" href="/admin/users">
               ← Users
@@ -332,6 +341,14 @@ export default function UserDetailCard({ user }: { user: VUser }) {
               Impersonate
             </button>
           )}
+          <button
+            type="button"
+            className="act"
+            disabled={isLoading}
+            onClick={() => void testAccount.toggle()}
+          >
+            {testAccount.label}
+          </button>
           <button
             type="button"
             className={isActive ? "act danger" : "act"}

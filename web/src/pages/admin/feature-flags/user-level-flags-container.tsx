@@ -8,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { settleAction } from "@/lib/thrown-error";
 
 import { SettingToggle, useSettingSave } from "@/components/setting-toggle/setting-toggle";
+import { TestMark } from "@/components/test-mark";
 
 /**
  * The per-user overrides for one feature, printed under the feature's own row
@@ -104,6 +105,7 @@ function UserFlagRow({
       <span className="who">
         <span className="uid">{flag.user_id}</span>
         {who}
+        {flag.user_id !== null && <TestMark userId={flag.user_id} />}
       </span>
       <SettingToggle
         label={who}
@@ -191,6 +193,7 @@ function AddUserFlagRow({
           {choices.map((user) => (
             <option key={user.id} value={user.id}>
               {user.name}
+              {user.is_test && " (test)"}
             </option>
           ))}
         </select>

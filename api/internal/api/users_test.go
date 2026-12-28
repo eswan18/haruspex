@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -9,7 +10,7 @@ import (
 	"github.com/eswan18/haruspex/api/internal/testdb"
 )
 
-var vUserMembers = []string{"id", "name", "email", "is_admin", "deactivated_at", "idp_user_id", "username", "picture_url", "created_at", "updated_at"}
+var vUserMembers = []string{"id", "name", "email", "is_admin", "deactivated_at", "idp_user_id", "username", "picture_url", "is_test", "created_at", "updated_at"}
 
 func TestE31ListUsers(t *testing.T) {
 	h := newHarness(t)
@@ -92,6 +93,25 @@ func TestE33SetUserActive(t *testing.T) {
 		wantError(t, h.do(session(admin), "PUT", path, `{}`), 400, "VALIDATION_ERROR", "Invalid request body")
 		wantError(t, h.do(session(admin), "PUT", path, `{"active":"no"}`), 400, "VALIDATION_ERROR", "Invalid request body")
 	})
+}
+
+func TestE57SetUserIsTest(t *testing.T) {
+	h := newHarness(t)
+	admin := h.DB.CreateAdminUser(t, testdb.UserOpts{})
+	reader := h.DB.CreateUser(t, testdb.UserOpts{})
+	path := "/users/" + id(reader.ID) + "/test"
+
+	for _, want := range []bool{true, false} {
+		out := object(t, h.do(session(admin), "PUT", path, fmt.Sprintf(`{"is_test":%v}`, want)))
+		wantMembers(t, out, vUserMembers...)
+		if out["is_test"] != want {
+			t.Errorf("is_test = %v, want %v", out["is_test"], want)
+		}
+	}
+	wantError(t, h.do(session(admin), "PUT", "/users/2147483000/test", `{"is_test":true}`), 404, "NOT_FOUND", "User not found")
+	wantError(t, h.do(nil, "PUT", path, `{"is_test":true}`), 401, "UNAUTHORIZED", "You must be logged in to modify user status")
+	wantError(t, h.do(session(reader), "PUT", path, `{"is_test":true}`), 403, "UNAUTHORIZED", "Only admins can modify user status")
+	wantError(t, h.do(session(admin), "PUT", path, `{}`), 400, "VALIDATION_ERROR", "Invalid request body")
 }
 
 func TestE34UpdateUser(t *testing.T) {

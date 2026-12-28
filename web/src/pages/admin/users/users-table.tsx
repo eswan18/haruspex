@@ -9,9 +9,9 @@ import { UserActionsCell } from "./user-actions-cell";
 import { UserNameCell } from "./user-name-cell";
 
 /**
- * The three standings an account can be in, in the order they are printed.
+ * The four standings an account can be in, in the order they are printed.
  *
- * These were two columns until they were three headings. A column headed
+ * These were two columns until they were headings. A column headed
  * "Access" that prints nothing on twenty-five rows out of twenty-six is not a
  * quiet column, it is a promise of information the page never keeps; the fact
  * it was there to carry is better said once, over the accounts it is true of,
@@ -20,6 +20,7 @@ import { UserNameCell } from "./user-name-cell";
 const GROUPS = [
   { key: "admin", head: "Admins" },
   { key: "forecaster", head: "Forecasters" },
+  { key: "test", head: "Test accounts" },
   { key: "deactivated", head: "Deactivated" },
 ] as const;
 
@@ -29,10 +30,13 @@ type GroupKey = (typeof GROUPS)[number]["key"];
  * Which group an account is filed under.
  *
  * A closed account files under Deactivated whatever else it is: it cannot use
- * the site at all, which outranks anything it could do if it could.
+ * the site at all, which outranks anything it could do if it could. A test
+ * account files under Test accounts even if it is an admin: it is not one of the
+ * people the other two headings count.
  */
 function groupOf(user: VUser): GroupKey {
   if (user.deactivated_at !== null) return "deactivated";
+  if (user.is_test) return "test";
   return user.is_admin ? "admin" : "forecaster";
 }
 
@@ -153,10 +157,14 @@ export default function UsersTable({
                         <UserNameCell
                           user={user}
                           isViewer={user.id === currentUserId}
-                          // Everywhere else the group heading says who is an
-                          // admin. Here it says they are closed instead, so the
-                          // entry has to carry the fact the heading dropped.
-                          showAdminMark={section.key === "deactivated"}
+                          // The first two headings say who is an admin. These
+                          // two say something else instead, so the entry has to
+                          // carry the fact the heading dropped.
+                          showAdminMark={
+                            section.key === "test" ||
+                            section.key === "deactivated"
+                          }
+                          showTestMark={section.key === "deactivated"}
                         />
                         <UserActionsCell user={user} />
                       </div>

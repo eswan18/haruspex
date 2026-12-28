@@ -305,6 +305,11 @@
       "method": "POST",
       "path": "/api/v1/users/{user_id}/email",
       "source": "internal/api/mail.go"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/users/{user_id}/test",
+      "source": "internal/api/users.go"
     }
   ]
 }

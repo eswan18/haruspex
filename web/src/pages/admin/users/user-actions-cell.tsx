@@ -24,6 +24,8 @@ import { toast } from "@/hooks/use-toast";
 import { settleAction } from "@/lib/thrown-error";
 import type { VUser } from "@/api/types.gen";
 
+import { useTestAccount } from "./use-test-account";
+
 /**
  * Everything an admin can do to one account, behind the row's own mark.
  *
@@ -40,7 +42,7 @@ import type { VUser } from "@/api/types.gen";
 export function UserActionsCell({ user }: { user: VUser }) {
   const [impersonateOpen, setImpersonateOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isBusy, setIsLoading] = useState(false);
   const router = useRouter();
 
   const isActive = user.deactivated_at === null;
@@ -48,8 +50,10 @@ export function UserActionsCell({ user }: { user: VUser }) {
   // and a deactivated account cannot be signed in as.
   const canImpersonate = !user.is_admin && isActive;
 
+  const testAccount = useTestAccount(user);
   const startImpersonation = useStartImpersonation();
   const queryClient = useQueryClient();
+  const isLoading = isBusy || testAccount.isLoading;
 
   const handleImpersonate = async () => {
     setIsLoading(true);
@@ -149,6 +153,9 @@ export function UserActionsCell({ user }: { user: VUser }) {
           {(user.email || canImpersonate) && (
             <DropdownMenuSeparator className="riso-menu-sep" />
           )}
+          <DropdownMenuItem onClick={() => void testAccount.toggle()}>
+            {testAccount.label}
+          </DropdownMenuItem>
           <DropdownMenuItem
             className={isActive ? "danger" : undefined}
             onClick={() => setStatusOpen(true)}

@@ -1267,6 +1267,21 @@
   color: color-mix(in oklab, var(--riso-ink) 50%, transparent);
 }
 
+/* ---- a test account's mark ----------------------------------------------- */
+/* Set after a name, for site admins only. Quiet, and never the second ink: it
+   says what an account is, not that anything is wrong with it. It resets the
+   weight and colour because the name it follows may be the reader's own. */
+.riso-test {
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  font-size: 0.625rem;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  margin-left: 0.5rem;
+  color: color-mix(in oklab, var(--riso-ink) 70%, transparent);
+}
+
 /* ---- the banners above the navbar --------------------------------------- */
 /* A solid plate of ink with paper text, set in the same mono caps as every
    other label. The second ink is kept for the two states where mistaking your

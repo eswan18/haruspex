@@ -742,7 +742,8 @@ CREATE TABLE public.users (
     deactivated_at timestamp with time zone,
     idp_user_id uuid,
     username character varying,
-    picture_url character varying
+    picture_url character varying,
+    is_test boolean DEFAULT false NOT NULL
 );
 
 --
@@ -938,7 +939,8 @@ CREATE VIEW public.v_users WITH (security_barrier='true', security_invoker='true
     updated_at,
     idp_user_id,
     username,
-    picture_url
+    picture_url,
+    is_test
    FROM public.users;
 
 --
@@ -1135,6 +1137,7 @@ INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796774400000_b
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1796860800000_least-privilege-app-user', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1797033600000_revoke-is-admin-insert', '2000-01-01T00:00:00.000Z');
 INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1797120000000_hold-back-open-forecasts', '2000-01-01T00:00:00.000Z');
+INSERT INTO public.kysely_migration (name, "timestamp") VALUES ('1798479712000_add-users-is-test', '2000-01-01T00:00:00.000Z');
 
 --
 -- Data for Name: kysely_migration_lock; Type: TABLE DATA; Schema: public; Owner: -
@@ -1174,7 +1177,7 @@ INSERT INTO public.kysely_migration_lock (id, is_locked) VALUES ('migration_lock
 -- Data for Name: users; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-INSERT INTO public.users (id, name, email, is_admin, created_at, updated_at, deactivated_at, idp_user_id, username, picture_url) VALUES (1, 'System Admin', 'admin@system.local', true, '2000-01-01 00:00:00+00', '2000-01-01 00:00:00+00', NULL, NULL, NULL, NULL);
+INSERT INTO public.users (id, name, email, is_admin, created_at, updated_at, deactivated_at, idp_user_id, username, picture_url, is_test) VALUES (1, 'System Admin', 'admin@system.local', true, '2000-01-01 00:00:00+00', '2000-01-01 00:00:00+00', NULL, NULL, NULL, NULL, false);
 
 --
 -- Name: benchmarks_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
@@ -2573,6 +2576,12 @@ GRANT INSERT(username),UPDATE(username) ON TABLE public.users TO app_user;
 --
 
 GRANT INSERT(picture_url),UPDATE(picture_url) ON TABLE public.users TO app_user;
+
+--
+-- Name: COLUMN users.is_test; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(is_test) ON TABLE public.users TO app_user;
 
 --
 -- Name: SEQUENCE users_id_seq; Type: ACL; Schema: public; Owner: -

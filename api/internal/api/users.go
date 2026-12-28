@@ -7,11 +7,12 @@ import (
 	"github.com/eswan18/haruspex/api/internal/ops"
 )
 
-// registerUsers adds E31 to E35.
+// registerUsers adds E31 to E35 and E57.
 func registerUsers(mux *http.ServeMux, h *Handlers) {
 	route(mux, "GET", "/users", h.listUsers)
 	route(mux, "GET", "/users/{user_id}", h.getUser)
 	route(mux, "PUT", "/users/{user_id}/active", h.setUserActive)
+	route(mux, "PUT", "/users/{user_id}/test", h.setUserIsTest)
 	route(mux, "PATCH", "/users/{user_id}", h.updateUser)
 	route(mux, "GET", "/stats", h.getAdminStats)
 }
@@ -54,6 +55,19 @@ func (h *Handlers) setUserActive(w http.ResponseWriter, r *http.Request, caller 
 		return nil, err
 	}
 	return h.svc.SetUserActive(r.Context(), caller, id, in)
+}
+
+// E57 PUT /users/{user_id}/test. 200 with the user.
+func (h *Handlers) setUserIsTest(w http.ResponseWriter, r *http.Request, caller *ops.Caller) (any, error) {
+	id, err := pathID(r, "user_id")
+	if err != nil {
+		return nil, err
+	}
+	var in ops.UserTestUpdate
+	if err := decodeBody(w, r, &in); err != nil {
+		return nil, err
+	}
+	return h.svc.SetUserIsTest(r.Context(), caller, id, in)
 }
 
 // E34 PATCH /users/{user_id}. The operation needs the body's raw member

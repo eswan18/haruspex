@@ -10,6 +10,7 @@ import { MarkdownRenderer } from "@/components/markdown";
 import { axisCss } from "@/components/prop-list/layout-axis";
 import { sheetCss } from "@/components/prop-list/sheet";
 import { KIND_LABEL, pct } from "@/components/prop-list/types";
+import { TestMark } from "@/components/test-mark";
 import { useServerAction } from "@/hooks/use-server-action";
 import {
   createForecast,
@@ -632,7 +633,10 @@ export function PropSheet({
                       }
                       key={entry.forecastId}
                     >
-                      <span className="who">{entry.userName}</span>
+                      <span className="who">
+                        {entry.userName}
+                        <TestMark userId={entry.userId} />
+                      </span>
                       <span className="plot">
                         <Ticks />
                         {summary.average !== null && (

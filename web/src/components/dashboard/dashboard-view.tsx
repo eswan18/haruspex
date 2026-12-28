@@ -8,6 +8,7 @@ import {
   CompetitionStamp,
   type SeasonState,
 } from "@/components/competition-stamp/competition-stamp";
+import { TestMark } from "@/components/test-mark";
 /**
  * The signed-in dashboard, in the landing page's print language. Presentation
  * only — see riso-dashboard.tsx for the data it is fed.
@@ -430,7 +431,10 @@ function FeaturedSeason({
           {standing.leaders.map((l, i) => (
             <span key={l.userId}>
               <span className="n">{String(i + 1).padStart(2, "0")}</span>
-              <span className="who">{l.userName}</span>
+              <span className="who">
+                {l.userName}
+                <TestMark userId={l.userId} />
+              </span>
               <span className="sc">{l.score.toFixed(3)}</span>
             </span>
           ))}

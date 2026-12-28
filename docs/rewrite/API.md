@@ -364,6 +364,7 @@ its own queries; §4 lists, per mutation, which **endpoints' data changes**
 | E54 | POST | `/logout` | anyone; cookie session only | `logout` | |
 | E55 | GET | `/config` | anyone | none (values the server used to render into pages) | |
 | E56 | GET | `/unsubscribe-preview` | anyone | none (the token check `/unsubscribe` did while rendering) | |
+| E57 | PUT | `/users/{user_id}/test` | site admin | none (added since) | |
 
 Routing note for Go's `ServeMux`: `/competitions/writable`,
 `/props/with-forecasts` and `/forecasts/recently-resolved` are literal
@@ -685,10 +686,13 @@ No `user_id`: the forecast is always the caller's.
 | `idp_user_id` | string \| null |
 | `username` | string \| null |
 | `picture_url` | string \| null |
+| `is_test` | boolean — a test account, see E57 |
 | `created_at` | datetime |
 | `updated_at` | datetime |
 
 **`UserActiveUpdate`** (request, E33) `{ active: boolean }` — req.
+
+**`UserTestUpdate`** (request, E57) `{ is_test: boolean }` — req.
 
 **`UserUpdate`** (request, E34) `{ name?: string }` — opt; **any other member is an error, `email` included**, see E34. No format or emptiness validation. (The Go type and the generated TypeScript have no `email` member.)
 
@@ -1671,6 +1675,24 @@ Remember that an impersonating admin is not an admin (§1.3).
   - 500 `DATABASE_ERROR` — "Failed to fetch user details" — the re-read failed
 - **Invalidates:** E31, E32, E10, E35, E48.
 
+#### E57 `PUT /users/{user_id}/test` — mark or unmark a test account
+
+- **Implements:** nothing in the old app (DECISIONS.md, 88).
+- **Who:** site admin (who may mark themself). **RLS:** none.
+- **Body:** `UserTestUpdate`.
+- **Behaviour:** `UPDATE users SET is_test = …`, then re-read the user as E32
+  does. A test account keeps everything it could do and see. It is left out
+  of E35's figures, E48's count and E49's audience; E31 lists it, and the
+  forecast progress page leaves it out itself.
+- **Success:** 200 `VUser`.
+- **Errors:**
+  - 401 `UNAUTHORIZED` — "You must be logged in to modify user status"
+  - 403 `UNAUTHORIZED` — "Only admins can modify user status"
+  - 404 `NOT_FOUND` — "User not found"
+  - 500 `DATABASE_ERROR` — "Failed to update user status"
+  - 500 `DATABASE_ERROR` — "Failed to fetch user details" — the re-read failed
+- **Invalidates:** E31, E32, E35, E48.
+
 #### E34 `PATCH /users/{user_id}` — edit one's own profile
 
 - **Implements:** `A/updateUser`. (No caller in the old web UI.)
@@ -1708,7 +1730,9 @@ Remember that an impersonating admin is not an admin (§1.3).
 
 - **Implements:** `A/getAdminStats` (`loadAdminStats`, ops.md §3.9).
 - **Who:** site admin. **RLS:** caller.
-- **Success:** 200 `AdminStats`.
+- **Success:** 200 `AdminStats`. Test accounts (E57), with their forecasts,
+  active days, memberships and personal props, are in none of the figures;
+  competition props and suggestions are counted whoever wrote them.
 - **Errors:**
   - 401 `UNAUTHORIZED` — "You must be logged in to see stats"
   - 403 `UNAUTHORIZED` — "Only admins can see stats"
@@ -1899,9 +1923,9 @@ UTF-16 code units. Subjects and bodies are never logged.
 
 - **Implements:** `A/getAnnouncementAudienceSize`.
 - **Who:** site admin. **RLS:** caller.
-- **Success:** 200 `CountResponse`: users with `deactivated_at IS NULL`, a
-  non-empty email, and `admin.announcement` enabled (default on). The sender
-  is counted.
+- **Success:** 200 `CountResponse`: users with `deactivated_at IS NULL`, not
+  test accounts (E57), with a non-empty email and `admin.announcement`
+  enabled (default on). The sender is counted.
 - **Errors:**
   - 401 `UNAUTHORIZED` — "You must be logged in to send announcements"
   - 403 `UNAUTHORIZED` — "Only admins can send announcements"

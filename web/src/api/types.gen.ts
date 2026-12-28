@@ -498,7 +498,7 @@ export interface Category {
 // --- §3.8 Users and stats -------------------------------------------------
 
 /**
- * VUser is a v_users row (E31, E32, E33; and E51's user, which auth writes
+ * VUser is a v_users row (E31, E32, E33, E57; and E51's user, which auth writes
  * with the same members). Returned only to the user themself and to site
  * admins.
  */
@@ -511,6 +511,11 @@ export interface VUser {
   idp_user_id: string | null;
   username: string | null;
   picture_url: string | null;
+  /**
+   * `is_test` marks a test account: left out of forecast progress, the Stats
+   * page and announcements, and otherwise like any other.
+   */
+  is_test: boolean;
   created_at: DateTime;
   updated_at: DateTime;
 }
@@ -518,6 +523,11 @@ export interface VUser {
 /** UserActiveUpdate is E33's body. */
 export interface UserActiveUpdate {
   active: boolean;
+}
+
+/** UserTestUpdate is E57's body. */
+export interface UserTestUpdate {
+  is_test: boolean;
 }
 
 /**
@@ -534,7 +544,8 @@ export interface UserUpdate {
 
 /**
  * AdminStats is E35's result (the old loadAdminStats, renamed to
- * snake_case). Every month, week and day is UTC.
+ * snake_case). Every month, week and day is UTC. Test accounts are in none of
+ * the figures; the competition props and suggestions they wrote are counted.
  */
 export interface AdminStats {
   as_of: DateTime;

@@ -24,6 +24,7 @@ export interface BoldTake {
   forecastId: number;
   propId: number;
   propText: string;
+  userId: number;
   userName: string;
   isYou: boolean;
   forecast: number;

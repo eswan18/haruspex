@@ -79,6 +79,28 @@ describe("/admin/users/:userId", () => {
     expect(screen.queryByRole("button", { name: "Impersonate" })).not.toBeInTheDocument();
   });
 
+  it("marks and unmarks a test account", async () => {
+    const user = userEvent.setup();
+    const put = recorder("put", "/users/:id/test", { ...users.other, is_test: false });
+    renderApp("/admin/users/3", {
+      handlers: [put.handler, ...usersHandlers({ list: [users.admin, { ...users.other, is_test: true }] }), ...admin()],
+    });
+    await screen.findByRole("heading", { level: 1, name: "Olu Other" });
+    expect(screen.getByText("Test", { selector: ".mark" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Unmark as test account" }));
+    expect(await screen.findByText("Olu Other is no longer a test account")).toBeInTheDocument();
+    expect(put.calls[0]).toMatchObject({ path: "/users/3/test", body: { is_test: false } });
+  });
+
+  it("shows the API's message when marking fails", async () => {
+    const user = userEvent.setup();
+    renderApp("/admin/users/3", {
+      handlers: [failEndpoint("put", "/users/:id/test", 500, "DATABASE_ERROR", "Failed to update user status"), ...admin()],
+    });
+    await user.click(await screen.findByRole("button", { name: "Mark as test account" }));
+    expect(await screen.findByText("Failed to update user status")).toBeInTheDocument();
+  });
+
   it("deactivates with the old toast", async () => {
     const user = userEvent.setup();
     const put = recorder("put", "/users/:id/active", { ...users.other, deactivated_at: new Date() });

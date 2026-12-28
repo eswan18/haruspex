@@ -10,6 +10,7 @@ import {
   pct,
   type PropView,
 } from "@/components/prop-list/types";
+import { TestMark } from "@/components/test-mark";
 
 /**
  * Only what this sheet adds to the shared prop grammar: the plated overall
@@ -107,6 +108,7 @@ export interface ScoreSection {
 export interface UserScoresProps {
   competitionId: number;
   competitionName: string;
+  userId: number;
   userName: string;
   /** The viewer looking at their own sheet, which changes only the wording. */
   isSelf: boolean;
@@ -135,6 +137,7 @@ const GROUP_PARAM = "by";
 export function UserScores({
   competitionId,
   competitionName,
+  userId,
   userName,
   isSelf,
   overallScore,
@@ -184,7 +187,8 @@ export function UserScores({
 
         <h2 className="kicker">
           <span>
-            {isSelf ? "Your forecasts" : userName}{" "}
+            {isSelf ? "Your forecasts" : userName}
+            <TestMark userId={userId} />{" "}
             <span className="aside num">· {forecastCount} resolved</span>
           </span>
           <Link className="aside" href={standingsHref}>

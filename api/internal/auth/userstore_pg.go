@@ -31,12 +31,12 @@ func NewPGUserStore(pool *db.Pool) *PGUserStore { return &PGUserStore{pool: pool
 // userColumns reads a v_users row. idp_user_id is a uuid; it is read as
 // text because that is how the rest of the code handles it.
 const userColumns = `id, name, email, is_admin, deactivated_at, created_at, updated_at,
-	idp_user_id::text, username, picture_url`
+	idp_user_id::text, username, picture_url, is_test`
 
 func scanUser(row pgx.Row) (*ops.User, error) {
 	var u ops.User
 	err := row.Scan(&u.ID, &u.Name, &u.Email, &u.IsAdmin, &u.DeactivatedAt, &u.CreatedAt, &u.UpdatedAt,
-		&u.IDPUserID, &u.Username, &u.PictureURL)
+		&u.IDPUserID, &u.Username, &u.PictureURL, &u.IsTest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

@@ -103,6 +103,7 @@ export function buildForecastStats({
       forecastId: f.forecast_id,
       propId: f.prop_id,
       propText: f.prop_text,
+      userId: f.user_id,
       userName: f.user_name,
       isYou: f.user_id === currentUserId,
       forecast: f.forecast,

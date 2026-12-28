@@ -50,8 +50,8 @@ type AudienceStore interface {
 	// quirk of the old code, Q13).
 	PropAddedAudience(ctx context.Context, authorID, competitionID int64) ([]Recipient, error)
 	// AnnouncementAudience is every active user with a non-empty address who
-	// has not turned admin.announcement off, the sender included, ordered by
-	// user id. Read as the admin.
+	// is not a test account and has not turned admin.announcement off, the
+	// sender included, ordered by user id. Read as the admin.
 	AnnouncementAudience(ctx context.Context, adminID int64) ([]Recipient, error)
 	// AnnouncementAudienceSize is how many people AnnouncementAudience would
 	// return, for the confirmation the admin sees before sending.
